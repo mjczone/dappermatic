@@ -217,8 +217,8 @@ public partial class SqlServerMethods
     /// <returns>True if the column exists and now has the definition's type and nullability, otherwise false.</returns>
     /// <remarks>
     /// Text and dates were created as varchar and datetime up to version 0.2.0. A definition that does not say which it
-    /// wants keeps the one the column has, so allowing nulls does not also convert the column, which SQL Server refuses
-    /// while an index covers it. State <c>isUnicode: true</c> or the type to convert it.
+    /// wants keeps the one the column has, char and nchar included, so allowing nulls does not also convert the column,
+    /// which SQL Server refuses while an index covers it. State <c>isUnicode: true</c> or the type to convert it.
     /// </remarks>
     public override async Task<bool> AlterColumnIfExistsAsync(
         IDbConnection db,
@@ -227,9 +227,11 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken = default
     )
     {
+        // A type without a provider counts only where SQL Server has it: jsonb is left to the .NET type, as in CREATE TABLE
+        var anyProviderType = column.GetProviderDataType(DbProviderType.Other);
         var statesType =
             !string.IsNullOrWhiteSpace(column.GetProviderDataType(DbProviderType.SqlServer))
-            || !string.IsNullOrWhiteSpace(column.GetProviderDataType(DbProviderType.Other));
+            || (!string.IsNullOrWhiteSpace(anyProviderType) && IsUsableAnyProviderDataType(anyProviderType));
         var isDate =
             column.DotnetType?.OrUnderlyingTypeIfNullable() == typeof(DateTime) && column.Precision is null;
 
@@ -259,6 +261,12 @@ public partial class SqlServerMethods
                 // Models are cached and shared, so a copy says it
                 column = column.Copy();
                 column.IsUnicode = false;
+                column.IsFixedLength |= existingType.StartsWith("char", StringComparison.OrdinalIgnoreCase);
+            }
+            else if (existingType.StartsWith("nchar", StringComparison.OrdinalIgnoreCase))
+            {
+                column = column.Copy();
+                column.IsFixedLength = true;
             }
             else if (isDate && existingType.Equals(SqlServerTypes.sql_datetime, StringComparison.OrdinalIgnoreCase))
             {

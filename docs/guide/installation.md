@@ -83,6 +83,8 @@ On SQL Server, two defaults changed for columns created from now on. Existing co
 - **`DateTime` is `datetime2`** where it was `datetime`, and `DapperMaticTypeMapping.Initialize()` makes Dapper send `datetime2`. **If your queries compare a date column for equality** with a value read from it, as optimistic concurrency checks do, they stop matching existing `datetime` columns: convert those columns or keep `datetime` throughout, as [Dates on SQL Server](./dml-query-support#dates-on-sql-server) shows.
 - `IsUnicode` on `DmColumn` and `DmColumnAttribute` is now a `bool?`, where null leaves the choice to the provider.
 
+`DmSession.SetAsync` now throws with MySql.Data unless the connection string has `ConnectionReset=True` or `Pooling=False`. **Version 0.2.0 does not check this**: MySql.Data returns connections to its pool with their session values, so the next request can read the previous tenant's. If you use both, add `ConnectionReset=True` whether or not you upgrade. See [Session Values](./errors-and-sessions#session-values-for-row-level-security).
+
 ## Verify Installation
 
 Create a simple test to verify everything is working:

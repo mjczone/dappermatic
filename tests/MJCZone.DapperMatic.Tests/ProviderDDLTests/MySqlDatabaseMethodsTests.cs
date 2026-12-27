@@ -57,6 +57,8 @@ public abstract class MySqlDatabaseMethodsTests<TDatabaseFixture>(TDatabaseFixtu
         return db;
     }
 
+    protected override string? SessionConnectionString => $"{fixture.ConnectionString};SSL Mode=None;AllowUserVariables=True";
+
     public override async Task<IDbConnection?> OpenServerAdminConnectionAsync()
     {
         // The container's root account has the same password as its database's user.

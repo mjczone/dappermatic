@@ -16,7 +16,9 @@ namespace MJCZone.DapperMatic.Security;
 /// <remarks>
 /// The values live as long as the session: each driver's pool resets them when the connection is returned (Npgsql's
 /// DISCARD ALL, SQL Server's sp_reset_connection, MySqlConnector's connection reset), unless that reset is turned off
-/// in the connection string. A list is set as its values joined by commas.
+/// in the connection string. MySql.Data does not reset connections by default, so the next user of a pooled connection
+/// would read this one's values: with that driver the connection string must have <c>ConnectionReset=True</c>, or
+/// <c>Pooling=False</c>. A list is set as its values joined by commas.
 /// </remarks>
 public static partial class DmSession
 {
@@ -30,6 +32,8 @@ public static partial class DmSession
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
     /// <exception cref="ArgumentException">A name is not one the provider accepts.</exception>
+    /// <exception cref="InvalidOperationException">On MySQL, the connection string does not allow user variables, or
+    /// MySql.Data would leave the values on the pooled connection for its next user.</exception>
     /// <exception cref="NotSupportedException">The provider has no session values (SQLite).</exception>
     public static async Task SetAsync(
         IDbConnection db,
@@ -52,10 +56,22 @@ public static partial class DmSession
         }
 
         var provider = db.GetDbProviderType();
-        if (provider == DbProviderType.MySql && !AllowsUserVariables(db.ConnectionString))
+        if (provider == DbProviderType.MySql && !IsOn(db.ConnectionString, "AllowUserVariables", otherwise: false))
         {
             throw new InvalidOperationException(
                 "MySQL session values are user variables, which both MySQL drivers refuse unless the connection string has AllowUserVariables=True."
+            );
+        }
+
+        if (
+            provider == DbProviderType.MySql
+            && IsMySqlData(db)
+            && IsOn(db.ConnectionString, "Pooling", otherwise: true)
+            && !IsOn(db.ConnectionString, "ConnectionReset", otherwise: false)
+        )
+        {
+            throw new InvalidOperationException(
+                "MySql.Data returns connections to its pool with their session values, for the next request to read: add ConnectionReset=True to the connection string, or Pooling=False."
             );
         }
 
@@ -96,12 +112,22 @@ public static partial class DmSession
             _ => value.ToString(),
         };
 
-    private static bool AllowsUserVariables(string connectionString)
+    // From a parameter, because the connection may be wrapped, by a profiler for example.
+    private static bool IsMySqlData(IDbConnection db)
+    {
+        using var command = db.CreateCommand();
+        return command.CreateParameter().GetType().FullName?.StartsWith("MySql.Data.", StringComparison.Ordinal) == true;
+    }
+
+    private static bool IsOn(string connectionString, string option, bool otherwise)
     {
         var builder = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
-        return builder.Keys.Cast<string>()
-            .Where(k => k.Replace(" ", string.Empty, StringComparison.Ordinal).Equals("AllowUserVariables", StringComparison.OrdinalIgnoreCase))
-            .Any(k => string.Equals(Convert.ToString(builder[k], CultureInfo.InvariantCulture), "true", StringComparison.OrdinalIgnoreCase));
+        var key = builder
+            .Keys.Cast<string>()
+            .FirstOrDefault(k => k.Replace(" ", string.Empty, StringComparison.Ordinal).Equals(option, StringComparison.OrdinalIgnoreCase));
+        return key is null
+            ? otherwise
+            : Convert.ToString(builder[key], CultureInfo.InvariantCulture)?.Trim().ToUpperInvariant() is "TRUE" or "YES" or "1";
     }
 
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$")]

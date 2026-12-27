@@ -319,7 +319,12 @@ DapperMatic creates `DateTime` columns as `datetime2`. Dapper on its own sends a
 | Also Npgsql or System.Data.SQLite | `datetime2`, except in `IN` lists |
 | Also MySql.Data | As Dapper sends them, unless `SendDateTimeAsDateTime2 = true` |
 
-Those three drivers do not accept `datetime2` for every date, so beside them a type handler is used, and Dapper does not call handlers for the values of an `IN` list. On SQL Server such a list does not match `datetime2` columns, and does not use an index on `datetime` columns. With MySql.Data a handler makes every `IN` list of dates find nothing, so it is registered there only on request. Dates sent to other databases do not change.
+Those three drivers do not accept `datetime2` for every date, so beside them a type handler is used, and Dapper does not call handlers for the values of an `IN` list. On SQL Server such a list does not match `datetime2` columns, and does not use an index on `datetime` columns. With MySql.Data a handler makes every `IN` list of dates find nothing, so it is registered there only on request. Dates sent to the other databases DapperMatic supports are stored and compared as before.
+
+Two kinds of application need to look further:
+
+- **A driver for another database**, such as Oracle or an ODBC driver, gets `datetime2` as well in the first case of the table. Set `SendDateTimeAsDateTime2 = false` if it does not accept that.
+- **Your own Dapper handler for `DateTime`** keeps reading dates. In the first case of the table they are sent as `datetime2` all the same, unless you removed Dapper's type map so that your handler writes them. In that case, and in the second case of the table, your handler takes the place of DapperMatic's, so set `parameter.DbType = DbType.DateTime2` in it and remove Dapper's type map with `SqlMapper.RemoveTypeMap(typeof(DateTime))`.
 
 #### Columns that are still `datetime`
 

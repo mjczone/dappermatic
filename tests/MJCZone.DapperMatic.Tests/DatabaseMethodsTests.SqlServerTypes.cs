@@ -87,7 +87,11 @@ public abstract partial class DatabaseMethodsTests
         await db.ExecuteAsync(
             $"""
             CREATE TABLE {name} (id int NOT NULL CONSTRAINT pk_{name} PRIMARY KEY, label varchar(50) NOT NULL,
-                body varchar(50) NOT NULL, seen_at datetime NOT NULL, made_at datetime NOT NULL);
+                body varchar(50) NOT NULL, seen_at datetime NOT NULL, made_at datetime NOT NULL,
+                doc varchar(50) NOT NULL, code char(2) NOT NULL, ncode nchar(2) NOT NULL);
+            CREATE INDEX ix_{name}_doc ON {name} (doc);
+            CREATE INDEX ix_{name}_code ON {name} (code);
+            CREATE INDEX ix_{name}_ncode ON {name} (ncode);
             CREATE INDEX ix_{name}_label ON {name} (label);
             CREATE INDEX ix_{name}_seen_at ON {name} (seen_at);
             """
@@ -100,6 +104,15 @@ public abstract partial class DatabaseMethodsTests
         Assert.True((await db.GetColumnAsync(null, name, "label"))!.IsNullable);
         Assert.True((await db.GetColumnAsync(null, name, "seen_at"))!.IsNullable);
         Assert.Empty(seenAt.ProviderDataTypes); // the definition passed in is not changed
+
+        // A type only another database has says nothing about this one, and fixed-length columns stay so.
+        var doc = new DmColumn(null, name, "doc", typeof(string), length: 50, isNullable: true);
+        doc.SetProviderDataType(DbProviderType.Other, "jsonb");
+        Assert.True(await db.AlterColumnIfExistsAsync(doc));
+        Assert.True(await db.AlterColumnIfExistsAsync(new DmColumn(null, name, "code", typeof(string), length: 2, isNullable: true)));
+        Assert.True(await db.AlterColumnIfExistsAsync(new DmColumn(null, name, "ncode", typeof(string), length: 2, isNullable: true)));
+        Assert.Equal(["varchar(50)", "char(2)", "nchar(2)"], await TypesAsync(db, name, "doc", "code", "ncode"));
+        Assert.True((await db.GetColumnAsync(null, name, "code"))!.IsNullable);
 
         Assert.True(await db.AlterColumnIfExistsAsync(new DmColumn(null, name, "body", typeof(string), length: 50, isUnicode: true)));
         Assert.True(await db.AlterColumnIfExistsAsync(null, name, "made_at", "datetime2", isNullable: false));

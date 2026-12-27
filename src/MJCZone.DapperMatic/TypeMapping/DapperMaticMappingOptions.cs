@@ -61,6 +61,11 @@ public class DapperMaticMappingOptions
     /// <c>datetime2</c> columns and does not use an index on <c>datetime</c> ones; with MySql.Data a list of dates
     /// finds nothing at all, which is why the default leaves applications that have that driver alone.
     /// </para>
+    /// <para>
+    /// Without those three, <c>datetime2</c> is set on every connection in the process, which the other drivers for
+    /// the databases DapperMatic supports accept. Set this to false if the application also uses a driver for another
+    /// database, such as Oracle, that does not.
+    /// </para>
     /// </remarks>
     public bool? SendDateTimeAsDateTime2 { get; set; }
 

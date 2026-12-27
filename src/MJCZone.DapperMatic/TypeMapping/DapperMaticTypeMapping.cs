@@ -245,8 +245,12 @@ public static partial class DapperMaticTypeMapping
                 || IsPresent("System.Data.SQLite.SQLiteParameter, System.Data.SQLite")
         );
 
-        // A handler the application registered for DateTime itself writes its dates; a type map would bypass it.
-        if (choice == DateTimeParameters.TypeMap && !SqlMapper.HasTypeHandler(typeof(DateTime)))
+        // An application's own DateTime handler only reads dates, and goes on doing so beside a type map, unless the
+        // application removed Dapper's type map to have the handler write them too. Then it decides how they are sent.
+#pragma warning disable CS0618 // Meant for Dapper itself, but nothing else tells which of the two writes a type
+        SqlMapper.LookupDbType(typeof(DateTime), string.Empty, false, out var writer);
+#pragma warning restore CS0618
+        if (choice == DateTimeParameters.TypeMap && writer is null)
         {
             SqlMapper.AddTypeMap(typeof(DateTime), DbType.DateTime2);
             SqlMapper.AddTypeMap(typeof(DateTime?), DbType.DateTime2);

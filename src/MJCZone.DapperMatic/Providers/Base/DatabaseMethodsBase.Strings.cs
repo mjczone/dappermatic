@@ -1173,7 +1173,7 @@ public abstract partial class DatabaseMethodsBase
     /// <c>nvarchar(max)</c> from leaking into providers that recognize <c>nvarchar</c> but not <c>max</c>.
     /// Use the explicit <c>{provider:type}</c> form to force such a type onto a particular provider.
     /// </remarks>
-    private bool IsUsableAnyProviderDataType(string anyProviderDataType)
+    protected bool IsUsableAnyProviderDataType(string anyProviderDataType)
     {
         var descriptor = new SqlTypeDescriptor(anyProviderDataType);
 
