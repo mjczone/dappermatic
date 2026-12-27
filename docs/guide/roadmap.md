@@ -47,20 +47,6 @@ A comprehensive command-line tool for:
 
 See the [DML Query Support Guide](/guide/dml-query-support) for complete documentation.
 
-### ✅ ASP.NET Core Integration (Completed)
-
-The **MJCZone.DapperMatic.AspNetCore** package is now available with:
-- ✅ **Permission-Based Security** - Customizable authorization via `IDapperMaticPermissions`
-- ✅ **RESTful DDL APIs** - Full HTTP endpoints for all DapperMatic operations
-- ✅ **Audit Logging** - Complete audit trail via `IDapperMaticAuditLogger`
-- ✅ **Datasource Management** - Multiple repository backends (in-memory, file, database)
-- ✅ **Connection String Encryption** - AES-256 encryption for sensitive data
-
-Potential future enhancements:
-- **Web Dashboard** - Browser-based UI for visual schema management
-- **Schema Diff Viewer** - Visual comparison tool for schema changes
-- **Migration History** - Track and rollback schema versions
-
 ## How We Prioritize
 
 Development priorities are determined by:

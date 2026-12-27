@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
@@ -477,6 +472,6 @@ public static partial class DapperMaticTypeMapping
 
     private static bool IsIgnored(PropertyInfo property) =>
         property.GetCustomAttributes(true).Any(a =>
-            a is DmIgnoreAttribute or NotMappedAttribute or DmRelationAttribute || a.GetType().Name == "IgnoreAttribute"
+            a is DmIgnoreAttribute or NotMappedAttribute || a.GetType().Name == "IgnoreAttribute"
         );
 }

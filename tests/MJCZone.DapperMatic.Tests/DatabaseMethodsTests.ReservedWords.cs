@@ -1,10 +1,5 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
+using Dapper;
 using MJCZone.DapperMatic.DataAnnotations;
-using MJCZone.DapperMatic.Dml;
 using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Tests;
@@ -39,9 +34,15 @@ public abstract partial class DatabaseMethodsTests
         // Read back, the table matches the model it was built from.
         Assert.False((await db.GetTableReconciliationPlanAsync<ReservedWords>()).HasChanges);
 
-        await db.InsertAsync(new ReservedParent { User = "ada" });
-        await db.InsertAsync(new ReservedWords { Order = 1, LineNo = 2, User = "ada", Key = "k", Group = 3, Lines = 4, Qty = 5 });
-        Assert.Equal("k", (await db.SingleByIdAsync<ReservedWords>((1, 2)))?.Key);
+        // Written by hand, the names need the quotes DDL gave them.
+        string Q(string name) =>
+            db.GetQuotedIdentifier(table.Columns.Single(c => c.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase)).ColumnName);
+        await db.ExecuteAsync($"INSERT INTO reserved_parents ({Q("user")}) VALUES ('ada')");
+        await db.ExecuteAsync(
+            $"INSERT INTO reserved_words ({Q("order")}, {Q("lineno")}, {Q("user")}, {Q("key")}, {Q("group")}, {Q("lines")}, {Q("qty")}) "
+                + "VALUES (1, 2, 'ada', 'k', 3, 4, 5)"
+        );
+        Assert.Equal("k", (await db.QuerySingleAsync<ReservedWords>($"SELECT * FROM reserved_words WHERE {Q("order")} = 1")).Key);
 
         Assert.True(await db.CreateColumnIfNotExistsAsync<ReservedWords>("limit", typeof(int), isNullable: true));
         Assert.True(await db.RenameColumnIfExistsAsync<ReservedWords>("select", "where"));
@@ -54,7 +55,7 @@ public abstract partial class DatabaseMethodsTests
         Assert.True(await db.DropColumnIfExistsAsync<ReservedWords>("limit"));
 
         // The row survived every change.
-        Assert.Equal(1, await db.CountAsync<ReservedWords>());
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM reserved_words"));
 
         await db.DropTableIfExistsAsync<ReservedWords>();
         await db.DropTableIfExistsAsync<ReservedParent>();

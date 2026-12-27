@@ -22,7 +22,7 @@ dotnet add package MJCZone.DapperMatic
 ```
 
 ```xml [PackageReference]
-<PackageReference Include="MJCZone.DapperMatic" Version="0.1.*" />
+<PackageReference Include="MJCZone.DapperMatic" Version="0.*" />
 
 <!-- Optional: Add your preferred Dapper version (supports 2.1.35-2.1.66+) -->
 <!-- <PackageReference Include="Dapper" Version="2.1.66" /> -->
@@ -66,6 +66,14 @@ dotnet add package Microsoft.Data.Sqlite
 dotnet add package System.Data.SQLite
 ```
 :::
+
+## Upgrading from 0.2.0
+
+DapperMatic is now the schema library alone. Schema methods, reconciliation, migrations and the Dapper type mapping are unchanged. These are gone:
+
+- The `MJCZone.DapperMatic.AspNetCore` and `MJCZone.DapperMatic.GraphQL` packages. Version 0.2.0 of each stays on NuGet and works with version 0.2.0 of `MJCZone.DapperMatic`.
+- The row methods and queries in `MJCZone.DapperMatic.Dml` (`InsertAsync`, `From<T>()` and the rest), with the attributes only they used: `DmRelation`, `DmSoftDelete`, `DmConcurrencyToken`, `DmTenantKey`, `DmCreatedAt`, `DmCreatedBy`, `DmUpdatedAt` and `DmUpdatedBy`. Mark a property that held a relation with `[DmIgnore]`, or it is taken for a column. Write queries with Dapper or another query library.
+- The access policies in `MJCZone.DapperMatic.Security` (`DmPolicy`, `DmAccessContext`, `DmTenant`), and `DmTelemetry`.
 
 ## Verify Installation
 

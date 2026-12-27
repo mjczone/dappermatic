@@ -121,7 +121,7 @@ We're working toward a stable **1.0 release** with:
 
 ## 📄 License
 
-By contributing to this project, you agree that your contributions will be licensed under the same [GNU Lesser General Public License v3.0 or later (LGPL-3.0-or-later)](LICENSE) that covers the project.
+By contributing to this project, you agree that your contributions will be licensed under the same [MIT License](LICENSE) that covers the project.
 
 ---
 

@@ -1,24 +1,17 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Linq.Expressions;
 using System.Reflection;
-using MJCZone.DapperMatic.Dml;
 using MJCZone.DapperMatic.Migrations;
 
 namespace MJCZone.DapperMatic.Tests;
 
 /// <summary>
 /// Every method that takes a model as a type argument also takes it as a <see cref="Type"/>, for models known only
-/// at run time. The exceptions take expressions over the model, or options holding them, which need it at compile
-/// time.
+/// at run time. The exceptions take expressions over the model, which need it at compile time.
 /// </summary>
 public class TypeOverloadTests
 {
     public static TheoryData<Type> Classes() =>
-        [typeof(DbConnectionExtensions), typeof(DmlConnectionExtensions), typeof(DmScope), typeof(DmMigrator)];
+        [typeof(DbConnectionExtensions), typeof(DmMigrator)];
 
     [Theory]
     [MemberData(nameof(Classes))]
@@ -32,7 +25,7 @@ public class TypeOverloadTests
         {
             var t = generic.GetGenericArguments()[0];
             var parameters = generic.GetParameters();
-            if (parameters.Any(p => IsTypedOver(p.ParameterType, t)) || generic.Name == nameof(DmScope.From))
+            if (parameters.Any(p => IsTypedOver(p.ParameterType, t)))
             {
                 continue;
             }
@@ -62,10 +55,7 @@ public class TypeOverloadTests
         Assert.True(missing.Count == 0, $"{declaring.Name} has no Type overload of: {string.Join("; ", missing)}");
     }
 
-    // An expression over T, or an options object of T holding them (DmUpsertOptions<T>): T is needed at compile
-    // time. A row (T) or rows (IEnumerable<T>) are not.
+    // An expression over T: T is needed at compile time.
     private static bool IsTypedOver(Type parameterType, Type t) =>
-        parameterType.IsGenericType
-        && parameterType.GetGenericTypeDefinition() != typeof(IEnumerable<>)
-        && parameterType.ToString().Contains(t.Name, StringComparison.Ordinal);
+        parameterType.IsGenericType && parameterType.ToString().Contains(t.Name, StringComparison.Ordinal);
 }

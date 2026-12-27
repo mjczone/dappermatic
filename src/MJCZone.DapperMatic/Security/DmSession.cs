@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Collections;
 using System.Data;
 using System.Globalization;
@@ -87,12 +82,11 @@ public static partial class DmSession
     }
 
     /// <summary>
-    /// Writes a value as the session holds it: text, with a list joined by commas; null stays null. Results kept per
-    /// session values are keyed by this text, the one the database reads.
+    /// Writes a value as the session holds it: text, with a list joined by commas; null stays null.
     /// </summary>
     /// <param name="value">The value.</param>
     /// <returns>The text, or null.</returns>
-    internal static string? Text(object? value) =>
+    private static string? Text(object? value) =>
         value switch
         {
             null => null,

@@ -65,87 +65,12 @@
               "link": "/api/mjczone.dappermatic/mjczone.dappermatic.interfaces/"
             },
             {
-              "text": "📦 / Dml",
-              "link": "/api/mjczone.dappermatic/mjczone.dappermatic.dml/"
-            },
-            {
               "text": "📦 / DataAnnotations",
               "link": "/api/mjczone.dappermatic/mjczone.dappermatic.dataannotations/"
             },
             {
               "text": "📦 / Converters",
               "link": "/api/mjczone.dappermatic/mjczone.dappermatic.converters/"
-            }
-          ]
-        },
-        {
-          "text": "🌐 ASP.NET Core",
-          "link": "/api/mjczone.dappermatic.aspnetcore/",
-          "collapsed": true,
-          "items": [
-            {
-              "text": "📦 Root",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore/"
-            },
-            {
-              "text": "📦 / Validation",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.validation/"
-            },
-            {
-              "text": "📦 / Utilities",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.utilities/"
-            },
-            {
-              "text": "📦 / Services",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.services/"
-            },
-            {
-              "text": "📦 / Repositories",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.repositories/"
-            },
-            {
-              "text": "📦 / Security",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.security/"
-            },
-            {
-              "text": "📦 / Models",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.models/"
-            },
-            {
-              "text": "📦 / Models.Responses",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.models.responses/"
-            },
-            {
-              "text": "📦 / Models.Dtos",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.models.dtos/"
-            },
-            {
-              "text": "📦 / Mcp",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.mcp/"
-            },
-            {
-              "text": "📦 / Factories",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.factories/"
-            },
-            {
-              "text": "📦 / Changes",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.changes/"
-            },
-            {
-              "text": "📦 / Caching",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.caching/"
-            },
-            {
-              "text": "📦 / Authentication",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.authentication/"
-            },
-            {
-              "text": "📦 / Auditing",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.auditing/"
-            },
-            {
-              "text": "📦 / Accounts",
-              "link": "/api/mjczone.dappermatic.aspnetcore/mjczone.dappermatic.aspnetcore.accounts/"
             }
           ]
         }

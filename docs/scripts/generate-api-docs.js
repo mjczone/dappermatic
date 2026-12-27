@@ -25,8 +25,7 @@ function sanitizeUrlName(name) {
 // Helper to get friendly display names for assemblies
 function getDisplayName(assemblyName) {
   const displayNames = {
-    "MJCZone.DapperMatic": "🔧 DapperMatic Core",
-    "MJCZone.DapperMatic.AspNetCore": "🌐 ASP.NET Core"
+    "MJCZone.DapperMatic": "🔧 DapperMatic Core"
   };
 
   return displayNames[assemblyName] || assemblyName;
@@ -356,9 +355,6 @@ function shortenTypeName(typeName) {
 
   // Remove common namespace prefixes
   const prefixesToRemove = [
-    'MJCZone.DapperMatic.AspNetCore.Models.Dtos.',
-    'MJCZone.DapperMatic.AspNetCore.Models.Requests.',
-    'MJCZone.DapperMatic.AspNetCore.Models.Responses.',
     'MJCZone.DapperMatic.Models.',
     'MJCZone.DapperMatic.',
     'System.Threading.',
@@ -852,7 +848,7 @@ function generateApiDocs() {
 
   const assemblyConfig = [];
 
-  // Sort JSON files in reverse order so MJCZone.DapperMatic comes before AspNetCore
+  // Sort JSON files so the menu keeps one order
   const sortedJsonFiles = jsonFiles.sort((a, b) => b.localeCompare(a));
 
   for (const jsonFile of sortedJsonFiles) {

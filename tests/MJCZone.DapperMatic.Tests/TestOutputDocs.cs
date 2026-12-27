@@ -1,12 +1,6 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Reflection;
 using System.Text.Json;
 using System.Xml.Linq;
-using MJCZone.DapperMatic.AspNetCore;
 using MJCZone.DapperMatic.Providers.Base;
 using Xunit.Abstractions;
 
@@ -39,9 +33,7 @@ public class TestOutputDocs
     [Fact]
     public void Can_generate_docs()
     {
-        // Generate documentation for both assemblies
         GenerateAssemblyDocs(typeof(DatabaseMethodsBase).Assembly);
-        GenerateAssemblyDocs(typeof(DapperMaticConfigurationBuilder).Assembly);
     }
 
     private void GenerateAssemblyDocs(Assembly assembly)

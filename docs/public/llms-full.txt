@@ -62,11 +62,6 @@ Provider is auto-detected from connection type.
 dotnet add package MJCZone.DapperMatic
 ```
 
-### ASP.NET Core Integration (Optional)
-```bash
-dotnet add package MJCZone.DapperMatic.AspNetCore
-```
-
 ### Requirements
 - .NET 10.0 or later
 - Appropriate database provider package (e.g., Npgsql, Microsoft.Data.SqlClient)
@@ -2003,9 +1998,6 @@ var results = await connection.QueryAsync<TypeTest>("SELECT * FROM type_test");
 
 ### Q: How do I handle database-specific features?
 **A:** Use `providerDataType` for database-specific types. For functionality, check the connection type and use conditional logic or the Database methods.
-
-### Q: Is there ASP.NET Core integration?
-**A:** Yes! Install `MJCZone.DapperMatic.AspNetCore` for OpenAPI/Swagger integration and REST endpoints for schema management.
 
 ### Q: What about performance?
 **A:** DDL operations are fast. DML type handlers add minimal overhead. PostgreSQL native arrays are 10-50x faster than JSON. For high-performance scenarios, DapperMatic works great with Dapper's existing performance.

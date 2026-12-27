@@ -1,10 +1,5 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Data;
-using MJCZone.DapperMatic.Dml;
+using MJCZone.DapperMatic.DataAnnotations;
 using MJCZone.DapperMatic.Migrations;
 using MJCZone.DapperMatic.Models;
 
@@ -55,26 +50,6 @@ public abstract partial class DapperMaticDmlTypeMappingTests
             Assert.True(await db.DoesTableExistAsync(tenant, "sch_tasks"));
             Assert.False(await db.DoesTableExistAsync(tenant, "sch_plans"));
         }
-
-        // A tenant's scope reads and writes its own schema, and the shared models in theirs.
-        var plan = new SchPlan { Name = "pro" };
-        await db.InSchema(tenants[0]).InsertAsync(plan);
-        Assert.Equal(1, await db.InSchema(SharedSchema).CountAsync<SchPlan>());
-        var project = new SchProject { PlanId = plan.Id, Name = "apollo" };
-        await db.InSchema(tenants[0]).InsertAsync(project);
-        await db.InSchema(tenants[0]).InsertAsync(new SchTask { ProjectId = project.Id, Title = "launch" });
-        Assert.Equal(0, await db.InSchema(tenants[1]).CountAsync<SchProject>());
-        Assert.Equal(0, await db.InSchema(SharedSchema).CountAsync<SchProject>());
-
-        // Relations from a tenant's rows to shared ones join across the schemas.
-        var pro = await db.InSchema(tenants[0]).From<SchProject>().Where(p => p.Plan!.Name == "pro").Include(p => p.Plan).Include(p => p.Tasks).SingleAsync();
-        Assert.Equal(("apollo", "pro", "launch"), (pro!.Name, pro.Plan!.Name, Assert.Single(pro.Tasks!).Title));
-
-        // The tenant schema from DmDefaults, as a request would give it.
-        SchAmbient.Schema.Value = tenants[0];
-        Assert.Equal(1, await db.CountAsync<SchProject>());
-        Assert.Equal(1, await db.CountAsync<SchPlan>());
-        SchAmbient.Schema.Value = null;
 
         // A schema that fails does not stop the others, and is migrated again next time.
         var calls = 0;
@@ -147,4 +122,53 @@ public abstract partial class DapperMaticDmlTypeMappingTests
             await db.DropSchemaIfExistsAsync(schema);
         }
     }
+}
+
+// A deployment with a schema per tenant: plans shared, projects and their tasks in each tenant's schema.
+[DmTable(tableName: "sch_plans")]
+public class SchPlan
+{
+    [DmColumn("id", isPrimaryKey: true, isAutoIncrement: true)]
+    public int Id { get; set; }
+
+    [DmColumn("name", length: 50)]
+    public string Name { get; set; } = string.Empty;
+}
+
+[DmTable(tableName: "sch_projects")]
+public class SchProject
+{
+    [DmColumn("id", isPrimaryKey: true, isAutoIncrement: true)]
+    public int Id { get; set; }
+
+    // No foreign key: the plan is in another schema.
+    [DmColumn("plan_id")]
+    public int PlanId { get; set; }
+
+    [DmColumn("name", length: 50)]
+    public string Name { get; set; } = string.Empty;
+}
+
+[DmTable(tableName: "sch_tasks")]
+public class SchTask
+{
+    [DmColumn("id", isPrimaryKey: true, isAutoIncrement: true)]
+    public int Id { get; set; }
+
+    [DmColumn("project_id", isForeignKey: true, referencedTableName: "sch_projects", referencedColumnName: "id")]
+    public int ProjectId { get; set; }
+
+    [DmColumn("title", length: 50)]
+    public string Title { get; set; } = string.Empty;
+}
+
+// A table in every schema with a foreign key to a shared one, which a schema per tenant cannot have.
+[DmTable(tableName: "sch_invoices")]
+public class SchInvoice
+{
+    [DmColumn("id", isPrimaryKey: true, isAutoIncrement: true)]
+    public int Id { get; set; }
+
+    [DmColumn("plan_id", isForeignKey: true, referencedTableName: "sch_plans", referencedColumnName: "id")]
+    public int PlanId { get; set; }
 }

@@ -95,6 +95,5 @@ var users = await connection.QueryAsync<User>(
 - [Extension Methods](/guide/extension-methods/) - Explore available DDL operations
 
 ### For DML (Query Operations)
-- [Reading and Writing Rows](./dml-methods) - Inserts, updates, deletes and queries from your models, with conditions as C# expressions
 - [DML Query Support](./dml-query-support) - Complete guide to using Dapper queries with DapperMatic attributes
 - [Data Annotations](./data-annotations) - Learn about attribute mapping options

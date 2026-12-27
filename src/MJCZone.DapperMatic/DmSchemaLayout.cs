@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 #pragma warning disable SA1402 // The layout and its builder belong together.
 
 namespace MJCZone.DapperMatic;
@@ -13,9 +8,8 @@ namespace MJCZone.DapperMatic;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The layout is read by every DML scope and by <c>DmMigrator.MigrateSchemasAsync</c>. A scope's schema, from
-/// <c>InSchema</c> or <c>DmDefaults.TenantSchema</c>, never moves a shared model: it is read and written in the shared
-/// schema. A shared model is migrated once, into the shared schema; every other model into each schema listed.
+/// The layout is read by <c>DmMigrator.MigrateSchemasAsync</c>: a shared model is migrated once, into the shared schema;
+/// every other model into each schema listed.
 /// </para>
 /// <para>
 /// A deployment with one schema needs no layout, and is unchanged by one: it can start single-tenant, with every

@@ -605,29 +605,6 @@ public class User
 }
 ```
 
-### DmRelationAttribute
-
-Marks a property as a relation to another model's rows: never a column, usable in [DML conditions](./dml-methods#relations), such as `o => o.Customer!.Country == "France"` or `c => c.Orders!.Any(o => o.Total > 100)`, and [loaded](./dml-methods#loading-related-rows) only when a query includes it.
-
-```csharp
-public class Order
-{
-    [DmColumn("customer_id", isForeignKey: true, referencedTableName: "customers", referencedColumnName: "id")]
-    public int CustomerId { get; set; }
-
-    [DmRelation]                                    // keys from the one foreign key between the models
-    public Customer? Customer { get; set; }
-
-    [DmRelation(nameof(OrderLine.OrderId))]         // the foreign key property, named
-    public List<OrderLine>? Lines { get; set; }
-
-    [DmRelation(through: typeof(OrderTag))]         // many-to-many through a link model
-    public List<Tag>? Tags { get; set; }
-}
-```
-
-A relation can also name its keys (`thisKeys`, `otherKeys`), fixed values of either side's rows (`otherValues`, `thisValues`) and a condition (`condition`), so it needs no foreign key in the database. See [Relations](./dml-methods#relations).
-
 ## Constraint Annotations
 
 ### DmPrimaryKeyConstraintAttribute
