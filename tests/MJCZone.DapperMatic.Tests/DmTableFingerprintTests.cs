@@ -361,6 +361,15 @@ public class DmTableFingerprintTests
             {
                 Set(v => v is null ? 7 : (int)v + 1);
             }
+            else if (propertyType == typeof(bool?))
+            {
+                // Unstated, true and false are three different models.
+                into.AddRange(
+                    new bool?[] { null, true, false }
+                        .Where(v => !Equals(v, property.GetValue(locate(Model()))))
+                        .Select(v => ($"{name}={v}", (Action<DmTable>)(table => property.SetValue(locate(table), v))))
+                );
+            }
             else if (propertyType == typeof(bool))
             {
                 Set(v => !(bool)v!);

@@ -26,7 +26,11 @@ public sealed class DmColumnAttribute : Attribute
     /// <param name="isPrimaryKey">Whether the column is part of the primary key.</param>
     /// <param name="isAutoIncrement">Whether the column is auto-incremented.</param>
     /// <param name="isUnique">Whether the column is unique.</param>
-    /// <param name="isUnicode">Whether the column is Unicode.</param>
+    /// <param name="isUnicode">
+    /// True or false to say whether the column holds Unicode text, or null, the default, to leave it to the provider:
+    /// SQL Server uses <c>nvarchar</c>, or <c>varchar</c> when this is false. Declared as an object only because an
+    /// attribute cannot take a nullable bool; anything but a bool is refused.
+    /// </param>
     /// <param name="isIndexed">Whether the column is indexed.</param>
     /// <param name="isForeignKey">Whether the column is a foreign key.</param>
     /// <param name="referencedTableName">The referenced table name if this column is a foreign key.</param>
@@ -45,7 +49,7 @@ public sealed class DmColumnAttribute : Attribute
         bool isPrimaryKey = false,
         bool isAutoIncrement = false,
         bool isUnique = false,
-        bool isUnicode = false,
+        object? isUnicode = null,
         bool isIndexed = false,
         bool isForeignKey = false,
         string? referencedTableName = null,
@@ -65,7 +69,12 @@ public sealed class DmColumnAttribute : Attribute
         IsPrimaryKey = isPrimaryKey;
         IsAutoIncrement = isAutoIncrement;
         IsUnique = isUnique;
-        IsUnicode = isUnicode;
+        IsUnicode = isUnicode switch
+        {
+            null => null,
+            bool value => value,
+            _ => throw new ArgumentException("isUnicode must be true or false.", nameof(isUnicode)),
+        };
         IsIndexed = isIndexed;
         IsForeignKey = isForeignKey;
         ReferencedTableName = referencedTableName;
@@ -131,9 +140,9 @@ public sealed class DmColumnAttribute : Attribute
     public bool IsUnique { get; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the column explicitly supports unicode characters.
+    /// Gets whether the column holds Unicode text, or null when that is left to the provider.
     /// </summary>
-    public bool IsUnicode { get; set; }
+    public bool? IsUnicode { get; }
 
     /// <summary>
     /// Gets a value indicating whether the column is indexed.

@@ -41,7 +41,7 @@ public interface IDatabaseColumnMethods
     /// <param name="isPrimaryKey">Whether the column is a primary key.</param>
     /// <param name="isAutoIncrement">Whether the column is auto-incremented.</param>
     /// <param name="isUnique">Whether the column is unique.</param>
-    /// <param name="isUnicode">Whether the column supports unicode characters.</param>
+    /// <param name="isUnicode">Whether the column holds Unicode text. Null, the default, leaves it to the provider: SQL Server uses nvarchar, or varchar when this is false.</param>
     /// <param name="isIndexed">Whether the column is indexed.</param>
     /// <param name="isForeignKey">Whether the column is a foreign key.</param>
     /// <param name="referencedTableName">The referenced table name for the foreign key.</param>
@@ -67,7 +67,7 @@ public interface IDatabaseColumnMethods
         bool isPrimaryKey = false,
         bool isAutoIncrement = false,
         bool isUnique = false,
-        bool isUnicode = false,
+        bool? isUnicode = null,
         bool isIndexed = false,
         bool isForeignKey = false,
         string? referencedTableName = null,

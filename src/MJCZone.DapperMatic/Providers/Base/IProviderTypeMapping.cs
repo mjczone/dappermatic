@@ -12,7 +12,7 @@ public interface IProviderTypeMapping
     string BooleanType { get; }
 
     /// <summary>
-    /// Gets a value indicating whether this provider supports Unicode by default.
+    /// Gets a value indicating whether text is Unicode on this provider when a model does not say.
     /// </summary>
     bool IsUnicodeProvider { get; }
 

@@ -33,7 +33,7 @@ public abstract class ProviderTypeMappingBase : IProviderTypeMapping
     {
         return CreateStringTypeInternal(
             length: 1,
-            isUnicode: descriptor.IsUnicode.GetValueOrDefault(false),
+            isUnicode: descriptor.IsUnicode.GetValueOrDefault(IsUnicodeProvider),
             isFixedLength: true
         );
     }
@@ -49,7 +49,7 @@ public abstract class ProviderTypeMappingBase : IProviderTypeMapping
         // correct type when reading the schema
         return CreateStringTypeInternal(
             length: descriptor.Length.GetValueOrDefault(TypeMappingDefaults.DefaultStringLength),
-            isUnicode: descriptor.IsUnicode.GetValueOrDefault(false),
+            isUnicode: descriptor.IsUnicode.GetValueOrDefault(IsUnicodeProvider),
             isFixedLength: descriptor.IsFixedLength.GetValueOrDefault(false)
         );
     }

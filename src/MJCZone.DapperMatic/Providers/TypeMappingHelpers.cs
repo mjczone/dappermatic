@@ -426,7 +426,7 @@ public static class TypeMappingHelpers
             "postgresql" => new DotnetTypeToSqlTypeConverter(d => CreateJsonType("jsonb", isText: false)),
             "sqlserver" => new DotnetTypeToSqlTypeConverter(d =>
             {
-                var sqlType = d.IsUnicode == true ? "nvarchar(max)" : "varchar(max)";
+                var sqlType = d.IsUnicode == false ? "varchar(max)" : "nvarchar(max)";
                 return CreateJsonType(sqlType, isText: true);
             }),
             "sqlite" => new DotnetTypeToSqlTypeConverter(d => CreateJsonType("text", isText: true)),
@@ -440,7 +440,7 @@ public static class TypeMappingHelpers
     /// <param name="provider">The database provider name.</param>
     /// <param name="isUnicode">Whether to use Unicode storage for text-based JSON (relevant for SQL Server/SQLite).</param>
     /// <returns>A SqlTypeDescriptor optimized for the provider's JSON capabilities.</returns>
-    public static SqlTypeDescriptor CreateProviderOptimizedJsonType(string provider, bool isUnicode = false)
+    public static SqlTypeDescriptor CreateProviderOptimizedJsonType(string provider, bool isUnicode = true)
     {
         return provider.ToLowerInvariant() switch
         {

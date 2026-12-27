@@ -115,34 +115,6 @@ public sealed class SqlServerProviderTypeMap : DbProviderTypeMapBase<SqlServerPr
         // );
     }
 
-    #region Custom Provider-Specific Converters (Override base if needed)
-
-    /// <summary>
-    /// Gets the DateTime to SQL type converter with SQL Server specific defaults.
-    /// SQL Server uses datetime instead of datetime2 for DateTime by default in the original implementation.
-    /// This overrides the base implementation to maintain backward compatibility.
-    /// </summary>
-    /// <returns>DateTime to SQL type converter with SQL Server specific behavior.</returns>
-    protected override DotnetTypeToSqlTypeConverter GetDateTimeToSqlTypeConverter()
-    {
-        return new DotnetTypeToSqlTypeConverter(d =>
-        {
-            return d.DotnetType switch
-            {
-                Type t when t == typeof(DateTime) => TypeMappingHelpers.CreateSimpleType(SqlServerTypes.sql_datetime),
-                Type t when t == typeof(DateTimeOffset) => TypeMappingHelpers.CreateSimpleType(
-                    SqlServerTypes.sql_datetimeoffset
-                ),
-                Type t when t == typeof(TimeSpan) => TypeMappingHelpers.CreateSimpleType(SqlServerTypes.sql_time),
-                Type t when t == typeof(DateOnly) => TypeMappingHelpers.CreateSimpleType(SqlServerTypes.sql_date),
-                Type t when t == typeof(TimeOnly) => TypeMappingHelpers.CreateSimpleType(SqlServerTypes.sql_time),
-                _ => TypeMappingHelpers.CreateSimpleType(SqlServerTypes.sql_datetime),
-            };
-        });
-    }
-
-    #endregion // Custom Provider-Specific Converters
-
     #region SqlTypeToDotnetTypeConverters
 
     private static SqlTypeToDotnetTypeConverter GetBooleanToDotnetTypeConverter()

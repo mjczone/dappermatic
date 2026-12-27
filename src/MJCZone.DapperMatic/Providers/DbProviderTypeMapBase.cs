@@ -480,7 +480,7 @@ public abstract partial class DbProviderTypeMapBase<TImpl> : IDbProviderTypeMap
         var numericConverter = GetNumericToSqlTypeConverter();
         var guidConverter = GetGuidToSqlTypeConverter();
         var charConverter = GetCharToSqlTypeConverter();
-        var textConverter = GetTextToSqlTypeConverter(-1, false);
+        var textConverter = GetTextToSqlTypeConverter(-1, GetProviderTypeMapping().IsUnicodeProvider);
         var xmlConverter = GetXmlToSqlTypeConverter();
         var jsonConverter = GetJsonToSqlTypeConverter();
         var dateTimeConverter = GetDateTimeToSqlTypeConverter();

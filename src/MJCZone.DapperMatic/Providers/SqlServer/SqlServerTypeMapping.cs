@@ -5,8 +5,22 @@ namespace MJCZone.DapperMatic.Providers.SqlServer;
 /// </summary>
 public class SqlServerTypeMapping : ProviderTypeMappingBase
 {
+    /// <summary>The longest length nvarchar and nchar can state.</summary>
+    internal const int MaxUnicodeLength = 4000;
+
+    /// <summary>The longest length varchar, char, varbinary and binary can state.</summary>
+    internal const int MaxNonUnicodeLength = 8000;
+
     /// <inheritdoc />
     public override string BooleanType => SqlServerTypes.sql_bit;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A varchar column stores every character outside its code page as a question mark, without an error, and
+    /// drivers send strings as nvarchar, which keeps SQL Server from seeking in an index on a varchar column of a
+    /// SQL collation. So varchar is used only when a model asks for it.
+    /// </remarks>
+    public override bool IsUnicodeProvider => true;
 
     /// <inheritdoc />
     public override Dictionary<Type, string> NumericTypeMap { get; } =
@@ -35,10 +49,10 @@ public class SqlServerTypeMapping : ProviderTypeMappingBase
     /// <inheritdoc />
     public override SqlTypeDescriptor CreateObjectType(DotnetTypeDescriptor descriptor)
     {
-        // Objects are stored as JSON strings - use VARCHAR(MAX) or NVARCHAR(MAX) based on unicode flag
-        var sqlType =
-            descriptor.IsUnicode == true ? $"{SqlServerTypes.sql_nvarchar}(max)" : $"{SqlServerTypes.sql_varchar}(max)";
-        return TypeMappingHelpers.CreateLobType(sqlType, descriptor.IsUnicode.GetValueOrDefault(false));
+        // Objects are stored as JSON strings - use NVARCHAR(MAX), or VARCHAR(MAX) when the model asks for it
+        var isUnicode = descriptor.IsUnicode.GetValueOrDefault(IsUnicodeProvider);
+        var sqlType = isUnicode ? $"{SqlServerTypes.sql_nvarchar}(max)" : $"{SqlServerTypes.sql_varchar}(max)";
+        return TypeMappingHelpers.CreateLobType(sqlType, isUnicode);
     }
 
     /// <inheritdoc />
@@ -114,8 +128,9 @@ public class SqlServerTypeMapping : ProviderTypeMappingBase
             length = TypeMappingDefaults.DefaultStringLength;
         }
 
+        // A stated length can go up to 4,000 characters for nvarchar and 8,000 for varchar; beyond that only max holds it.
         string sqlType;
-        if (length == TypeMappingDefaults.MaxLength || length == int.MaxValue)
+        if (length == TypeMappingDefaults.MaxLength || length > (isUnicode ? MaxUnicodeLength : MaxNonUnicodeLength))
         {
             sqlType = isUnicode ? $"{SqlServerTypes.sql_nvarchar}(max)" : $"{SqlServerTypes.sql_varchar}(max)";
             return new SqlTypeDescriptor(sqlType)

@@ -657,7 +657,7 @@ public sealed class DmColumnAttribute : Attribute
         bool isPrimaryKey = false,
         bool isAutoIncrement = false,
         bool isUnique = false,
-        bool isUnicode = false,
+        object? isUnicode = null, // true or false
         bool isIndexed = false,
         bool isForeignKey = false,
         string? referencedTableName = null,
@@ -680,7 +680,7 @@ public sealed class DmColumnAttribute : Attribute
 - `IsPrimaryKey` - Part of primary key
 - `IsAutoIncrement` - Auto-increment/identity column
 - `IsUnique` - Unique constraint
-- `IsUnicode` - Use Unicode types (nvarchar vs varchar)
+- `IsUnicode` - Leave out for the provider's default (nvarchar on SQL Server); `false` gives varchar
 - `IsIndexed` - Create index on this column
 - `IsForeignKey` - Foreign key column
 - `ReferencedTableName` - Referenced table for foreign key

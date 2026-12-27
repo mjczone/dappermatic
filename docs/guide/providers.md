@@ -589,8 +589,8 @@ public decimal Price { get; set; }
 
 | .NET Type | SQL Server | MySQL     | PostgreSQL  | SQLite    | Unicode | Notes |
 | --------- | ---------- | --------- | ----------- | --------- | ------- | ----- |
-| `char`    | `CHAR(1)`  | `CHAR(1)` | `BPCHAR(1)` | `CHAR(1)` | No      | Default (non-unicode) |
-| `char`    | `NCHAR(1)` | `CHAR(1)` | `BPCHAR(1)` | `NCHAR(1)` | Yes    | Unicode |
+| `char`    | `CHAR(1)`  | `CHAR(1)` | `BPCHAR(1)` | `CHAR(1)` | No      | Non-unicode (`isUnicode: false` on SQL Server, the default on SQLite) |
+| `char`    | `NCHAR(1)` | `CHAR(1)` | `BPCHAR(1)` | `NCHAR(1)` | Yes    | Unicode (the default on SQL Server) |
 
 ::: info Character Type Notes
 - **PostgreSQL**: `BPCHAR` = "blank-padded char" (internal name for CHAR type)
@@ -615,6 +615,11 @@ public decimal Price { get; set; }
 | `string`  | `CHAR(234)`  | `CHAR(234)` | `BPCHAR(234)` | `CHAR(234)` | No    | 234    | Yes           | Fixed-length CHAR |
 | `string`  | `NCHAR(234)` | `CHAR(234)` | `BPCHAR(234)` | `NCHAR(234)` | Yes  | 234    | Yes           | Fixed-length NCHAR |
 
+::: info String Type Notes
+- **SQL Server**: text is `NVARCHAR` unless the column says `isUnicode: false`, because `VARCHAR` stores every character outside its code page as `?`, without an error. `NVARCHAR` can state up to 4,000 characters and `VARCHAR` up to 8,000; a longer `length` becomes `MAX`. `NVARCHAR` takes two bytes a character, and an index key can hold 1,700 bytes (900 for a clustered key).
+- **MySQL / MariaDB**: tables are created as `utf8mb4`. The MySql.Data driver uses the server's own character set unless the connection string has `CharSet=utf8mb4`, and where that is `latin1`, as on MySQL 5.7, other characters are sent as `?`.
+:::
+
 ::: tip String Type Configuration
 ```csharp
 // Default (variable length, unicode, 255 chars)
@@ -632,7 +637,7 @@ public string LongText { get; set; }
 [DmColumn(providerDataType: "char(10)")]
 public string Code { get; set; }
 
-// Non-unicode (SQL Server only)
+// Non-unicode: VARCHAR instead of NVARCHAR (SQL Server only)
 [DmColumn(isUnicode: false)]
 public string AsciiOnly { get; set; }
 ```
@@ -648,13 +653,14 @@ public string AsciiOnly { get; set; }
 
 | .NET Type        | SQL Server       | MySQL       | PostgreSQL   | SQLite     | Notes |
 | ---------------- | ---------------- | ----------- | ------------ | ---------- | ----- |
-| `DateTime`       | `DATETIME`       | `DATETIME`  | `TIMESTAMP`  | `DATETIME` | |
+| `DateTime`       | `DATETIME2`      | `DATETIME`  | `TIMESTAMP`  | `DATETIME` | |
 | `DateTimeOffset` | `DATETIMEOFFSET` | `TIMESTAMP` | `TIMESTAMPTZ` | `DATETIME` | MySQL: TIMESTAMP type |
 | `TimeSpan`       | `TIME`           | `TIME`      | `INTERVAL`   | `TIME`     | PostgreSQL: INTERVAL for durations |
 | `DateOnly`       | `DATE`           | `DATE`      | `DATE`       | `DATE`     | .NET 6+ |
 | `TimeOnly`       | `TIME`           | `TIME`      | `TIME`       | `TIME`     | .NET 6+ |
 
 ::: info Date & Time Notes
+- **SQL Server**: `DATETIME2` keeps 100 nanoseconds; `precision` sets fewer digits, as in `[DmColumn(precision: 3)]`. Dapper sends dates as `DATETIME`, which is coarser, unless `DapperMaticTypeMapping.Initialize()` was called: see [Dates on SQL Server](./dml-query-support#dates-on-sql-server).
 - **PostgreSQL**: `TIMESTAMPTZ` = timestamp with time zone, `INTERVAL` for time spans/durations
 - **MySQL**: DateTime precision defaults can vary by version. Modern MySQL supports fractional seconds.
 - **SQLite**: Stores date/time as TEXT, INTEGER, or REAL. DapperMatic uses TEXT format for compatibility.

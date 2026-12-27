@@ -192,6 +192,9 @@ DapperMaticTypeMapping.Initialize(new DapperMaticMappingOptions
 
     // Look through the application's assemblies for model property types that need a handler
     ScanEntryAssembly = true,
+
+    // Send DateTime to SQL Server as datetime2; see "Dates on SQL Server". Null decides by the drivers present
+    SendDateTimeAsDateTime2 = null,
 });
 ```
 
@@ -305,6 +308,14 @@ DapperMaticTypeMapping.RegisterJsonTypes(typeof(List<string>), typeof(int[]));
 Arrays registered this way stay native on PostgreSQL. `DateTimeOffset[]` is the one exception to the default: it always has a handler, because Npgsql reads `timestamptz[]` as `DateTime[]`.
 
 Collections of anything else, and dictionaries, are never used for `IN` lists, so they are always JSON.
+
+### Dates on SQL Server
+
+DapperMatic creates `DateTime` columns as `datetime2`. Dapper on its own sends a `DateTime` as `datetime`, which rounds the time to about 3 milliseconds and refuses years before 1753, so a value read from a `datetime2` column and sent back in `WHERE updated_at = @updatedAt` finds nothing. `Initialize()` therefore registers a handler that sends `datetime2`, when the application has a SQL Server driver and does not have MySql.Data. Other databases get dates as before.
+
+- **Columns that are still `datetime`**, such as those version 0.2.0 created, have the opposite problem: they no longer equal a value read from them. Set `SendDateTimeAsDateTime2 = false` until the columns are changed.
+- **`IN` lists of dates** do not go through Dapper's handlers, so on SQL Server they still send `datetime`. An application that uses only SQL Server can cover them too, with `SqlMapper.AddTypeMap(typeof(DateTime), DbType.DateTime2)` after `Initialize()`. Do not do this where the same application uses PostgreSQL, MySql.Data or System.Data.SQLite, which do not accept that type for every date.
+- **With MySql.Data in the application**, the handler is not registered by default, because it makes `IN` lists of dates find nothing on that driver. Set `SendDateTimeAsDateTime2 = true` to have it anyway, or use MySqlConnector.
 
 ### Your Own Types
 

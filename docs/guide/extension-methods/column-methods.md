@@ -167,7 +167,7 @@ bool emailCreated = await connection.CreateColumnIfNotExistsAsync(
 - `isPrimaryKey` (optional) - Whether column is part of primary key (default: false)
 - `isAutoIncrement` (optional) - Whether column auto-increments (default: false)
 - `isUnique` (optional) - Whether column has unique constraint (default: false)
-- `isUnicode` (optional) - Whether column supports unicode characters (default: false)
+- `isUnicode` (optional) - Whether the column holds Unicode text (default: null, the provider's default; `false` gives `varchar` on SQL Server)
 - `isIndexed` (optional) - Whether to create index on column (default: false)
 - `isForeignKey` (optional) - Whether column is a foreign key (default: false)
 - `referencedTableName` (optional) - Referenced table for foreign key

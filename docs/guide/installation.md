@@ -75,6 +75,12 @@ DapperMatic is now the schema library alone. Schema methods, reconciliation, mig
 - The row methods and queries in `MJCZone.DapperMatic.Dml` (`InsertAsync`, `From<T>()` and the rest), with the attributes only they used: `DmRelation`, `DmSoftDelete`, `DmConcurrencyToken`, `DmTenantKey`, `DmCreatedAt`, `DmCreatedBy`, `DmUpdatedAt` and `DmUpdatedBy`. Mark a property that held a relation with `[DmIgnore]`, or it is taken for a column. Write queries with Dapper or another query library.
 - The access policies in `MJCZone.DapperMatic.Security` (`DmPolicy`, `DmAccessContext`, `DmTenant`), and `DmTelemetry`.
 
+On SQL Server, two defaults changed for columns created from now on. Existing columns are left as they are, and reconciliation does not report them.
+
+- **Text is `nvarchar`** where it was `varchar`, which stored every character outside its code page as `?`. Set `isUnicode: false` to keep `varchar`. A new column with a foreign key to an existing `varchar` column needs that, because SQL Server requires both to have the same type.
+- **`DateTime` is `datetime2`** where it was `datetime`, and `DapperMaticTypeMapping.Initialize()` makes Dapper send `datetime2`. If your queries compare existing `datetime` columns for equality with values read from them, set `SendDateTimeAsDateTime2 = false`; see [Dates on SQL Server](./dml-query-support#dates-on-sql-server).
+- `IsUnicode` on `DmColumn` and `DmColumnAttribute` is now a `bool?`, where null leaves the choice to the provider.
+
 ## Verify Installation
 
 Create a simple test to verify everything is working:

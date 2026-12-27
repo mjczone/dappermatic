@@ -8,7 +8,7 @@ namespace MJCZone.DapperMatic.Tests.JsonCollections;
 
 // The DML tests again, one database per provider, with collections of simple values stored as JSON.
 // DapperMaticTypeMapping.Initialize runs once per process and Dapper's handlers are process-wide, so this setting
-// gets a process of its own: this test project.
+// gets a process of its own: this test project. It also turns on SendDateTimeAsDateTime2, for the same reason.
 
 /// <summary>
 /// Initializes DapperMatic's type mapping for this test run, before any test can.
@@ -22,6 +22,7 @@ internal static class JsonCollectionsMode
             {
                 HandlerPrecedence = TypeHandlerPrecedence.OverrideExisting,
                 StoreSimpleCollectionsAsJson = true,
+                SendDateTimeAsDateTime2 = true, // off by default here, where MySql.Data is present
             }
         );
 }

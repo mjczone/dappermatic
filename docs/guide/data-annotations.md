@@ -496,6 +496,7 @@ public class Product
 - `isPrimaryKey` - Whether column is part of primary key
 - `isAutoIncrement` - Whether column auto-increments
 - `isUnique` - Whether column has unique constraint
+- `isUnicode` - `false` makes a text column `varchar` rather than `nvarchar` on SQL Server. Leave it out for the provider's default
 - `isIndexed` - Whether to create an index
 - `checkExpression` - Check constraint expression
 - `defaultExpression` - Default value expression

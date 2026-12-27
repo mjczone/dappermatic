@@ -33,6 +33,7 @@ public partial class SqlServerMethods
                 c.DATA_TYPE AS data_type,
                 c.CHARACTER_MAXIMUM_LENGTH AS max_length,
                 c.NUMERIC_PRECISION AS numeric_precision,
+                c.DATETIME_PRECISION AS datetime_precision,
                 c.NUMERIC_SCALE AS numeric_scale
 
             FROM INFORMATION_SCHEMA.TABLES t
@@ -63,6 +64,7 @@ public partial class SqlServerMethods
             string data_type,
             int? max_length,
             int? numeric_precision,
+            int? datetime_precision,
             int? numeric_scale
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
@@ -433,6 +435,14 @@ public partial class SqlServerMethods
                     {
                         fullProviderDataType += $"({normalizedLength.Value})";
                     }
+                }
+                else if (
+                    tableColumn.datetime_precision is >= 0 and < 7
+                    && tableColumn.data_type.ToLowerInvariant() is "datetime2" or "datetimeoffset" or "time"
+                )
+                {
+                    // Seven digits is what these types have when none are stated
+                    fullProviderDataType += $"({tableColumn.datetime_precision})";
                 }
                 else if (tableColumn.numeric_precision.HasValue)
                 {

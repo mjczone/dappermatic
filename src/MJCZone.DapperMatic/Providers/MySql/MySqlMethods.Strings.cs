@@ -36,7 +36,7 @@ public partial class MySqlMethods
             || dbVersion.Major == 11;
         // || (dbVersion.Major == 10 && dbVersion < new Version(10, 5, 25));
 
-        if (!doNotAddUtf8Mb4 && column.IsUnicode)
+        if (!doNotAddUtf8Mb4 && column.IsUnicode == true)
         {
             // make it unicode by default
             nameAndType += " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci";

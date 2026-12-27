@@ -183,11 +183,25 @@ public static partial class DapperMaticTypeMapping
         TryAddTypeHandler(timeOnlyHandler, typeof(TimeOnly), replaceDapperMapping: true);
         TryAddTypeHandler(timeOnlyHandler, typeof(TimeOnly?), replaceDapperMapping: true);
 
+        if (_options.SendDateTimeAsDateTime2 ?? (HasSqlServerDriver() && !HasMySqlDataDriver()))
+        {
+            var dateTimeHandler = new SmartDateTimeTypeHandler();
+            TryAddTypeHandler(dateTimeHandler, typeof(DateTime), replaceDapperMapping: true);
+            TryAddTypeHandler(dateTimeHandler, typeof(DateTime?), replaceDapperMapping: true);
+        }
+
         var dateTimeOffsetHandler = new SmartScalarDateTimeTypeHandler<DateTimeOffset>();
         TryAddTypeHandler(dateTimeOffsetHandler, typeof(DateTimeOffset), replaceDapperMapping: true);
         TryAddTypeHandler(dateTimeOffsetHandler, typeof(DateTimeOffset?), replaceDapperMapping: true);
 #pragma warning restore CA2263
     }
+
+    private static bool HasSqlServerDriver() =>
+        Type.GetType("Microsoft.Data.SqlClient.SqlParameter, Microsoft.Data.SqlClient") is not null
+        || Type.GetType("System.Data.SqlClient.SqlParameter, System.Data.SqlClient") is not null;
+
+    private static bool HasMySqlDataDriver() =>
+        Type.GetType("MySql.Data.MySqlClient.MySqlParameter, MySql.Data") is not null;
 
     /// <summary>
     /// Registers PostgreSQL-specific type handlers for network, range, and spatial types.

@@ -21,6 +21,14 @@ internal static class ProviderParameter
     public static bool IsNpgsql(IDbDataParameter parameter) => TypeName(parameter).Contains("Npgsql", StringComparison.Ordinal);
 
     /// <summary>
+    /// Determines whether a parameter belongs to Microsoft.Data.SqlClient or System.Data.SqlClient.
+    /// </summary>
+    /// <param name="parameter">The parameter.</param>
+    /// <returns>True for a SQL Server parameter.</returns>
+    public static bool IsSqlServer(IDbDataParameter parameter) =>
+        TypeName(parameter).Contains("SqlClient.SqlParameter", StringComparison.Ordinal);
+
+    /// <summary>
     /// Determines whether a parameter belongs to MySql.Data or MySqlConnector.
     /// </summary>
     /// <param name="parameter">The parameter.</param>
