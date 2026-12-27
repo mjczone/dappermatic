@@ -311,11 +311,38 @@ Collections of anything else, and dictionaries, are never used for `IN` lists, s
 
 ### Dates on SQL Server
 
-DapperMatic creates `DateTime` columns as `datetime2`. Dapper on its own sends a `DateTime` as `datetime`, which rounds the time to about 3 milliseconds and refuses years before 1753, so a value read from a `datetime2` column and sent back in `WHERE updated_at = @updatedAt` finds nothing. `Initialize()` therefore registers a handler that sends `datetime2`, when the application has a SQL Server driver and does not have MySql.Data. Other databases get dates as before.
+DapperMatic creates `DateTime` columns as `datetime2`. Dapper on its own sends a `DateTime` as `datetime`, which rounds the time to about 3 milliseconds and refuses years before 1753, so a value read from a `datetime2` column and sent back in `WHERE updated_at = @updatedAt` finds nothing. `Initialize()` makes Dapper send `datetime2`, depending on the drivers the application has:
 
-- **Columns that are still `datetime`**, such as those version 0.2.0 created, have the opposite problem: they no longer equal a value read from them. Set `SendDateTimeAsDateTime2 = false` until the columns are changed.
-- **`IN` lists of dates** do not go through Dapper's handlers, so on SQL Server they still send `datetime`. An application that uses only SQL Server can cover them too, with `SqlMapper.AddTypeMap(typeof(DateTime), DbType.DateTime2)` after `Initialize()`. Do not do this where the same application uses PostgreSQL, MySql.Data or System.Data.SQLite, which do not accept that type for every date.
-- **With MySql.Data in the application**, the handler is not registered by default, because it makes `IN` lists of dates find nothing on that driver. Set `SendDateTimeAsDateTime2 = true` to have it anyway, or use MySqlConnector.
+| Drivers in the application | Dates sent to SQL Server |
+|----------------------------|--------------------------|
+| SQL Server, with or without MySqlConnector and Microsoft.Data.Sqlite | `datetime2` everywhere |
+| Also Npgsql or System.Data.SQLite | `datetime2`, except in `IN` lists |
+| Also MySql.Data | As Dapper sends them, unless `SendDateTimeAsDateTime2 = true` |
+
+Those three drivers do not accept `datetime2` for every date, so beside them a type handler is used, and Dapper does not call handlers for the values of an `IN` list. On SQL Server such a list does not match `datetime2` columns, and does not use an index on `datetime` columns. With MySql.Data a handler makes every `IN` list of dates find nothing, so it is registered there only on request. Dates sent to other databases do not change.
+
+#### Columns that are still `datetime`
+
+Version 0.2.0 and earlier created `datetime` columns, and neither the migrator nor reconciliation changes them. They have the opposite problem: most values read from one no longer equal it when sent as `datetime2`. New columns are `datetime2`, so an upgraded database has both kinds, and no single setting suits both. If your queries compare dates for equality, choose one kind:
+
+- **Convert the old columns** to `datetime2`. SQL Server refuses this while an index or a default constraint uses the column, so drop those first.
+
+  ```csharp
+  await connection.AlterColumnIfExistsAsync(null, "orders", "updated_at", "datetime2", isNullable: false);
+  ```
+
+- **Or stay with `datetime`**: set `SendDateTimeAsDateTime2 = false`, and give the date properties of your models `providerDataType: "{sqlserver:datetime}"`, so that new columns match the old ones.
+
+### Decimals on SQLite with .NET 11
+
+SQLite stores a decimal with a fraction as a floating-point number. Up to .NET 10, converting one back to a `decimal` rounded it to 15 digits; .NET 11 returns its exact binary value, so a stored `12.34` is read as `12.339999999999999857891452848`. This happens with Dapper alone too.
+
+- **Microsoft.Data.Sqlite**: call `DapperMaticTypeMapping.Initialize()`, and decimals are read with the digits that were stored.
+- **System.Data.SQLite**: the driver converts the value before Dapper sees it, so add `Flags=Default,GetDecimalAsText` to the connection string.
+
+### Unions
+
+On .NET 11, a C# union in a model is stored as JSON like any other type of your own. The JSON holds the value without saying which case it is, so a union with more than one object case needs `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]`, which tells the cases apart by their properties. Without it such a value is written, but reading it fails.
 
 ### Your Own Types
 

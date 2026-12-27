@@ -211,6 +211,8 @@ foreach (var failed in result.Failed)
 }
 ```
 
+`DmSchemaLayout` is set once, at startup; configuring it again replaces the earlier layout. `SharedSchema` names the schema the shared models are in, and `Shared` declares them: one at a time as above, or as a list of types, such as those an assembly scan found, with `Shared(typeof(Plan), typeof(Setting))`. A deployment with a single schema needs no layout.
+
 - The shared schema runs first, then the others, up to `maxParallelism` at once, each on a connection of its own from the factory.
 - Each schema has its own ledger, lock and transaction, so one that fails does not stop the others, and records nothing: the next run migrates it again. `MigrateAsync` is unchanged for a deployment with one schema.
 - A schema that does not exist is created.

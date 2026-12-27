@@ -52,7 +52,8 @@ public abstract partial class DatabaseMethodsTests
         Assert.Contains(table.DefaultConstraints, d => d.ColumnName.Equals("amount", StringComparison.OrdinalIgnoreCase));
 
         Assert.Equal("hello", await db.ExecuteScalarAsync<string>($"SELECT label FROM {tableName} WHERE id = 1"));
-        Assert.Equal(12.34m, await db.ExecuteScalarAsync<decimal>($"SELECT amount FROM {tableName} WHERE id = 1"));
+        // SQLite stores it as a real, which .NET 11 converts to a decimal exactly unless DapperMatic's mapping is on.
+        Assert.Equal(12.34m, Math.Round(await db.ExecuteScalarAsync<decimal>($"SELECT amount FROM {tableName} WHERE id = 1"), 10));
 
         // The columns accept nulls now.
         await db.ExecuteAsync($"INSERT INTO {tableName} (id, label, amount) VALUES (2, NULL, NULL)");

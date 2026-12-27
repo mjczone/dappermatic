@@ -16,7 +16,7 @@
     <AssemblyName>MJCZone.DapperMatic</AssemblyName>
     <!-- License Information -->
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <Copyright>Copyright 2025 MJCZone Inc.</Copyright>
+    <Copyright>Copyright 2025-2026 MJCZone Inc.</Copyright>
     <Authors>MJCZone Inc.</Authors>
     <Company>MJCZone Inc.</Company>
   </PropertyGroup>

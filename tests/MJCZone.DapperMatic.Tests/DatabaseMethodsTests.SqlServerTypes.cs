@@ -69,6 +69,44 @@ public abstract partial class DatabaseMethodsTests
         await db.DropTableIfExistsAsync(null, name);
     }
 
+    /// <summary>
+    /// Altering a column to match a model that does not say varchar or nvarchar, datetime or datetime2, keeps the one
+    /// the column has, also where an index would refuse the change; a model that does say converts it.
+    /// </summary>
+    [Fact]
+    protected virtual async Task Altering_a_column_converts_its_type_only_when_the_model_says_so_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        if (db.GetDbProviderType() != DbProviderType.SqlServer)
+        {
+            return; // SQL Server types
+        }
+
+        const string name = "altered_types";
+        await db.DropTableIfExistsAsync(null, name);
+        await db.ExecuteAsync(
+            $"""
+            CREATE TABLE {name} (id int NOT NULL CONSTRAINT pk_{name} PRIMARY KEY, label varchar(50) NOT NULL,
+                body varchar(50) NOT NULL, seen_at datetime NOT NULL, made_at datetime NOT NULL);
+            CREATE INDEX ix_{name}_label ON {name} (label);
+            CREATE INDEX ix_{name}_seen_at ON {name} (seen_at);
+            """
+        );
+
+        var seenAt = new DmColumn(null, name, "seen_at", typeof(DateTime), isNullable: true);
+        Assert.True(await db.AlterColumnIfExistsAsync(new DmColumn(null, name, "label", typeof(string), length: 50, isNullable: true)));
+        Assert.True(await db.AlterColumnIfExistsAsync(seenAt));
+        Assert.Equal(["varchar(50)", "datetime"], await TypesAsync(db, name, "label", "seen_at"));
+        Assert.True((await db.GetColumnAsync(null, name, "label"))!.IsNullable);
+        Assert.True((await db.GetColumnAsync(null, name, "seen_at"))!.IsNullable);
+        Assert.Empty(seenAt.ProviderDataTypes); // the definition passed in is not changed
+
+        Assert.True(await db.AlterColumnIfExistsAsync(new DmColumn(null, name, "body", typeof(string), length: 50, isUnicode: true)));
+        Assert.True(await db.AlterColumnIfExistsAsync(null, name, "made_at", "datetime2", isNullable: false));
+        Assert.Equal(["nvarchar(50)", "datetime2"], await TypesAsync(db, name, "body", "made_at"));
+        await db.DropTableIfExistsAsync(null, name);
+    }
+
     private static async Task<List<string?>> TypesAsync(System.Data.IDbConnection db, string table, params string[] columns)
     {
         var types = new List<string?>();

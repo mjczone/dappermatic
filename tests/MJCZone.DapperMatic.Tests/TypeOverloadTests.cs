@@ -57,5 +57,7 @@ public class TypeOverloadTests
 
     // An expression over T: T is needed at compile time.
     private static bool IsTypedOver(Type parameterType, Type t) =>
-        parameterType.IsGenericType && parameterType.ToString().Contains(t.Name, StringComparison.Ordinal);
+        parameterType.IsGenericType
+        && parameterType.GetGenericTypeDefinition() == typeof(Expression<>)
+        && parameterType.GetGenericArguments()[0].GetGenericArguments().Contains(t);
 }

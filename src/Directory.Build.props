@@ -16,7 +16,7 @@
   <PropertyGroup>
     <Authors>MJCZone Inc.</Authors>
     <Company>MJCZone Inc.</Company>
-    <Copyright>Copyright 2025 MJCZone Inc.</Copyright>
+    <Copyright>Copyright 2025-2026 MJCZone Inc.</Copyright>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="9.0.0">

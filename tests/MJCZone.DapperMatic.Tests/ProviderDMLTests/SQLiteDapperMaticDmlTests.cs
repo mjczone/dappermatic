@@ -29,8 +29,15 @@ public class SQLite_3_DapperMaticDmlTests(ITestOutputHelper output)
             File.Delete(DatabaseFileName);
         }
 
+        // System.Data.SQLite converts a real to a decimal itself, which .NET 11 does exactly: 12.34 is read as
+        // 12.339999999999999857891452848. Applications on .NET 11 need this setting; .NET 10 works without it.
+#if NET11_0_OR_GREATER
+        const string flags = "Flags=Default,GetDecimalAsText;";
+#else
+        const string flags = "";
+#endif
         var db = new Logging.DbLoggingConnection(
-            new SQLiteConnection($"Data Source={DatabaseFileName};Version=3;BinaryGuid=False;"),
+            new SQLiteConnection($"Data Source={DatabaseFileName};Version=3;BinaryGuid=False;{flags}"),
             new Logging.TestLogger(Output, nameof(SQLiteConnection))
         );
         await db.OpenAsync();

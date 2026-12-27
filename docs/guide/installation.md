@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- .NET 10.0 or later
+- .NET 10.0 or later (tested on .NET 10 and .NET 11)
 - A supported database:
   - SQL Server 2017+, 2019, 2022
   - MySQL 5.7+, 8.4, 9.0 / MariaDB 10.11+, 11.1
@@ -77,8 +77,10 @@ DapperMatic is now the schema library alone. Schema methods, reconciliation, mig
 
 On SQL Server, two defaults changed for columns created from now on. Existing columns are left as they are, and reconciliation does not report them.
 
-- **Text is `nvarchar`** where it was `varchar`, which stored every character outside its code page as `?`. Set `isUnicode: false` to keep `varchar`. A new column with a foreign key to an existing `varchar` column needs that, because SQL Server requires both to have the same type.
-- **`DateTime` is `datetime2`** where it was `datetime`, and `DapperMaticTypeMapping.Initialize()` makes Dapper send `datetime2`. If your queries compare existing `datetime` columns for equality with values read from them, set `SendDateTimeAsDateTime2 = false`; see [Dates on SQL Server](./dml-query-support#dates-on-sql-server).
+- **Text is `nvarchar`** where it was `varchar`, which stored every character outside its code page as `?`. Set `isUnicode: false` to keep `varchar`. These columns need that, or a shorter length:
+  - A new column with a foreign key to an existing `varchar` column, because SQL Server requires both to have the same type.
+  - An indexed, unique or key column longer than 4,000 characters, which would become `nvarchar(max)` and cannot be indexed. An `nvarchar` key also holds half as many characters: 850 in an index, 450 in a clustered primary key.
+- **`DateTime` is `datetime2`** where it was `datetime`, and `DapperMaticTypeMapping.Initialize()` makes Dapper send `datetime2`. **If your queries compare a date column for equality** with a value read from it, as optimistic concurrency checks do, they stop matching existing `datetime` columns: convert those columns or keep `datetime` throughout, as [Dates on SQL Server](./dml-query-support#dates-on-sql-server) shows.
 - `IsUnicode` on `DmColumn` and `DmColumnAttribute` is now a `bool?`, where null leaves the choice to the provider.
 
 ## Verify Installation

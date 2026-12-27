@@ -51,7 +51,7 @@ dotnet add package MJCZone.DapperMatic
 
 ### Prerequisites
 
-- **.NET 10.0** or later
+- **.NET 10.0** or later (tested on .NET 10 and .NET 11)
 
 ---
 

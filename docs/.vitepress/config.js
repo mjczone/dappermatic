@@ -43,6 +43,7 @@ export default defineConfig({
             { text: "Data Annotations", link: "/guide/data-annotations" },
             { text: "Configuration", link: "/guide/configuration" },
             { text: "Migrations", link: "/guide/migrations" },
+            { text: "Errors and Sessions", link: "/guide/errors-and-sessions" },
             { text: "Dapper Type Mapping", link: "/guide/dml-query-support" },
             {
               text: "Extension Methods",

@@ -100,12 +100,18 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         Assert.Equal(1, await Count("seen_at = @at", dynamicParameters));
         Assert.Equal(read.SeenAt, await db.ExecuteScalarAsync<DateTime>($"SELECT MAX(seen_at) FROM {table.TableName}"));
 
-        // Dapper calls no handler for the values of an IN list, so with one the list is only right where the driver
-        // needs no help: see SendDateTimeAsDateTime2.
-        if (!sendsDateTime2)
+        // Dapper calls no handler for the values of an IN list, so with one, a list does not match on SQL Server or
+        // MySql.Data, as SendDateTimeAsDateTime2 says. The other drivers are not affected.
+        if (!sendsDateTime2 || providerType is not (DbProviderType.SqlServer or DbProviderType.MySql))
         {
-            var inList = providerType == DbProviderType.PostgreSql ? "= ANY(@ats)" : "IN @ats";
-            Assert.Equal(1, await Count($"seen_at {inList}", new { ats = new[] { read.SeenAt, read.SeenAt.AddDays(1) } }));
+            // PostgreSQL takes an array. Elsewhere the list must be a type without a handler for IN to expand it, and
+            // the JsonCollections project has one for every declared collection of dates: DynamicParameters goes by the
+            // type of the value instead, here an iterator's.
+            var isPostgreSql = providerType == DbProviderType.PostgreSql;
+            var ats = new[] { 0, 1 }.Select(days => read.SeenAt.AddDays(days));
+            var listParameters = new DynamicParameters();
+            listParameters.Add("ats", isPostgreSql ? ats.ToArray() : ats);
+            Assert.Equal(1, await Count(isPostgreSql ? "seen_at = ANY(@ats)" : "seen_at IN @ats", listParameters));
         }
     }
 

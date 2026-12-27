@@ -2,7 +2,7 @@ namespace MJCZone.DapperMatic.TypeMapping;
 
 /// <summary>
 /// Configuration options for DapperMatic type mapping and query compatibility.
-/// Controls how type handlers are registered for future DML type mapping features.
+/// Controls which Dapper type handlers are registered, and how values are sent and stored.
 /// </summary>
 public class DapperMaticMappingOptions
 {
@@ -56,11 +56,10 @@ public class DapperMaticMappingOptions
     /// 0.2.0 and earlier created them, if queries compare such a column for equality with a value read from it.
     /// </para>
     /// <para>
-    /// This takes a Dapper type handler, and Dapper does not call handlers for the values of an <c>IN</c> list. On
-    /// SQL Server such a list still sends <c>datetime</c>, and with MySql.Data a list of dates finds nothing at all,
-    /// which is why the default leaves applications that have that driver alone; MySqlConnector is not affected.
-    /// An application that uses only SQL Server can cover lists as well, by calling
-    /// <c>SqlMapper.AddTypeMap(typeof(DateTime), DbType.DateTime2)</c> after <c>Initialize</c>.
+    /// In an application that has Npgsql, MySql.Data or System.Data.SQLite as well, this takes a Dapper type handler,
+    /// which Dapper does not call for the values of an <c>IN</c> list. On SQL Server such a list then does not match
+    /// <c>datetime2</c> columns and does not use an index on <c>datetime</c> ones; with MySql.Data a list of dates
+    /// finds nothing at all, which is why the default leaves applications that have that driver alone.
     /// </para>
     /// </remarks>
     public bool? SendDateTimeAsDateTime2 { get; set; }

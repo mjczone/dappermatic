@@ -19,7 +19,9 @@ jobs:
       - name: Setup dotnet
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10
+          dotnet-version: |
+            10
+            11
           source-url: https://nuget.pkg.github.com/mjczone/index.json
         env:
           NUGET_AUTH_TOKEN: ${{secrets.GITHUB_TOKEN}} #github action provided token
@@ -30,3 +32,9 @@ jobs:
       - name: Test
         run: |
           dotnet test -c release --no-build
+
+      # The library targets net10.0; these run it as a .NET 11 application would.
+      - name: Test on .NET 11
+        run: |
+          dotnet test tests/MJCZone.DapperMatic.Tests -c release -p:TestNet11=true -f net11.0
+          dotnet test tests/MJCZone.DapperMatic.Tests.JsonCollections -c release -p:TestNet11=true -f net11.0
