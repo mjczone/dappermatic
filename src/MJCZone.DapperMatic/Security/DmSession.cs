@@ -8,7 +8,8 @@ namespace MJCZone.DapperMatic.Security;
 
 /// <summary>
 /// Sets values on a connection's session, for the database's own row-level security to read:
-/// on PostgreSQL with <c>set_config</c>, read by policies as <c>current_setting('app.tenant_id', true)</c>;
+/// on PostgreSQL with <c>set_config</c>, read by policies as
+/// <c>NULLIF(current_setting('app.tenant_id', true), '')</c> (a reset connection has an empty string, not null);
 /// on SQL Server with <c>sp_set_session_context</c>, read-only, read as <c>SESSION_CONTEXT(N'tenant_id')</c>;
 /// on MySQL and MariaDB as user variables, read as <c>@tenant_id</c>, which needs <c>AllowUserVariables=True</c> in the
 /// connection string (MySQL views cannot read variables; a function that returns one can).
@@ -18,7 +19,8 @@ namespace MJCZone.DapperMatic.Security;
 /// DISCARD ALL, SQL Server's sp_reset_connection, MySqlConnector's connection reset), unless that reset is turned off
 /// in the connection string. MySql.Data does not reset connections by default, so the next user of a pooled connection
 /// would read this one's values: with that driver the connection string must have <c>ConnectionReset=True</c>, or
-/// <c>Pooling=False</c>. A list is set as its values joined by commas.
+/// <c>Pooling=False</c>. Do not use this through PgBouncer in transaction or statement mode, which hands the session, and
+/// so its values, to other clients. A list is set as its values joined by commas.
 /// </remarks>
 public static partial class DmSession
 {

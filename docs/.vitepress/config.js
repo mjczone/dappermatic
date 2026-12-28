@@ -44,6 +44,7 @@ export default defineConfig({
             { text: "Configuration", link: "/guide/configuration" },
             { text: "Migrations", link: "/guide/migrations" },
             { text: "Errors and Sessions", link: "/guide/errors-and-sessions" },
+            { text: "Row-Level Security", link: "/guide/row-level-security" },
             { text: "Dapper Type Mapping", link: "/guide/dml-query-support" },
             {
               text: "Extension Methods",
