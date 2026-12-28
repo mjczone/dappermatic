@@ -63,6 +63,9 @@ jobs:
   deploy-nuget:
     needs: build
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write # lets NuGet verify that this workflow is the one publishing
     steps:
       - name: Setup dotnet
         uses: actions/setup-dotnet@v4
@@ -78,8 +81,16 @@ jobs:
           name: nupkgs-artifact
           path: nupkgs
           
+      # Trusted publishing: the policy on nuget.org names this repository and this file (release.yml),
+      # and belongs to the user below. The key it returns lasts an hour.
+      - name: NuGet login
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: mattjcowan
+
       - name: Push
-        run: dotnet nuget push nupkgs/*.nupkg --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        run: dotnet nuget push nupkgs/*.nupkg --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
 
   # Deploy documentation to Cloudflare Pages after successful NuGet publish
   deploy-docs:
