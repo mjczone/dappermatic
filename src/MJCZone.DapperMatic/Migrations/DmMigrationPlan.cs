@@ -22,7 +22,13 @@ public sealed class DmMigrationPlan
     public IReadOnlyList<DmTableState> ChangedTables => [.. Tables.Where(t => t.NeedsReconcile)];
 
     /// <summary>
+    /// Gets the ledger keys of the tables declared with <see cref="DmMigrator.DropTable(string)"/> that no run has dropped
+    /// yet. A run drops the ones that exist.
+    /// </summary>
+    public IReadOnlyList<string> TablesToDrop { get; init; } = [];
+
+    /// <summary>
     /// Gets a value indicating whether running the migrator would do anything.
     /// </summary>
-    public bool HasChanges => !LedgerExists || Tables.Any(t => t.NeedsReconcile);
+    public bool HasChanges => !LedgerExists || Tables.Any(t => t.NeedsReconcile) || TablesToDrop.Count > 0;
 }

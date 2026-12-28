@@ -21,6 +21,7 @@ public static partial class DbConnectionExtensions
     /// <param name="methods">The database provider, whose spelling of each column type is restated by an alteration.</param>
     /// <param name="refusals">The changes the database is known to refuse.</param>
     /// <param name="renames">The renames already resolved, which the in-memory <paramref name="actual"/> reflects.</param>
+    /// <param name="drops">The drops already resolved, whose elements are gone from <paramref name="actual"/>.</param>
     /// <param name="drift">Drift already found, added to.</param>
     /// <param name="blocked">Blocked elements already found, added to.</param>
     /// <param name="doNotAdd">Elements never to plan as missing, because they exist under a previous name that was not renamed.</param>
@@ -39,6 +40,7 @@ public static partial class DbConnectionExtensions
         IDatabaseMethods methods,
         DmChangeRefusals refusals,
         List<DmSchemaRename> renames,
+        List<DmSchemaDrop> drops,
         List<DmSchemaDrift> drift,
         List<DmSchemaAddition> blocked,
         HashSet<(DmSchemaElementType, string)> doNotAdd
@@ -144,6 +146,7 @@ public static partial class DbConnectionExtensions
                 : [],
             Alterations = alterations,
             Renames = renames,
+            Drops = drops,
             Drift = drift,
             Blocked = blocked,
         };
@@ -198,7 +201,7 @@ public static partial class DbConnectionExtensions
             alterations.Add(alteration);
         }
 
-        // A column in the database that the model lacks is reported, never dropped. With exactly one model column
+        // A column in the database that the model lacks is reported, and dropped only when the model declares that. With exactly one model column
         // missing and one database column unaccounted for, of the same type, the likeliest story is a rename the
         // model did not declare. That is worth saying: adding the new column leaves the data behind in the old one.
         var databaseOnly = actual

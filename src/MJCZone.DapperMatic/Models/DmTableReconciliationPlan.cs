@@ -2,7 +2,7 @@ namespace MJCZone.DapperMatic.Models;
 
 /// <summary>
 /// Describes the difference between a table as described by a model and the table as it exists in the
-/// database, together with the additive work needed to bring the database in line with the model.
+/// database, together with the work needed to bring the database in line with the model.
 /// </summary>
 /// <remarks>
 /// Computing a plan never modifies the database. A plan is a snapshot: it reflects the schema as it was
@@ -86,6 +86,12 @@ public sealed class DmTableReconciliationPlan
     public IReadOnlyList<DmSchemaRename> Renames { get; init; } = [];
 
     /// <summary>
+    /// Gets the elements to drop, in the order they are dropped. Planned only when the plan was asked to apply drops;
+    /// otherwise the elements declared as dropped appear in <see cref="Drift"/>.
+    /// </summary>
+    public IReadOnlyList<DmSchemaDrop> Drops { get; init; } = [];
+
+    /// <summary>
     /// Gets the elements that the model describes but that cannot be created yet, because a column
     /// they depend on is absent from the database and is not being added by this plan.
     /// </summary>
@@ -118,7 +124,8 @@ public sealed class DmTableReconciliationPlan
         || MissingIndexes.Count > 0
         || MissingForeignKeyConstraints.Count > 0
         || Alterations.Count > 0
-        || Renames.Count > 0;
+        || Renames.Count > 0
+        || Drops.Count > 0;
 
     /// <summary>
     /// Gets a value indicating whether any drift was detected between the model and the database.

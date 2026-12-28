@@ -41,7 +41,12 @@ public sealed class DmTableReconciliationResult
     public IReadOnlyList<DmSchemaRename> Renamed { get; init; } = [];
 
     /// <summary>
-    /// Gets the elements that could not be created, altered or renamed, each with the reason.
+    /// Gets the elements that were dropped. Empty unless the reconciliation was asked to apply drops.
+    /// </summary>
+    public IReadOnlyList<DmSchemaDrop> Dropped { get; init; } = [];
+
+    /// <summary>
+    /// Gets the elements that could not be created, altered, renamed or dropped, each with the reason.
     /// </summary>
     /// <remarks>
     /// The reasons range from a column the element depends on not being added in this call, which reconciling
@@ -60,9 +65,9 @@ public sealed class DmTableReconciliationResult
     public IReadOnlyList<DmSchemaDrift> Drift { get; init; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether anything was created, altered or renamed.
+    /// Gets a value indicating whether anything was created, altered, renamed or dropped.
     /// </summary>
-    public bool Changed => Applied.Count > 0 || Altered.Count > 0 || Renamed.Count > 0;
+    public bool Changed => Applied.Count > 0 || Altered.Count > 0 || Renamed.Count > 0 || Dropped.Count > 0;
 
     /// <summary>
     /// Gets a value indicating whether any drift was detected between the model and the database.

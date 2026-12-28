@@ -23,9 +23,10 @@ namespace MJCZone.DapperMatic.Migrations;
 /// query instead of reading every table back from the database.
 /// </para>
 /// <para>
-/// Reconciling is what <see cref="DbConnectionExtensions.ReconcileTableAsync(IDbConnection, DmTable, DmReconcileElements, bool, IDbTransaction?, CancellationToken)"/>
-/// does: additive, with renames declared through previous names, and with safe column alterations unless
-/// <see cref="DmMigrationOptions.ApplySafeAlterations"/> is off. Across the tables of one run, foreign keys are
+/// Reconciling is what <see cref="DbConnectionExtensions.ReconcileTableAsync(IDbConnection, DmTable, DmReconcileElements, bool, bool, IDbTransaction?, CancellationToken)"/>
+/// does: it adds what is missing, renames what is declared through previous names, and, unless
+/// <see cref="DmMigrationOptions.ApplySafeAlterations"/> or <see cref="DmMigrationOptions.ApplyDrops"/> is off, makes safe
+/// column alterations and drops what is declared as dropped. Across the tables of one run, foreign keys are
 /// added after everything else, so tables can reference each other, in any order, and in cycles.
 /// </para>
 /// <para>
@@ -135,7 +136,12 @@ public sealed partial class DmMigrator
                 ? await ledger.ReadAsync(db, null, cancellationToken).ConfigureAwait(false)
                 : new Dictionary<string, LedgerRow>();
 
-            return new DmMigrationPlan { LedgerExists = exists, Tables = Classify(db, fingerprints, rows, force: false) };
+            return new DmMigrationPlan
+            {
+                LedgerExists = exists,
+                Tables = Classify(db, fingerprints, rows, force: false),
+                TablesToDrop = [.. PendingDrops(db, ledger, fingerprints, rows).Select(d => d.TableKey)],
+            };
         }
         finally
         {
@@ -154,7 +160,7 @@ public sealed partial class DmMigrator
     /// closed again afterwards.</param>
     /// <param name="force">True to reconcile every table whatever was recorded: the way to repair a table changed
     /// by hand, which a fingerprint of the model cannot notice. A forced run also reconciles models a rename
-    /// superseded, so run it from the current version of the application.</param>
+    /// or a drop superseded, so run it from the current version of the application.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>What the run did.</returns>
     /// <exception cref="TimeoutException">Another instance held the lock for longer than
@@ -214,6 +220,9 @@ public sealed partial class DmMigrator
             SchemaName = model.SchemaName,
             TableName = model.TableName,
             PreviousNames = model.PreviousNames,
+            DroppedColumns = model.DroppedColumns,
+            DroppedConstraints = model.DroppedConstraints,
+            DroppedIndexes = model.DroppedIndexes,
             Columns = model.Columns,
             PrimaryKeyConstraint = model.PrimaryKeyConstraint,
             CheckConstraints = model.CheckConstraints,
@@ -264,6 +273,9 @@ public sealed partial class DmMigrator
             SchemaName = model.SchemaName,
             TableName = model.TableName,
             PreviousNames = model.PreviousNames,
+            DroppedColumns = model.DroppedColumns,
+            DroppedConstraints = model.DroppedConstraints,
+            DroppedIndexes = model.DroppedIndexes,
             Columns =
             [
                 .. model.Columns.Select(c =>
@@ -307,7 +319,8 @@ public sealed partial class DmMigrator
 
             var rows = await ledger.ReadAsync(db, null, cancellationToken).ConfigureAwait(false);
             var states = Classify(db, fingerprints, rows, force: false);
-            return states.Any(s => s.NeedsReconcile) ? null : new DmMigrationResult { Tables = [.. states.Select(NotReconciled)] };
+            var drops = PendingDrops(db, ledger, fingerprints, rows);
+            return drops.Count > 0 || states.Any(s => s.NeedsReconcile) ? null : new DmMigrationResult { Tables = [.. states.Select(NotReconciled)] };
         }
     }
 
@@ -356,6 +369,7 @@ public sealed partial class DmMigrator
             Applied = [.. first.Applied, .. second.Applied.Where(a => IsForeignKey(a.ElementType))],
             Altered = first.Altered,
             Renamed = [.. first.Renamed, .. second.Renamed.Where(r => IsForeignKey(r.ElementType))],
+            Dropped = first.Dropped,
             Drift = [.. first.Drift, .. second.Drift.Where(d => IsForeignKey(d.ElementType))],
             Blocked = [.. first.Blocked, .. second.Blocked.Where(b => IsForeignKey(b.ElementType))],
         };
@@ -383,6 +397,11 @@ public sealed partial class DmMigrator
             if (result.Altered.Count > 0)
             {
                 parts.Add($"{Count(result.Altered.Count)} altered");
+            }
+
+            if (result.Dropped.Count > 0)
+            {
+                parts.Add($"dropped {string.Join(", ", result.Dropped)}");
             }
         }
 
@@ -524,7 +543,8 @@ public sealed partial class DmMigrator
 
             var rows = await ledger.ReadAsync(db, tx, cancellationToken).ConfigureAwait(false);
             var states = Classify(db, fingerprints, rows, force);
-            var results = await ReconcileAsync(db, tx, ledger, states, rows, cancellationToken).ConfigureAwait(false);
+            var drops = PendingDrops(db, ledger, fingerprints, rows);
+            var (results, tableDrops) = await ReconcileAsync(db, tx, ledger, states, drops, rows, cancellationToken).ConfigureAwait(false);
 
             // A table blocked outright, such as one found under two previous names, was never created.
             await scope
@@ -546,6 +566,7 @@ public sealed partial class DmMigrator
                 LedgerCreated = ledgerCreated,
                 LockTaken = Options.UseLock,
                 Tables = results,
+                TableDrops = tableDrops,
             };
         }
         catch
@@ -568,11 +589,12 @@ public sealed partial class DmMigrator
     /// foreign keys -- and records each table that ends with nothing blocked. The hooks run before the first pass and
     /// after the second.
     /// </summary>
-    private async Task<List<DmTableMigrationResult>> ReconcileAsync(
+    private async Task<(List<DmTableMigrationResult> Tables, List<DmTableDropResult> Drops)> ReconcileAsync(
         IDbConnection db,
         IDbTransaction? tx,
         TableStateLedger ledger,
         List<DmTableState> states,
+        List<TableDrop> drops,
         Dictionary<string, LedgerRow> rows,
         CancellationToken cancellationToken
     )
@@ -595,11 +617,22 @@ public sealed partial class DmMigrator
                     WithoutForeignKeys(models[state.TableKey]),
                     firstPass,
                     Options.ApplySafeAlterations,
+                    Options.ApplyDrops,
                     tx,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
-            await RecordRenamesAsync(db, tx, ledger, state, first[state.TableKey].Renamed, rows, cancellationToken).ConfigureAwait(false);
+            await RecordReplacedAsync(
+                    db,
+                    tx,
+                    ledger,
+                    state,
+                    first[state.TableKey].Renamed,
+                    first[state.TableKey].Dropped,
+                    rows,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
         }
 
         var reconciliations = new Dictionary<string, DmTableReconciliationResult>(StringComparer.OrdinalIgnoreCase);
@@ -616,16 +649,18 @@ public sealed partial class DmMigrator
                         model,
                         DmReconcileElements.ForeignKeyConstraints,
                         applySafeAlterations: false,
+                        applyDrops: false,
                         tx,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
-                await RecordRenamesAsync(
+                await RecordReplacedAsync(
                         db,
                         tx,
                         ledger,
                         state,
                         [.. second.Renamed.Where(r => r.ElementType == DmSchemaElementType.ForeignKeyConstraint)],
+                        [],
                         rows,
                         cancellationToken
                     )
@@ -636,6 +671,8 @@ public sealed partial class DmMigrator
 
             reconciliations[state.TableKey] = reconciliation;
         }
+
+        var dropped = await DropAsync(db, tx, ledger, drops, changing, reconciliations, rows, cancellationToken).ConfigureAwait(false);
 
         // Before anything is recorded: on MySQL nothing is rolled back, and a table already recorded would be skipped by
         // the next run, so a hook that failed after that would never get another chance.
@@ -671,7 +708,7 @@ public sealed partial class DmMigrator
             );
         }
 
-        return results;
+        return (results, dropped);
     }
 
     /// <summary>
@@ -711,26 +748,27 @@ public sealed partial class DmMigrator
     }
 
     /// <summary>
-    /// Writes down the renames a pass made, as soon as it made them: whether or not the table is recorded in this
+    /// Writes down the renames and drops a pass made, as soon as it made them: whether or not the table is recorded in this
     /// run, the model they replace is superseded from now on.
     /// </summary>
     /// <remarks>
-    /// Written only when the table is recorded, renames made in a run that leaves something blocked, or that fails
-    /// later on MySQL, where they are not undone, would never be: the next run finds nothing left to rename, and an
+    /// Written only when the table is recorded, renames and drops made in a run that leaves something blocked, or that fails
+    /// later on MySQL, where they are not undone, would never be: the next run finds nothing left to do, and an
     /// instance of the previous version, still running during a deploy, would see a changed model and add the old
     /// names back.
     /// </remarks>
-    private async Task RecordRenamesAsync(
+    private async Task RecordReplacedAsync(
         IDbConnection db,
         IDbTransaction? tx,
         TableStateLedger ledger,
         DmTableState state,
         IReadOnlyList<DmSchemaRename> renamed,
+        IReadOnlyList<DmSchemaDrop> dropped,
         Dictionary<string, LedgerRow> rows,
         CancellationToken cancellationToken
     )
     {
-        if (renamed.Count == 0)
+        if (renamed.Count == 0 && dropped.Count == 0)
         {
             return;
         }
@@ -747,7 +785,12 @@ public sealed partial class DmMigrator
             supersedes = null;
         }
 
-        var entry = new RenameHistoryEntry(supersedes, DateTime.UtcNow, [.. renamed.Select(r => r.ToString())]);
+        var entry = new RenameHistoryEntry(
+            supersedes,
+            DateTime.UtcNow,
+            [.. renamed.Select(r => $"renamed {r}"), .. dropped.Select(d => $"dropped {d}")],
+            renamed.Count > 0 ? null : [.. dropped.Select(d => d.Name)]
+        );
 
         if (oldRow is not null)
         {
@@ -828,7 +871,10 @@ public sealed partial class DmMigrator
                 ? null
                 : RenameHistory
                     .Parse(row.RenameHistory)
-                    .LastOrDefault(e => string.Equals(e.Supersedes, fingerprint, StringComparison.OrdinalIgnoreCase));
+                    .LastOrDefault(e =>
+                        string.Equals(e.Supersedes, fingerprint, StringComparison.OrdinalIgnoreCase)
+                        && (e.DroppedNames is null || HasAnyOf(table, e.DroppedNames))
+                    );
 
             var status =
                 force ? DmTableStatus.Forced
@@ -868,7 +914,7 @@ public sealed partial class DmMigrator
                     Emit(
                         DmMigrationEventKind.TableSuperseded,
                         DmMigrationEventLevel.Warning,
-                        $"Table {key} was not reconciled: a newer model renamed {table.State.SupersededBy}. This is "
+                        $"Table {key} was not reconciled: a newer model replaced this one ({table.State.SupersededBy}). This is "
                             + "expected while an older version of the application is still running.",
                         key
                     );
@@ -896,6 +942,28 @@ public sealed partial class DmMigrator
             }
         }
 
+        foreach (var drop in result.TableDrops)
+        {
+            if (drop.Blocked is not null)
+            {
+                Emit(
+                    DmMigrationEventKind.TableDropPending,
+                    DmMigrationEventLevel.Warning,
+                    $"Table {drop.TableKey} could not be dropped, and is tried again on the next run: {drop.Blocked}.",
+                    drop.TableKey
+                );
+            }
+            else if (drop.Dropped)
+            {
+                Emit(
+                    DmMigrationEventKind.TableDropped,
+                    DmMigrationEventLevel.Information,
+                    $"Dropped table {drop.TableKey}.",
+                    drop.TableKey
+                );
+            }
+        }
+
         Emit(
             DmMigrationEventKind.Completed,
             DmMigrationEventLevel.Information,
@@ -907,7 +975,8 @@ public sealed partial class DmMigrator
         if (Options.ThrowOnBlocked && !result.IsComplete)
         {
             throw new DmMigrationException(
-                "Tables were left with blocked elements: " + string.Join(", ", result.Pending.Select(t => t.State.TableKey)),
+                "Tables were left with blocked elements: " + string.Join(", ", result.Pending.Select(t => t.State.TableKey)
+                        .Concat(result.TableDrops.Where(d => d.Blocked is not null).Select(d => d.TableKey))),
                 result
             );
         }

@@ -26,7 +26,7 @@ public enum DmMigrationEventKind
     TableUnchanged,
 
     /// <summary>
-    /// A table's model is one a newer model renamed things away from, so it was not reconciled.
+    /// A table's model is one a newer model renamed or dropped things from, so it was not reconciled.
     /// </summary>
     TableSuperseded,
 
@@ -40,6 +40,16 @@ public enum DmMigrationEventKind
     /// reconciled again on the next run.
     /// </summary>
     TablePending,
+
+    /// <summary>
+    /// A table declared as dropped was dropped.
+    /// </summary>
+    TableDropped,
+
+    /// <summary>
+    /// A table declared as dropped could not be dropped. The next run tries again.
+    /// </summary>
+    TableDropPending,
 
     /// <summary>
     /// The database chose the run as the victim of a deadlock and rolled it back; it is run again, as

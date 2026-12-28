@@ -82,7 +82,7 @@ public abstract partial class DatabaseMethodsBase
         {
             await change().ConfigureAwait(false);
         }
-        catch (DbException ex) when (canRecover && !DmDatabaseErrors.IsDeadlock(ex))
+        catch (Exception ex) when (canRecover && IsRefusal(ex) && !DmDatabaseErrors.IsDeadlock(ex))
         {
             // A deadlock is not the database refusing the change: it propagates, for the transaction to be run again.
             // Nor can the caller carry on in a transaction that the database has ended, so that error propagates too.
@@ -129,6 +129,32 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="length">The new length.</param>
     /// <returns>The text to put between the parentheses.</returns>
     public virtual string GetLengthArgument(string sqlType, int length) => length.ToString(CultureInfo.InvariantCulture);
+
+    /// <inheritdoc/>
+    public virtual Task<bool> DropOnlyTableIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => DropTableIfExistsAsync(db, schemaName, tableName, tx, cancellationToken);
+
+    /// <inheritdoc/>
+    public virtual Task<bool> DropOnlyIndexIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string indexName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => DropIndexIfExistsAsync(db, schemaName, tableName, indexName, tx, cancellationToken);
+
+    /// <summary>
+    /// Determines whether an error means that a change was refused, rather than that something went wrong.
+    /// </summary>
+    /// <param name="exception">The error.</param>
+    /// <returns><c>true</c> if the change was refused; otherwise, <c>false</c>.</returns>
+    protected virtual bool IsRefusal(Exception exception) => exception is DbException;
 
     /// <summary>
     /// Determines whether a transaction can still be committed after a statement failed in it.

@@ -165,6 +165,19 @@ public static class DmTableFingerprint
             )
         );
 
+        // Written only when there are any, so that the fingerprints of models without them stay the same.
+        void AddDropped(string kind, List<string> names)
+        {
+            if (names.Count > 0)
+            {
+                lines.Add(new Line(kind).Add("names", names.Order(StringComparer.Ordinal).ToList()).ToString());
+            }
+        }
+
+        AddDropped("dropped-columns", table.DroppedColumns);
+        AddDropped("dropped-constraints", table.DroppedConstraints);
+        AddDropped("dropped-indexes", table.DroppedIndexes);
+
         return string.Join("\n", lines) + "\n";
     }
 

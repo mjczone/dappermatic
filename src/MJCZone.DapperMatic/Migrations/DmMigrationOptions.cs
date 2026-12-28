@@ -60,6 +60,13 @@ public sealed class DmMigrationOptions
     public bool ApplySafeAlterations { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the migrator drops what the application declares as dropped: columns,
+    /// constraints and indexes in its models, and tables with <see cref="DmMigrator.DropTable(string)"/>. Nothing else is
+    /// ever dropped.
+    /// </summary>
+    public bool ApplyDrops { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a run that leaves any table blocked throws a
     /// <see cref="DmMigrationException"/> once its work is saved. When false, blocked tables are reported in the
     /// result and tried again on the next run.

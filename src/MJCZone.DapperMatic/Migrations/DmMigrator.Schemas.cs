@@ -62,9 +62,16 @@ public sealed partial class DmMigrator
         RefuseForeignKeysToShared(perSchema, shared);
 
         var sharedSchema = DmSchemaLayout.SharedSchemaName;
+        if (_drops.FirstOrDefault(d => d.SchemaName is not null && !listed.Append(sharedSchema).Any(s => Same(s, d.SchemaName))) is { TableName: not null } stray)
+        {
+            throw new InvalidOperationException(
+                $"Table '{stray.TableName}' is declared as dropped from schema '{stray.SchemaName}', which is not being migrated."
+            );
+        }
+
         var sharedListed = sharedSchema is not null && listed.Contains(sharedSchema, StringComparer.OrdinalIgnoreCase);
         var outcomes = new List<DmSchemaMigrationOutcome>();
-        if (shared.Count > 0 || sharedListed)
+        if (shared.Count > 0 || sharedListed || _drops.Any(d => sharedSchema is not null && Same(d.SchemaName, sharedSchema)))
         {
             List<(DmTable Copy, DmTable Model)> tables =
             [
@@ -95,6 +102,14 @@ public sealed partial class DmMigrator
                 using var db = connectionFactory();
                 var migrator = new DmMigrator(Options.ForSchema(schema));
                 migrator._hooks.AddRange(_hooks);
+
+                // A drop that names no schema is for the listed schemas; the shared one may hold the table now.
+                var isListed = schema is not null && listed.Contains(schema, StringComparer.OrdinalIgnoreCase);
+                migrator._drops.AddRange(
+                    _drops
+                        .Where(d => d.SchemaName is null ? isListed && !(isShared && shared.Any(t => Same(t.TableName, d.TableName))) : Same(d.SchemaName, schema))
+                        .Select(d => (schema, d.TableName))
+                );
                 foreach (var (copy, model) in tables)
                 {
                     var origin = _origins[model];

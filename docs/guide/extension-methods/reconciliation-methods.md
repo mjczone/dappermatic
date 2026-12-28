@@ -2,7 +2,7 @@
 
 *Reconciliation* compares a model with its table and adds what the table is missing: columns, indexes and constraints.
 
-Reconciliation never drops anything. By default, it also does not change existing columns. If a column differs from the model, reconciliation reports the difference and leaves the column alone.
+By default, reconciliation does not drop anything and does not change existing columns. If a column differs from the model, reconciliation reports the difference and leaves the column alone.
 
 To reconcile many tables when your application starts, use the [migrator](../migrations). It calls these methods for you.
 
@@ -15,6 +15,7 @@ To reconcile many tables when your application starts, use the [migrator](../mig
 - [Drift](#drift) - Differences that reconciliation reports but does not change
 - [Safe column alterations](#safe-column-alterations) - Change existing columns without losing data
 - [Renames](#renames) - Rename tables, columns, indexes and constraints
+- [Drops](#drops) - Drop columns, indexes and constraints
 - [Blocked elements](#blocked-elements) - Changes that reconciliation could not make
 - [Choosing what to reconcile](#choosing-what-to-reconcile) - Limit reconciliation to some kinds of element
 - [Fingerprints](#fingerprints) - Skip tables whose models have not changed
@@ -219,6 +220,40 @@ Reconciliation renames these elements only where the database can do it without 
 
 Other elements keep their old generated name.
 
+## Drops
+
+Declare the columns, constraints and indexes that a table no longer has:
+
+```csharp
+[DmTable("app", "customers")]
+[DmDroppedColumns("fax")]
+[DmDroppedConstraints("ck_customers_age")]
+[DmDroppedIndexes("ix_customers_city")]
+public class Customer
+{
+    // ...
+}
+```
+
+Reconciliation drops them only if you set `applyDrops`. Otherwise, it reports them as drift.
+
+```csharp
+var result = await connection.ReconcileTableAsync<Customer>(applyDrops: true);
+
+foreach (var drop in result.Dropped)
+{
+    Console.WriteLine($"Dropped {drop}");
+    // Dropped Index 'ix_customers_fax' (used column 'fax')
+    // Dropped Column 'fax'
+}
+```
+
+::: danger
+Dropping a column deletes its data. To see what would be dropped, call `GetTableReconciliationPlanAsync` with `applyDrops: true` and read `Drops`.
+:::
+
+The [`DmReconcileElements`](#choosing-what-to-reconcile) flags do not affect drops. See [the rules for drops](../migrations#rules). The migrator applies drops by default.
+
 ## Blocked elements
 
 `Blocked` lists the changes that reconciliation could not make, each with a reason.
@@ -303,7 +338,7 @@ if (fingerprint != storedFingerprint)
 
 Most applications do not need this code, because the [migrator](../migrations) does it for you.
 
-The fingerprint includes the table's names, every column and its settings, and every index and constraint. The order of the columns matters, but the order in which you declare indexes and constraints does not. The same model always gives the same fingerprint, on every machine.
+The fingerprint includes the table's names, every column and its settings, every index and constraint, and the names that you declare as dropped. The order of the columns matters, but the order in which you declare indexes and constraints does not. The same model always gives the same fingerprint, on every machine.
 
 Note the following:
 
@@ -316,7 +351,7 @@ To find out why a fingerprint changed, compare the output of `DmTableFingerprint
 
 ## Limits
 
-- **Reconciliation does not drop anything.** Use the `Drop*` methods.
+- **Reconciliation drops only what you declare**, and only with `applyDrops`. See [Drops](#drops).
 - **Reconciliation does not make changes that can lose data**, such as reducing a length or changing a type. Use `AlterColumnIfExistsAsync`.
 - **Each call reconciles one table.** A foreign key needs its referenced table to exist, so reconcile the referenced table first. The [migrator](../migrations) does this for you.
 

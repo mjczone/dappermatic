@@ -81,6 +81,18 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         Assert.True(fifth.Succeeded, Failures(fifth));
         Assert.Equal([$"{SharedSchema} sch_plans", "sch_t1 sch_projects", "sch_t2 sch_projects"], hooked.Order());
 
+        // A table that moved to the shared schema is dropped from the tenants', and kept in the shared one.
+        await db.CreateTableIfNotExistsAsync(new DmTable("sch_t1", "sch_plans", [new DmColumn(null, "sch_plans", "id", typeof(int))]));
+        var moved = await new DmMigrator()
+            .AddTable<SchPlan>()
+            .AddTable<SchProject>()
+            .AddTable<SchTask>()
+            .DropTable("sch_plans")
+            .MigrateSchemasAsync(Connect, [SharedSchema, .. tenants]);
+        Assert.True(moved.Succeeded, Failures(moved));
+        Assert.False(await db.DoesTableExistAsync("sch_t1", "sch_plans"));
+        Assert.True(await db.DoesTableExistAsync(SharedSchema, "sch_plans"));
+
         // A per-tenant model cannot have a foreign key to a shared one.
         await Assert.ThrowsAsync<InvalidOperationException>(() => new DmMigrator().AddTable<SchPlan>().AddTable<SchInvoice>().MigrateSchemasAsync(Connect, tenants));
 

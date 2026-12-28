@@ -827,6 +827,23 @@ You can leave the previous names in your model after the rename. They have no ef
 
 If you build your models in code, use the same property on the model classes, such as `DmTable.PreviousNames` and `DmColumn.PreviousNames`.
 
+## Dropping with DmDropped Attributes
+
+Use these attributes to drop elements that a table no longer has. Put them on the class, and use the names in the database:
+
+```csharp
+[DmTable("app", "customers")]
+[DmDroppedColumns("fax", "legacy_code")]
+[DmDroppedConstraints("ck_customers_age")]
+[DmDroppedIndexes("ix_customers_city")]
+public class Customer
+{
+    // ...
+}
+```
+
+The attributes do nothing on their own. The [migrator](./migrations#dropping-columns-constraints-indexes-and-tables) drops these elements when it runs, and `ReconcileTableAsync` drops them if you set `applyDrops`.
+
 ## Complete Example
 
 Here's a comprehensive example showing multiple annotations on a single class:

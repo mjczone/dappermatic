@@ -107,6 +107,22 @@ public class DmTable
     public List<string> PreviousNames { get; set; } = [];
 
     /// <summary>
+    /// Gets or sets the names of columns the table no longer has. Reconciliation drops them when it applies drops.
+    /// </summary>
+    public List<string> DroppedColumns { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the names of unique, check, default and foreign key constraints the table no longer has.
+    /// Reconciliation drops them when it applies drops.
+    /// </summary>
+    public List<string> DroppedConstraints { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the names of indexes the table no longer has. Reconciliation drops them when it applies drops.
+    /// </summary>
+    public List<string> DroppedIndexes { get; set; } = [];
+
+    /// <summary>
     /// Gets or sets the columns of the table.
     /// </summary>
     public List<DmColumn> Columns { get; set; } = [];

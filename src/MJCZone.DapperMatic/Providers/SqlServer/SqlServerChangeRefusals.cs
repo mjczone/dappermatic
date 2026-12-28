@@ -103,6 +103,14 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
         return null;
     }
 
+    /// <inheritdoc/>
+    public override string? ForColumnDrop(string columnName) =>
+        Reason("column", [.. _dependentsByColumn[columnName]])
+        ?? (_withStatistics.Contains(columnName) ? "SQL Server cannot drop a column that has statistics created by hand" : null);
+
+    /// <inheritdoc/>
+    public override string? ForTableDrop() => Reason("table", _dependentsOnTable);
+
     private static string? Reason(string what, string[] dependents) =>
         dependents.Length == 0 ? null : $"SQL Server does not allow it while the {what} is used by {string.Join(", ", dependents)}";
 }

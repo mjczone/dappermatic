@@ -34,4 +34,17 @@ public class DmChangeRefusals
     /// <param name="alteration">The alteration.</param>
     /// <returns>The reason, or null when no reason is known.</returns>
     public virtual string? ForColumnAlteration(string columnName, DmColumnAlteration alteration) => null;
+
+    /// <summary>
+    /// Returns why the database refuses to drop a column.
+    /// </summary>
+    /// <param name="columnName">The column's present name in the database.</param>
+    /// <returns>The reason, or null when no reason is known.</returns>
+    public virtual string? ForColumnDrop(string columnName) => null;
+
+    /// <summary>
+    /// Returns why the database refuses to drop the table.
+    /// </summary>
+    /// <returns>The reason, or null when no reason is known.</returns>
+    public virtual string? ForTableDrop() => null;
 }

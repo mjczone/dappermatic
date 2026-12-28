@@ -23,10 +23,11 @@ The migrator compares each model with its table and makes these changes:
 - It creates missing tables, columns, indexes and constraints.
 - It renames tables, columns, indexes and constraints when the model [declares the old name](#renaming-tables-and-columns).
 - It makes [safe changes to existing columns](#changing-existing-columns), such as increasing a length.
+- It drops what you [declare as dropped](#dropping-columns-constraints-indexes-and-tables).
 
 It does not do the following:
 
-- **It does not drop anything.** If you remove a column from a model, the column stays in the database. Drop it yourself when you no longer need it.
+- **It does not drop anything that you only remove from a model.** The column, index or constraint stays in the database until you [declare it as dropped](#dropping-columns-constraints-indexes-and-tables).
 - **It does not change your data.** Write your own code to fill a new column, split a column or insert seed data. Run that code after `MigrateAsync`.
 - **It does not manage views.**
 
@@ -90,7 +91,7 @@ await connection.ExecuteAsync(
 The key is the schema name and table name in lowercase. On SQL Server, the default schema gives `dbo.customers`. SQLite, MySQL and MariaDB do not use a schema name, so the key is `customers`.
 
 ::: warning
-Only force a run from the current version of your application. A forced run from an older version can add back columns that a newer version renamed.
+Only force a run from the current version of your application. A forced run from an older version can add back columns that a newer version renamed or dropped.
 :::
 
 ### Models configured in code
@@ -147,7 +148,83 @@ If the old version must keep working during the deployment, do not use `Previous
 1. Add the new column. Release a version that writes to both columns and reads from the old one.
 2. Copy the existing data to the new column.
 3. Release a version that uses only the new column.
-4. Drop the old column.
+4. In a later release, [drop the old column](#dropping-columns-constraints-indexes-and-tables).
+
+## Dropping columns, constraints, indexes and tables
+
+If you remove a property from a model, the migrator leaves the column in the database. To drop the column, declare it:
+
+```csharp
+[DmTable("app", "customers")]
+[DmDroppedColumns("fax", "legacy_code")]
+[DmDroppedConstraints("ck_customers_age")]
+[DmDroppedIndexes("ix_customers_city")]
+public class Customer
+{
+    // ...
+}
+```
+
+Use the names in the database. On the next run, the migrator drops these elements if they exist. On a new database, the attributes do nothing.
+
+::: danger
+Dropping a column or table deletes its data. The migrator does not make a copy.
+:::
+
+If you build your models in code, set `DroppedColumns`, `DroppedConstraints` and `DroppedIndexes` on the `DmTable`.
+
+To drop a table, delete its class and declare the table on the migrator:
+
+```csharp
+var migrator = new DmMigrator()
+    .AddTablesFromAssembly(typeof(Program).Assembly)
+    .DropTable("app", "old_orders");
+```
+
+The migrator drops a table once and saves this in the ledger. If you create a table with the same name later, the migrator does not drop it, even with `force: true`.
+
+You can delete a declaration when every one of your databases has been migrated. Until then, keep it.
+
+### Rules
+
+- **A column takes its indexes and constraints with it.** This includes an index or unique constraint that also uses other columns. The result lists each one.
+- **On MySQL and MariaDB, a refused drop can be partly done.** These databases cannot undo a schema change. If the database refuses to drop a column, its indexes and constraints may already be gone. The result lists them in `Dropped`.
+- **A check constraint that also uses another column blocks the drop.** Add the constraint to `DmDroppedConstraints` too.
+- **The migrator does not drop a primary key**, or a column that is part of one.
+- **You cannot declare something as dropped and also keep it.** If the name is still in the model, or in `PreviousNames`, the migrator throws an exception and changes nothing.
+- **To change a check constraint**, give the new one a new name and declare the old name as dropped.
+- **Only SQL Server stores the name of a default.** On the other databases, use the name `df_{table}_{column}`, such as `df_customers_status`.
+
+If something still uses a column or table, the migrator does not drop it. It reports the reason and tries again on the next run:
+
+| Database | What stops a drop |
+|----------|-------------------|
+| All | A foreign key in another table. |
+| PostgreSQL | A view, or another object that depends on the column or table. |
+| SQL Server | For a column, everything in [Changing a column](#changing-a-column), and statistics that you created. For a table, a security policy, or a view or function created `WITH SCHEMABINDING`. |
+| MySQL, MariaDB | Nothing else. A view that uses the column or table fails when you query it. |
+| SQLite | For a column, a trigger on the same table that uses it. Views, and triggers on other tables, fail when you use them. |
+
+To drop a view first, use a [hook](#dropping-and-creating-a-view-around-a-run). Hooks run for the tables in your models, and not for a table that you drop.
+
+### When to drop
+
+The migrator drops a column on the first run of the new version. During a gradual deployment, the old version is still running, and its queries for that column fail. To prevent this, use two releases:
+
+1. Remove the property from the model and stop using the column. If the column does not allow nulls and has no default, make the property nullable in this release and remove it in the next one. Otherwise, inserts fail.
+2. When no server runs the old version, release a version that declares the column as dropped.
+
+If an instance of the previous version restarts after the drop, it does not add the column or table back. The migrator recognizes that its model is out of date, as it does [for renames](#when-the-rename-happens), and the outcome is `Superseded`. For the same reason, you cannot undo a drop by going back to the old model. Run the old model once with `force: true` to add the column again. The data is lost.
+
+### Turning drops off
+
+Set `ApplyDrops` to `false`. For example, you can do this in production and drop columns yourself:
+
+```csharp
+var migrator = new DmMigrator(new DmMigrationOptions { ApplyDrops = false });
+```
+
+If you turn the option on again later, run the migrator once with `force: true`. Otherwise, it skips tables whose models have not changed.
 
 ## Checking the result
 
@@ -170,7 +247,7 @@ Each entry has one of these outcomes:
 | `Unchanged` | The model has not changed. The migrator skipped the table. |
 | `Reconciled` | The migrator updated the table where necessary and saved the fingerprint. |
 | `Pending` | The migrator could not make at least one change. It did not save the new fingerprint, so the next run checks the table again. |
-| `Superseded` | A newer version of the application renamed this table or part of it. The migrator skipped the table. |
+| `Superseded` | A newer version of the application renamed or dropped this table or part of it. The migrator skipped the table. |
 
 ### When the migrator cannot make a change
 
@@ -192,6 +269,8 @@ foreach (var table in result.Pending)
 }
 ```
 
+For a table that you declared with `DropTable`, read `result.TableDrops`. Its `Blocked` property contains the reason.
+
 To treat a blocked change as an error, set `ThrowOnBlocked` to `true`. The migrator saves the changes that succeeded, and then throws a `DmMigrationException`. The exception's `Result` property contains the same result object.
 
 There is one exception. If the database server does not support a feature at all, the table does not become `Pending`. For example, MySQL versions before 8.0.16 do not support check constraints. The migrator still lists the constraint in `Blocked`, with `Unsupported` set to `true`.
@@ -208,6 +287,8 @@ foreach (var table in plan.ChangedTables)
     Console.WriteLine($"{table.TableKey}: {table.Status}");
 }
 ```
+
+`plan.TablesToDrop` lists the tables that you declared with `DropTable` and that no run has dropped yet.
 
 The plan lists tables, not individual changes. To see the changes for one table, use [`GetTableReconciliationPlanAsync`](./extension-methods/reconciliation-methods#gettablereconciliationplanasync).
 

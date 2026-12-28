@@ -79,4 +79,41 @@ public interface IDatabaseMigrationMethods
     /// <param name="length">The new length.</param>
     /// <returns>The text to put between the parentheses.</returns>
     string GetLengthArgument(string sqlType, int length);
+
+    /// <summary>
+    /// Drops a table, but none of the objects outside it that depend on it, such as views. The database refuses to drop a
+    /// table that it would not leave them working without.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the table was dropped; <c>false</c> if it does not exist.</returns>
+    Task<bool> DropOnlyTableIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Drops an index, but none of the objects that depend on it, such as a foreign key that references its columns.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="indexName">The index name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the index was dropped; <c>false</c> if it does not exist.</returns>
+    Task<bool> DropOnlyIndexIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string indexName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
 }

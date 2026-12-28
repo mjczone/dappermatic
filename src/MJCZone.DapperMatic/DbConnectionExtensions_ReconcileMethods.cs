@@ -10,7 +10,7 @@ public static partial class DbConnectionExtensions
     #region Reconciliation
 
     /// <summary>
-    /// Computes the additive work needed to bring a table in the database in line with the model,
+    /// Computes the work needed to bring a table in the database in line with the model,
     /// without modifying the database.
     /// </summary>
     /// <typeparam name="T">The type representing the table.</typeparam>
@@ -20,6 +20,10 @@ public static partial class DbConnectionExtensions
     /// Whether to plan changes to existing columns that cannot lose data: a longer length, more precision, or
     /// allowing nulls. Otherwise those differences are reported as drift.
     /// </param>
+    /// <param name="applyDrops">
+    /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
+    /// column. Otherwise they are reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -27,18 +31,20 @@ public static partial class DbConnectionExtensions
         this IDbConnection db,
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
+        bool applyDrops = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.GetTableReconciliationPlanAsync(
             typeof(T),
             elements,
             applySafeAlterations,
+            applyDrops,
             tx,
             cancellationToken
         );
 
     /// <summary>
-    /// Computes the additive work needed to bring a table in the database in line with the model,
+    /// Computes the work needed to bring a table in the database in line with the model,
     /// without modifying the database.
     /// </summary>
     /// <param name="db">The database connection.</param>
@@ -48,6 +54,10 @@ public static partial class DbConnectionExtensions
     /// Whether to plan changes to existing columns that cannot lose data: a longer length, more precision, or
     /// allowing nulls. Otherwise those differences are reported as drift.
     /// </param>
+    /// <param name="applyDrops">
+    /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
+    /// column. Otherwise they are reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -56,6 +66,7 @@ public static partial class DbConnectionExtensions
         Type type,
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
+        bool applyDrops = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -65,6 +76,7 @@ public static partial class DbConnectionExtensions
                 DmTableFactory.GetTable(type),
                 elements,
                 applySafeAlterations,
+                applyDrops,
                 tx,
                 cancellationToken
             )
@@ -72,7 +84,7 @@ public static partial class DbConnectionExtensions
     }
 
     /// <summary>
-    /// Computes the additive work needed to bring a table in the database in line with the model,
+    /// Computes the work needed to bring a table in the database in line with the model,
     /// without modifying the database.
     /// </summary>
     /// <param name="db">The database connection.</param>
@@ -82,6 +94,10 @@ public static partial class DbConnectionExtensions
     /// Whether to plan changes to existing columns that cannot lose data: a longer length, more precision, or
     /// allowing nulls. Otherwise those differences are reported as drift.
     /// </param>
+    /// <param name="applyDrops">
+    /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
+    /// column. Otherwise they are reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -90,11 +106,13 @@ public static partial class DbConnectionExtensions
         DmTable table,
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
+        bool applyDrops = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(table);
+        RefuseContradictoryDrops(table);
 
         var actual = await db.GetTableAsync(table.SchemaName, table.TableName, tx, cancellationToken)
             .ConfigureAwait(false);
@@ -178,7 +196,10 @@ public static partial class DbConnectionExtensions
 
         // Asked for only when the plan can hold a rename or an alteration, since it costs queries.
         var refusals =
-            applySafeAlterations || renames.Count > 0 || table.Columns.Any(c => c.PreviousNames.Count > 0)
+            applySafeAlterations
+            || renames.Count > 0
+            || (applyDrops && table.DroppedColumns.Count > 0)
+            || table.Columns.Any(c => c.PreviousNames.Count > 0)
                 ? await Database(db).GetChangeRefusalsAsync(db, actual, tx, cancellationToken).ConfigureAwait(false)
                 : DmChangeRefusals.None;
 
@@ -200,6 +221,20 @@ public static partial class DbConnectionExtensions
             };
         }
 
+        var drops = await ResolveDropsAsync(
+                db,
+                table,
+                actual,
+                applyDrops,
+                renames.Count > 0 || actual.TableName.Equals(table.TableName, NameComparison),
+                refusals,
+                drift,
+                blocked,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
         actual.TableName = table.TableName;
         ResolveRenames(table, actual, elements, Database(db), refusals, renames, blocked, doNotAdd);
 
@@ -220,6 +255,7 @@ public static partial class DbConnectionExtensions
             Database(db),
             refusals,
             renames,
+            drops,
             drift,
             blocked,
             doNotAdd
@@ -237,13 +273,17 @@ public static partial class DbConnectionExtensions
     /// Whether to alter existing columns in the ways that cannot lose data: a longer length, more precision, or
     /// allowing nulls. Otherwise those differences are reported as drift and left alone.
     /// </param>
+    /// <param name="applyDrops">
+    /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
+    /// column. Otherwise they are reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
     /// <remarks>
     /// <para>
-    /// Reconciliation is additive and idempotent: nothing is ever dropped, and running it twice against an
-    /// unchanged model is a no-op the second time. Columns, constraints and indexes that exist but do not match
+    /// Running reconciliation twice against an unchanged model is a no-op the second time. Nothing is dropped unless the
+    /// model declares it as dropped and <paramref name="applyDrops"/> is on. Columns, constraints and indexes that exist but do not match
     /// the model are reported as drift and left untouched, except for the column changes
     /// <paramref name="applySafeAlterations"/> allows.
     /// </para>
@@ -257,12 +297,14 @@ public static partial class DbConnectionExtensions
         this IDbConnection db,
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
+        bool applyDrops = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.ReconcileTableAsync(
             typeof(T),
             elements,
             applySafeAlterations,
+            applyDrops,
             tx,
             cancellationToken
         );
@@ -278,13 +320,17 @@ public static partial class DbConnectionExtensions
     /// Whether to alter existing columns in the ways that cannot lose data: a longer length, more precision, or
     /// allowing nulls. Otherwise those differences are reported as drift and left alone.
     /// </param>
+    /// <param name="applyDrops">
+    /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
+    /// column. Otherwise they are reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
     /// <remarks>
     /// <para>
-    /// Reconciliation is additive and idempotent: nothing is ever dropped, and running it twice against an
-    /// unchanged model is a no-op the second time. Columns, constraints and indexes that exist but do not match
+    /// Running reconciliation twice against an unchanged model is a no-op the second time. Nothing is dropped unless the
+    /// model declares it as dropped and <paramref name="applyDrops"/> is on. Columns, constraints and indexes that exist but do not match
     /// the model are reported as drift and left untouched, except for the column changes
     /// <paramref name="applySafeAlterations"/> allows.
     /// </para>
@@ -299,6 +345,7 @@ public static partial class DbConnectionExtensions
         Type type,
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
+        bool applyDrops = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -308,6 +355,7 @@ public static partial class DbConnectionExtensions
                 DmTableFactory.GetTable(type),
                 elements,
                 applySafeAlterations,
+                applyDrops,
                 tx,
                 cancellationToken
             )
@@ -325,13 +373,17 @@ public static partial class DbConnectionExtensions
     /// Whether to alter existing columns in the ways that cannot lose data: a longer length, more precision, or
     /// allowing nulls. Otherwise those differences are reported as drift and left alone.
     /// </param>
+    /// <param name="applyDrops">
+    /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
+    /// column. Otherwise they are reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
     /// <remarks>
     /// <para>
-    /// Reconciliation is additive and idempotent: nothing is ever dropped, and running it twice against an
-    /// unchanged model is a no-op the second time. Columns, constraints and indexes that exist but do not match
+    /// Running reconciliation twice against an unchanged model is a no-op the second time. Nothing is dropped unless the
+    /// model declares it as dropped and <paramref name="applyDrops"/> is on. Columns, constraints and indexes that exist but do not match
     /// the model are reported as drift and left untouched, except for the column changes
     /// <paramref name="applySafeAlterations"/> allows.
     /// </para>
@@ -346,13 +398,14 @@ public static partial class DbConnectionExtensions
         DmTable table,
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
+        bool applyDrops = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(table);
 
-        var plan = await db.GetTableReconciliationPlanAsync(table, elements, applySafeAlterations, tx, cancellationToken)
+        var plan = await db.GetTableReconciliationPlanAsync(table, elements, applySafeAlterations, applyDrops, tx, cancellationToken)
             .ConfigureAwait(false);
 
         if (plan.TableMissing)
@@ -391,6 +444,9 @@ public static partial class DbConnectionExtensions
 
             renamed.Add(rename);
         }
+
+        // Drops come before anything is created, since a new constraint can take the place of a dropped one.
+        var (dropped, dropsRefused) = await DropAsync(db, table, plan.Drops, tx, cancellationToken).ConfigureAwait(false);
 
         var applied = new List<DmSchemaAddition>();
 
@@ -516,6 +572,7 @@ public static partial class DbConnectionExtensions
 
         var blocked = new List<DmSchemaAddition>(plan.Blocked);
         blocked.AddRange(refused);
+        blocked.AddRange(dropsRefused);
 
         if (notCreated.Count > 0)
         {
@@ -523,7 +580,7 @@ public static partial class DbConnectionExtensions
             // effect of an earlier step -- from one the database declined. Only the latter is reported;
             // otherwise planned work would vanish from the result without a trace.
             var stillMissing = (
-                await db.GetTableReconciliationPlanAsync(table, elements, applySafeAlterations, tx, cancellationToken)
+                await db.GetTableReconciliationPlanAsync(table, elements, applySafeAlterations, applyDrops, tx, cancellationToken)
                     .ConfigureAwait(false)
             ).Additions;
 
@@ -554,6 +611,7 @@ public static partial class DbConnectionExtensions
             Applied = applied,
             Altered = altered,
             Renamed = renamed,
+            Dropped = dropped,
             Drift = plan.Drift,
             Blocked = blocked,
         };

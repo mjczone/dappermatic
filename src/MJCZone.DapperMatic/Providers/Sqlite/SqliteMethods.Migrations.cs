@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Providers.Base;
 
@@ -16,4 +17,12 @@ public partial class SqliteMethods
 
     /// <inheritdoc/>
     public override bool CanRenameInPlace(DmSchemaElementType elementType) => elementType is DmSchemaElementType.Index;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Rebuilding a table throws an <see cref="InvalidOperationException"/> around SQLite's own error when a trigger would
+    /// stop working.
+    /// </remarks>
+    protected override bool IsRefusal(Exception exception) =>
+        base.IsRefusal(exception) || exception is InvalidOperationException { InnerException: DbException };
 }
