@@ -1,13 +1,8 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 namespace MJCZone.DapperMatic.TypeMapping;
 
 /// <summary>
 /// Configuration options for DapperMatic type mapping and query compatibility.
-/// Controls how type handlers are registered for future DML type mapping features.
+/// Controls which Dapper type handlers are registered, and how values are sent and stored.
 /// </summary>
 public class DapperMaticMappingOptions
 {
@@ -28,8 +23,8 @@ public class DapperMaticMappingOptions
     /// objects of the application's own types. Default: <see cref="System.Text.Json.JsonSerializer"/>'s defaults.
     /// </summary>
     /// <remarks>
-    /// Keep the default encoder where JSON columns are not Unicode, as on SQL Server, where DDL creates them as
-    /// <c>varchar(max)</c>: it escapes every non-ASCII character, which an encoder such as
+    /// Keep the default encoder where JSON columns are not Unicode, such as the <c>varchar(max)</c> columns that
+    /// version 0.2.0 and earlier created on SQL Server: it escapes every non-ASCII character, which an encoder such as
     /// <c>UnsafeRelaxedJsonEscaping</c> would write as it is and the column could lose.
     /// </remarks>
     public System.Text.Json.JsonSerializerOptions? JsonSerializerOptions { get; set; }
@@ -47,6 +42,32 @@ public class DapperMaticMappingOptions
     /// and dictionaries, are always stored as JSON.
     /// </remarks>
     public bool StoreSimpleCollectionsAsJson { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether <see cref="DateTime"/> parameters are sent to SQL Server as <c>datetime2</c>, the type DDL
+    /// gives <see cref="DateTime"/> columns. Default: null, which means yes when the application has a SQL Server
+    /// driver and does not have MySql.Data.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Dapper on its own sends <c>datetime</c>, which rounds the time to about 3 milliseconds and refuses years
+    /// before 1753, so a value read from a <c>datetime2</c> column no longer equals the column when it is sent
+    /// back. The reverse holds too: set this to false for a database whose columns are <c>datetime</c>, as version
+    /// 0.2.0 and earlier created them, if queries compare such a column for equality with a value read from it.
+    /// </para>
+    /// <para>
+    /// In an application that has Npgsql, MySql.Data or System.Data.SQLite as well, this takes a Dapper type handler,
+    /// which Dapper does not call for the values of an <c>IN</c> list. On SQL Server such a list then does not match
+    /// <c>datetime2</c> columns and does not use an index on <c>datetime</c> ones; with MySql.Data a list of dates
+    /// finds nothing at all, which is why the default leaves applications that have that driver alone.
+    /// </para>
+    /// <para>
+    /// Without those three, <c>datetime2</c> is set on every connection in the process, which the other drivers for
+    /// the databases DapperMatic supports accept. Set this to false if the application also uses a driver for another
+    /// database, such as Oracle, that does not.
+    /// </para>
+    /// </remarks>
+    public bool? SendDateTimeAsDateTime2 { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether to look through the entry assembly, and the application assemblies

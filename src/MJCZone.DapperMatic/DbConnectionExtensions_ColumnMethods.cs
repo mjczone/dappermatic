@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Data;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
@@ -470,7 +465,7 @@ public static partial class DbConnectionExtensions
     /// <param name="isPrimaryKey">Whether the column is a primary key.</param>
     /// <param name="isAutoIncrement">Whether the column is auto-incremented.</param>
     /// <param name="isUnique">Whether the column is unique.</param>
-    /// <param name="isUnicode">Whether the column supports unicode characters.</param>
+    /// <param name="isUnicode">Whether the column holds Unicode text. Null, the default, leaves it to the provider: SQL Server uses nvarchar, or varchar when this is false.</param>
     /// <param name="isIndexed">Whether the column is indexed.</param>
     /// <param name="isForeignKey">Whether the column is a foreign key.</param>
     /// <param name="referencedTableName">The referenced table name for the foreign key.</param>
@@ -494,7 +489,7 @@ public static partial class DbConnectionExtensions
         bool isPrimaryKey = false,
         bool isAutoIncrement = false,
         bool isUnique = false,
-        bool isUnicode = false,
+        bool? isUnicode = null,
         bool isIndexed = false,
         bool isForeignKey = false,
         string? referencedTableName = null,
@@ -545,7 +540,7 @@ public static partial class DbConnectionExtensions
     /// <param name="isPrimaryKey">Whether the column is a primary key.</param>
     /// <param name="isAutoIncrement">Whether the column is auto-incremented.</param>
     /// <param name="isUnique">Whether the column is unique.</param>
-    /// <param name="isUnicode">Whether the column supports unicode characters.</param>
+    /// <param name="isUnicode">Whether the column holds Unicode text. Null, the default, leaves it to the provider: SQL Server uses nvarchar, or varchar when this is false.</param>
     /// <param name="isIndexed">Whether the column is indexed.</param>
     /// <param name="isForeignKey">Whether the column is a foreign key.</param>
     /// <param name="referencedTableName">The referenced table name for the foreign key.</param>
@@ -570,7 +565,7 @@ public static partial class DbConnectionExtensions
         bool isPrimaryKey = false,
         bool isAutoIncrement = false,
         bool isUnique = false,
-        bool isUnicode = false,
+        bool? isUnicode = null,
         bool isIndexed = false,
         bool isForeignKey = false,
         string? referencedTableName = null,
@@ -667,7 +662,7 @@ public static partial class DbConnectionExtensions
     /// <param name="isPrimaryKey">Whether the column is a primary key.</param>
     /// <param name="isAutoIncrement">Whether the column is auto-incremented.</param>
     /// <param name="isUnique">Whether the column is unique.</param>
-    /// <param name="isUnicode">Whether the column supports unicode characters.</param>
+    /// <param name="isUnicode">Whether the column holds Unicode text. Null, the default, leaves it to the provider: SQL Server uses nvarchar, or varchar when this is false.</param>
     /// <param name="isIndexed">Whether the column is indexed.</param>
     /// <param name="isForeignKey">Whether the column is a foreign key.</param>
     /// <param name="referencedTableName">The referenced table name for the foreign key.</param>
@@ -693,7 +688,7 @@ public static partial class DbConnectionExtensions
         bool isPrimaryKey = false,
         bool isAutoIncrement = false,
         bool isUnique = false,
-        bool isUnicode = false,
+        bool? isUnicode = null,
         bool isIndexed = false,
         bool isForeignKey = false,
         string? referencedTableName = null,

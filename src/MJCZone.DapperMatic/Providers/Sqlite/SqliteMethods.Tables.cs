@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Data;
 using System.Data.Common;
 using System.Text;
@@ -59,6 +54,15 @@ public partial class SqliteMethods
                 continue;
             }
 
+            foreach (var column in table.Columns)
+            {
+                var sqlType = column.GetProviderDataType(DbProviderType.Sqlite) ?? string.Empty;
+                column.IsUnicode =
+                    sqlType.StartsWith("nvarchar", StringComparison.OrdinalIgnoreCase)
+                    || sqlType.StartsWith("nchar", StringComparison.OrdinalIgnoreCase)
+                    || sqlType.StartsWith("ntext", StringComparison.OrdinalIgnoreCase);
+            }
+
             tables.Add(table);
         }
 
@@ -85,14 +89,6 @@ public partial class SqliteMethods
             foreach (var column in table.Columns)
             {
                 var providerDataType = column.GetProviderDataType(DbProviderType.Sqlite);
-
-                column.IsUnicode =
-                    providerDataType != null
-                    && (
-                        providerDataType.StartsWith("nvarchar", StringComparison.OrdinalIgnoreCase)
-                        || providerDataType.StartsWith("nchar", StringComparison.OrdinalIgnoreCase)
-                        || providerDataType.StartsWith("ntext", StringComparison.OrdinalIgnoreCase)
-                    );
 
                 // Apply standardized auto-increment detection
                 // Note: SQLite parser already sets IsAutoIncrement, but we run this for consistency

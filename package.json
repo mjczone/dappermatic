@@ -1,18 +1,16 @@
 {
   "name": "mjczone.dappermatic",
   "version": "1.0.0",
-  "description": "Database schema management library for .NET applications using Dapper.",
+  "description": "Database schema management library for .NET applications.",
   "main": "index.js",
   "scripts": {
     "build": "dotnet build",
     "docs": "dotnet test tests/MJCZone.DapperMatic.Tests --filter \"Can_generate_docs\" && cd ./docs && npm run docs:dev",
     "test": "dotnet test",
-    "test:aspnet": "dotnet test tests/MJCZone.DapperMatic.AspNetCore.Tests",
     "test:core": "dotnet test tests/MJCZone.DapperMatic.Tests",
-    "website": "cd tests/MJCZone.DapperMatic.AspNetCore.TestWebsite && dotnet watch run",
     "format": "dotnet tool install -g csharpier && csharpier format ./src/ && csharpier format ./tests/"
   },
   "keywords": [],
   "author": "mjczone",
-  "license": "LGPL-3.0-or-later"
+  "license": "MIT"
 }

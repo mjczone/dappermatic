@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Text;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Security;
@@ -1178,7 +1173,7 @@ public abstract partial class DatabaseMethodsBase
     /// <c>nvarchar(max)</c> from leaking into providers that recognize <c>nvarchar</c> but not <c>max</c>.
     /// Use the explicit <c>{provider:type}</c> form to force such a type onto a particular provider.
     /// </remarks>
-    private bool IsUsableAnyProviderDataType(string anyProviderDataType)
+    protected bool IsUsableAnyProviderDataType(string anyProviderDataType)
     {
         var descriptor = new SqlTypeDescriptor(anyProviderDataType);
 

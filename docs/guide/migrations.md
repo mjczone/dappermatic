@@ -103,23 +103,7 @@ if (!result.IsComplete)
 | `Reconciled` | Reconciled, and the new fingerprint recorded |
 | `Pending` | Reconciled, but something was blocked, so not recorded |
 
-`DmMigrationOptions.Log` receives each step as it happens. With the [ASP.NET Core package](./web-api/getting-started), `UseLogger` sends the steps to an `ILogger`:
-
-```csharp
-using MJCZone.DapperMatic.AspNetCore;
-using MJCZone.DapperMatic.Migrations;
-
-var app = builder.Build();
-
-var options = new DmMigrationOptions { AppliedBy = Environment.MachineName }
-    .UseLogger(app.Services.GetRequiredService<ILogger<DmMigrator>>());
-
-var migrator = new DmMigrator(options).AddTablesFromAssembly(typeof(Program).Assembly);
-```
-
-Each step is logged at its own level (`Debug`, `Information` or `Warning`), with an event id named after its `DmMigrationEventKind`. A step about one table carries the table's ledger key as the `TableKey` property, so structured logging can filter on it. Unchanged tables are logged at `Debug`, so at the usual `Information` level a run with nothing to do writes only its `Completed` line.
-
-Without that package, map the callback onto any logger yourself:
+`DmMigrationOptions.Log` receives each step as it happens. Map it onto the logger you use:
 
 ```csharp
 var options = new DmMigrationOptions
@@ -204,11 +188,11 @@ The connection passed to the migrator must not have a transaction open. If it is
 | `LockTimeout` | 30 seconds | How long to wait for the lock |
 | `DeadlockRetries` | 3 | How many times a run chosen as a deadlock victim is run again |
 | `AppliedBy` | null | Recorded with each table |
-| `Log` | null | Receives each step. `UseLogger` adds an `ILogger`. |
+| `Log` | null | Receives each step |
 
 ## A schema per tenant
 
-`MigrateSchemasAsync` migrates the registered models into several schemas: the models [`DmSchemaLayout`](./dml-methods#tenant-schemas-and-other-tables) declares shared once, into the shared schema, and every other model into each schema listed.
+`MigrateSchemasAsync` migrates the registered models into several schemas: the models `DmSchemaLayout` declares shared once, into the shared schema, and every other model into each schema listed.
 
 ```csharp
 DmSchemaLayout.Configure(layout => layout.SharedSchema("public").Shared<Plan>().Shared<Tenant>());
@@ -227,10 +211,12 @@ foreach (var failed in result.Failed)
 }
 ```
 
+`DmSchemaLayout` is set once, at startup; configuring it again replaces the earlier layout. `SharedSchema` names the schema the shared models are in, and `Shared` declares them: one at a time as above, or as a list of types, such as those an assembly scan found, with `Shared(typeof(Plan), typeof(Setting))`. A deployment with a single schema needs no layout.
+
 - The shared schema runs first, then the others, up to `maxParallelism` at once, each on a connection of its own from the factory.
 - Each schema has its own ledger, lock and transaction, so one that fails does not stop the others, and records nothing: the next run migrates it again. `MigrateAsync` is unchanged for a deployment with one schema.
 - A schema that does not exist is created.
-- A model migrated into every schema cannot have a foreign key to a shared one, since a foreign key names its table without a schema: keep the column, drop the foreign key, and use a [relation](./dml-methods#relations) for the join. This is refused before anything runs.
+- A model migrated into every schema cannot have a foreign key to a shared one, since a foreign key names its table without a schema: keep the column and drop the foreign key. This is refused before anything runs.
 - Providers without schemas (SQLite, MySQL and MariaDB) refuse `MigrateSchemasAsync`.
 
 ## What the migrator does not do

@@ -48,7 +48,7 @@ DapperMatic is open source and we welcome contributions! See our [Contributing G
 
 ## License
 
-DapperMatic is released under the [LGPL v3 License](/guide/license), allowing both commercial and open-source use.
+DapperMatic is released under the [MIT License](/guide/license), allowing both commercial and open-source use.
 
 ---
 

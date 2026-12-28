@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using Dapper;
 using MJCZone.DapperMatic.Security;
 
@@ -10,6 +5,52 @@ namespace MJCZone.DapperMatic.Tests;
 
 public abstract partial class DatabaseMethodsTests
 {
+    /// <summary>
+    /// Gets a connection string that allows user variables, for the MySQL and MariaDB session tests, or null.
+    /// </summary>
+    protected virtual string? SessionConnectionString => null;
+
+    /// <summary>
+    /// The next user of a pooled MySQL connection does not read the session values of the last one: MySqlConnector
+    /// resets the connection, and MySql.Data, which by default does not, is refused.
+    /// </summary>
+    [Fact]
+    protected virtual async Task Session_values_do_not_reach_the_next_user_of_a_pooled_mysql_connection_Async()
+    {
+        if (SessionConnectionString is not { } connectionString)
+        {
+            return; // MySQL and MariaDB
+        }
+
+        connectionString += ";Maximum Pool Size=1";
+        using (var unsafeDb = new MySql.Data.MySqlClient.MySqlConnection(connectionString))
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => DmSession.SetAsync(unsafeDb, [new("dm_tenant", "t1")]));
+            Assert.Contains("ConnectionReset=True", refused.Message);
+        }
+
+        await SetThenReadAsync(() => new MySql.Data.MySqlClient.MySqlConnection(connectionString + ";ConnectionReset=True"), pooled: true);
+        await SetThenReadAsync(() => new MySql.Data.MySqlClient.MySqlConnection(connectionString + ";Pooling=False"), pooled: false);
+        await SetThenReadAsync(() => new MySqlConnector.MySqlConnection(connectionString), pooled: true);
+
+        static async Task SetThenReadAsync(Func<System.Data.Common.DbConnection> open, bool pooled)
+        {
+            const string read = "SELECT CAST(@dm_tenant AS CHAR)";
+            long session;
+            using (var db = open())
+            {
+                await DmSession.SetAsync(db, [new("dm_tenant", "t1")]);
+                Assert.Equal("t1", await db.ExecuteScalarAsync<string>(read));
+                session = await db.ExecuteScalarAsync<long>("SELECT CONNECTION_ID()");
+            }
+
+            using var next = open();
+            await next.OpenAsync();
+            Assert.Equal(pooled, session == await next.ExecuteScalarAsync<long>("SELECT CONNECTION_ID()"));
+            Assert.Null(await next.ExecuteScalarAsync<string>(read));
+        }
+    }
+
     /// <summary>
     /// Values set on a connection's session, as the database's own row-level security reads them.
     /// </summary>

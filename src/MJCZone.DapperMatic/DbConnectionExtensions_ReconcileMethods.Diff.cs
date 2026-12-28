@@ -1,10 +1,6 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Globalization;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.SqlServer;
 
 namespace MJCZone.DapperMatic;
 
@@ -365,7 +361,12 @@ public static partial class DbConnectionExtensions
         var sqlType = actualType!;
         if (newLength is { } length)
         {
-            sqlType = WithTypeArguments(sqlType, length.ToString(CultureInfo.InvariantCulture));
+            sqlType = WithTypeArguments(
+                sqlType,
+                ExceedsSqlServerLength(sqlType, length, providerType)
+                    ? "max"
+                    : length.ToString(CultureInfo.InvariantCulture)
+            );
         }
 
         if (newNumeric is { } numeric)
@@ -435,6 +436,14 @@ public static partial class DbConnectionExtensions
             return "SQL Server cannot change the precision of a column an index covers";
         }
 
+        if (
+            alteration.SqlType.Contains("(max)", StringComparison.OrdinalIgnoreCase)
+            && (table.Indexes.Any(ix => Covers(ix.Columns)) || table.UniqueConstraints.Any(uc => Covers(uc.Columns)))
+        )
+        {
+            return "SQL Server cannot index a column this long, and an index covers it";
+        }
+
         return null;
     }
 
@@ -452,6 +461,18 @@ public static partial class DbConnectionExtensions
                 or "nvarchar"
                 or "varbinary"
                 or "character varying";
+
+    /// <summary>
+    /// Returns whether a length is beyond what SQL Server lets the type state, so that only <c>max</c> holds it.
+    /// </summary>
+    private static bool ExceedsSqlServerLength(string sqlType, int length, DbProviderType providerType) =>
+        providerType == DbProviderType.SqlServer
+        && length
+            > (
+                sqlType.StartsWith("nvarchar", StringComparison.OrdinalIgnoreCase)
+                    ? SqlServerTypeMapping.MaxUnicodeLength
+                    : SqlServerTypeMapping.MaxNonUnicodeLength
+            );
 
     /// <summary>
     /// Returns whether a column type is an exact numeric type with a stated precision.

@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Data;
 using System.Globalization;
 using Dapper;
@@ -71,6 +66,16 @@ internal sealed class SmartDecimalTypeHandler : SqlMapper.TypeHandler<decimal>
         {
             decimal number => number,
             string text => decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
+            double number => FromDigits(number.ToString("G15", CultureInfo.InvariantCulture)),
+            float number => FromDigits(number.ToString("G7", CultureInfo.InvariantCulture)),
             _ => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
         };
+
+    /// <summary>
+    /// Takes a decimal from the digits a floating-point number holds reliably, so that 12.34 stored as a real is read
+    /// as 12.34. Conversion did this itself until .NET 11, which returns the number's exact binary value instead:
+    /// 12.339999999999999857891452848.
+    /// </summary>
+    private static decimal FromDigits(string digits) =>
+        decimal.Parse(digits, NumberStyles.Float, CultureInfo.InvariantCulture);
 }

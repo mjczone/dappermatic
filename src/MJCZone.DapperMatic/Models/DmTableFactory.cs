@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Collections.Concurrent;
 using System.Data;
 using System.Linq.Expressions;
@@ -18,7 +13,6 @@ namespace MJCZone.DapperMatic.Models;
 public static class DmTableFactory
 {
     private static readonly ConcurrentDictionary<Type, DmTable> _cache = new();
-    private static readonly ConcurrentDictionary<Type, Dictionary<string, DmColumn>> _propertyCache = new();
     private static readonly Lock BuildLock = new();
 
     private static Action<Type, DmTable>? _customMappingAction;
@@ -76,9 +70,8 @@ public static class DmTableFactory
             return table;
         }
 
-        // Built once, under a lock: callers that raced each got a table of their own before, while the cache kept one,
-        // and its columns were not those of the property map cached with it. The lock is re-entrant, for a model whose
-        // foreign keys build another's table.
+        // Built once, under a lock, so callers that race all get the table the cache keeps. The lock is re-entrant, for
+        // a model whose foreign keys build another's table.
         lock (BuildLock)
         {
             if (_cache.TryGetValue(type, out table))
@@ -86,13 +79,10 @@ public static class DmTableFactory
                 return table;
             }
 
-            var propertyNameToColumnMap = new Dictionary<string, DmColumn>();
-            table = GetTableInternal(type, propertyNameToColumnMap);
+            table = GetTableInternal(type);
 
             _customMappingAction?.Invoke(type, table);
 
-            // The property map first: whoever finds the table finds its map.
-            _propertyCache[type] = propertyNameToColumnMap;
             _cache[type] = table;
         }
 
@@ -304,24 +294,12 @@ public static class DmTableFactory
     }
 
     /// <summary>
-    /// Gets a model's columns by the name of the property each is mapped from.
-    /// </summary>
-    /// <param name="type">The model type.</param>
-    /// <returns>Property name to column, for every mapped property.</returns>
-    internal static IReadOnlyDictionary<string, DmColumn> GetPropertyColumns(Type type)
-    {
-        GetTable(type);
-        return _propertyCache[type];
-    }
-
-    /// <summary>
     /// Internal method to clear the cache for testing purposes only.
     /// This is not part of the public API and should not be used in production code.
     /// </summary>
     internal static void ClearCacheForTesting()
     {
         _cache.Clear();
-        _propertyCache.Clear();
         _customMappingAction = null;
     }
 
@@ -329,9 +307,8 @@ public static class DmTableFactory
     /// Generates a DmTable instance for the given type, including all column mappings and constraints.
     /// </summary>
     /// <param name="type">The type to map to a DmTable instance.</param>
-    /// <param name="propertyMappings">A dictionary to store property to column mappings.</param>
     /// <returns>A DmTable instance representing the type.</returns>
-    private static DmTable GetTableInternal(Type type, Dictionary<string, DmColumn> propertyMappings)
+    private static DmTable GetTableInternal(Type type)
     {
         var (schemaName, tableName) = GetTableName(type, ignoreCache: true);
 
@@ -355,8 +332,6 @@ public static class DmTableFactory
             {
                 var paType = pa.GetType();
                 return pa is DmIgnoreAttribute
-                    // A relation to other rows, filled on request, never a column
-                    || pa is DmRelationAttribute
                     // EF Core
                     || pa is System.ComponentModel.DataAnnotations.Schema.NotMappedAttribute
                     // ServiceStack.OrmLite
@@ -418,7 +393,7 @@ public static class DmTableFactory
                 columnAttribute?.IsPrimaryKey ?? false,
                 columnAttribute?.IsAutoIncrement ?? false,
                 columnAttribute?.IsUnique ?? false,
-                columnAttribute?.IsUnicode ?? false,
+                columnAttribute?.IsUnicode,
                 columnAttribute?.IsIndexed ?? false,
                 columnAttribute?.IsForeignKey ?? false,
                 string.IsNullOrWhiteSpace(columnAttribute?.ReferencedTableName)
@@ -438,7 +413,6 @@ public static class DmTableFactory
             );
             column.PreviousNames = [.. columnAttribute?.PreviousNames ?? []];
             columns.Add(column);
-            propertyMappings.Add(property.Name, column);
 
             if (column.Length == null)
             {

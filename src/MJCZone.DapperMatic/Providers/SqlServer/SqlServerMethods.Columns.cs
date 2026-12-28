@@ -1,9 +1,5 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Data;
+using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Providers.SqlServer;
 
@@ -209,5 +205,76 @@ public partial class SqlServerMethods
             .ConfigureAwait(false);
 
         return true;
+    }
+
+    /// <summary>
+    /// Changes the data type and nullability of a column if it exists to match a column definition.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="column">The column definition to match.</param>
+    /// <param name="tx">The transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the definition's type and nullability, otherwise false.</returns>
+    /// <remarks>
+    /// Text and dates were created as varchar and datetime up to version 0.2.0. A definition that does not say which it
+    /// wants keeps the one the column has, char and nchar included, so allowing nulls does not also convert the column,
+    /// which SQL Server refuses while an index covers it. State <c>isUnicode: true</c> or the type to convert it.
+    /// </remarks>
+    public override async Task<bool> AlterColumnIfExistsAsync(
+        IDbConnection db,
+        DmColumn column,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        // A type without a provider counts only where SQL Server has it: jsonb is left to the .NET type, as in CREATE TABLE
+        var anyProviderType = column.GetProviderDataType(DbProviderType.Other);
+        var statesType =
+            !string.IsNullOrWhiteSpace(column.GetProviderDataType(DbProviderType.SqlServer))
+            || (!string.IsNullOrWhiteSpace(anyProviderType) && IsUsableAnyProviderDataType(anyProviderType));
+        var isDate =
+            column.DotnetType?.OrUnderlyingTypeIfNullable() == typeof(DateTime) && column.Precision is null;
+
+        if (
+            !statesType
+            && (column.IsUnicode is null || isDate)
+            && !string.IsNullOrWhiteSpace(column.TableName)
+            && !string.IsNullOrWhiteSpace(column.ColumnName)
+        )
+        {
+            var existing = await GetColumnAsync(
+                    db,
+                    column.SchemaName,
+                    column.TableName,
+                    column.ColumnName,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            var existingType = existing?.GetProviderDataType(DbProviderType.SqlServer) ?? string.Empty;
+
+            if (
+                existingType.StartsWith("varchar", StringComparison.OrdinalIgnoreCase)
+                || existingType.StartsWith("char", StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                // Models are cached and shared, so a copy says it
+                column = column.Copy();
+                column.IsUnicode = false;
+                column.IsFixedLength |= existingType.StartsWith("char", StringComparison.OrdinalIgnoreCase);
+            }
+            else if (existingType.StartsWith("nchar", StringComparison.OrdinalIgnoreCase))
+            {
+                column = column.Copy();
+                column.IsFixedLength = true;
+            }
+            else if (isDate && existingType.Equals(SqlServerTypes.sql_datetime, StringComparison.OrdinalIgnoreCase))
+            {
+                column = column.Copy();
+                column.SetProviderDataType(DbProviderType.SqlServer, SqlServerTypes.sql_datetime);
+            }
+        }
+
+        return await base.AlterColumnIfExistsAsync(db, column, tx, cancellationToken).ConfigureAwait(false);
     }
 }

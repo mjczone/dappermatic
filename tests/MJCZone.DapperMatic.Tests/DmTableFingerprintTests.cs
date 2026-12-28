@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Collections;
 using System.Globalization;
 using System.Reflection;
@@ -365,6 +360,15 @@ public class DmTableFingerprintTests
             else if (propertyType == typeof(int?))
             {
                 Set(v => v is null ? 7 : (int)v + 1);
+            }
+            else if (propertyType == typeof(bool?))
+            {
+                // Unstated, true and false are three different models.
+                into.AddRange(
+                    new bool?[] { null, true, false }
+                        .Where(v => !Equals(v, property.GetValue(locate(Model()))))
+                        .Select(v => ($"{name}={v}", (Action<DmTable>)(table => property.SetValue(locate(table), v))))
+                );
             }
             else if (propertyType == typeof(bool))
             {

@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Reflection;
 using Dapper;
 using MJCZone.DapperMatic.DataAnnotations;
@@ -104,7 +99,6 @@ public class DmColumnFallbackMapper : SqlMapper.ITypeMap
             {
                 var paType = pa.GetType();
                 return pa is DmIgnoreAttribute
-                    || pa is DmRelationAttribute
                     // EF Core
                     || pa is System.ComponentModel.DataAnnotations.Schema.NotMappedAttribute
                     // ServiceStack.OrmLite
@@ -168,7 +162,6 @@ public class DmColumnFallbackMapper : SqlMapper.ITypeMap
             {
                 var paType = pa.GetType();
                 return pa is DmIgnoreAttribute
-                    || pa is DmRelationAttribute
                     // EF Core
                     || pa is System.ComponentModel.DataAnnotations.Schema.NotMappedAttribute
                     // ServiceStack.OrmLite
@@ -232,7 +225,6 @@ public class DmColumnFallbackMapper : SqlMapper.ITypeMap
             .GetCustomAttributes()
             .Any(pa =>
                 pa is DmIgnoreAttribute
-                || pa is DmRelationAttribute
                 // EF Core
                 || pa is System.ComponentModel.DataAnnotations.Schema.NotMappedAttribute
                 // ServiceStack.OrmLite

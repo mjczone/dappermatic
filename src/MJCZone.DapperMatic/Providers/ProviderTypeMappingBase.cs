@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Net;
 using System.Net.NetworkInformation;
 using MJCZone.DapperMatic.Providers.Base;
@@ -38,7 +33,7 @@ public abstract class ProviderTypeMappingBase : IProviderTypeMapping
     {
         return CreateStringTypeInternal(
             length: 1,
-            isUnicode: descriptor.IsUnicode.GetValueOrDefault(false),
+            isUnicode: descriptor.IsUnicode.GetValueOrDefault(IsUnicodeProvider),
             isFixedLength: true
         );
     }
@@ -54,7 +49,7 @@ public abstract class ProviderTypeMappingBase : IProviderTypeMapping
         // correct type when reading the schema
         return CreateStringTypeInternal(
             length: descriptor.Length.GetValueOrDefault(TypeMappingDefaults.DefaultStringLength),
-            isUnicode: descriptor.IsUnicode.GetValueOrDefault(false),
+            isUnicode: descriptor.IsUnicode.GetValueOrDefault(IsUnicodeProvider),
             isFixedLength: descriptor.IsFixedLength.GetValueOrDefault(false)
         );
     }

@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- The library targets net10.0. To run these tests as a .NET 11 application would: dotnet test -p:TestNet11=true -f net11.0 -->
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(TestNet11)' == 'true'">net10.0;net11.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -20,7 +22,6 @@
     <PackageReference Include="Testcontainers.MsSql" Version="4.14.0" />
     <PackageReference Include="Testcontainers.MySql" Version="4.14.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.14.0" />
-    <PackageReference Include="Testcontainers.Redis" Version="4.14.0" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.2" />
     <PackageReference Include="Microsoft.Data.SQLite" Version="10.0.11" />
     <PackageReference Include="MySQL.Data" Version="9.4.0" />
@@ -31,7 +32,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\MJCZone.DapperMatic\MJCZone.DapperMatic.csproj" />
-    <ProjectReference Include="..\..\src\MJCZone.DapperMatic.AspNetCore\MJCZone.DapperMatic.AspNetCore.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

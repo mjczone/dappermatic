@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
@@ -38,7 +33,7 @@ public class DmColumn
     /// <param name="isPrimaryKey">Indicates whether the column is a primary key.</param>
     /// <param name="isAutoIncrement">Indicates whether the column is auto-incremented.</param>
     /// <param name="isUnique">Indicates whether the column is unique.</param>
-    /// <param name="isUnicode">Indicates whether the column explicitly supports unicode characters.</param>
+    /// <param name="isUnicode">Whether the column holds Unicode text. Null, the default, leaves it to the provider: SQL Server uses nvarchar, or varchar when this is false.</param>
     /// <param name="isIndexed">Indicates whether the column is indexed.</param>
     /// <param name="isForeignKey">Indicates whether the column is a foreign key.</param>
     /// <param name="referencedTableName">The referenced table name.</param>
@@ -61,7 +56,7 @@ public class DmColumn
         bool isPrimaryKey = false,
         bool isAutoIncrement = false,
         bool isUnique = false,
-        bool isUnicode = false,
+        bool? isUnicode = null,
         bool isIndexed = false,
         bool isForeignKey = false,
         string? referencedTableName = null,
@@ -114,7 +109,7 @@ public class DmColumn
     /// <param name="isPrimaryKey">Indicates whether the column is a primary key.</param>
     /// <param name="isAutoIncrement">Indicates whether the column is auto-incremented.</param>
     /// <param name="isUnique">Indicates whether the column is unique.</param>
-    /// <param name="isUnicode">Indicates whether the column explicitly supports unicode characters.</param>
+    /// <param name="isUnicode">Whether the column holds Unicode text. Null, the default, leaves it to the provider: SQL Server uses nvarchar, or varchar when this is false.</param>
     /// <param name="isIndexed">Indicates whether the column is indexed.</param>
     /// <param name="isForeignKey">Indicates whether the column is a foreign key.</param>
     /// <param name="referencedTableName">The referenced table name.</param>
@@ -139,7 +134,7 @@ public class DmColumn
         bool isPrimaryKey = false,
         bool isAutoIncrement = false,
         bool isUnique = false,
-        bool isUnicode = false,
+        bool? isUnicode = null,
         bool isIndexed = false,
         bool isForeignKey = false,
         string? referencedTableName = null,
@@ -335,9 +330,10 @@ public class DmColumn
     public bool IsUnique { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the column explicitly supports unicode characters.
+    /// Gets or sets whether the column holds Unicode text, or null when the model does not say and the provider decides:
+    /// SQL Server then uses <c>nvarchar</c>, and <c>varchar</c> only when this is false.
     /// </summary>
-    public bool IsUnicode { get; set; }
+    public bool? IsUnicode { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the column is of a fixed length.

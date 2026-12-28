@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Data;
 using System.Reflection;
 using MJCZone.DapperMatic.Models;
@@ -112,14 +107,6 @@ public sealed partial class DmMigrator
             }
         }
     }
-
-    /// <summary>
-    /// Copies a model into another schema, its parts too: a model <c>DmTableFactory</c> caches is left as it is.
-    /// </summary>
-    /// <param name="table">The model.</param>
-    /// <param name="schemaName">The schema.</param>
-    /// <returns>The copy.</returns>
-    internal static DmTable CopyToSchema(DmTable table, string schemaName) => InSchema(table, schemaName);
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 

@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Data;
 using MJCZone.DapperMatic.Tests.ProviderFixtures;
 using MySql.Data.MySqlClient;
@@ -67,6 +62,8 @@ public abstract class MariaDbDatabaseMethodsTests<TDatabaseFixture>(TDatabaseFix
         await db.OpenAsync();
         return db;
     }
+
+    protected override string? SessionConnectionString => $"{fixture.ConnectionString};SSL Mode=None;AllowUserVariables=True";
 
     public override async Task<IDbConnection?> OpenServerAdminConnectionAsync()
     {

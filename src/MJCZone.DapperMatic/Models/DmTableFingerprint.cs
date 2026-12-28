@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -193,7 +188,7 @@ public static class DmTableFingerprint
             .Add("primary-key", column.IsPrimaryKey)
             .Add("auto-increment", column.IsAutoIncrement)
             .Add("unique", column.IsUnique)
-            .Add("unicode", column.IsUnicode)
+            .AddOptional("unicode", column.IsUnicode)
             .Add("fixed-length", column.IsFixedLength)
             .Add("indexed", column.IsIndexed)
             .Add("foreign-key", column.IsForeignKey)
@@ -240,6 +235,16 @@ public static class DmTableFingerprint
         public Line Add(string key, bool value)
         {
             _text.Append(' ').Append(key).Append('=').Append(value ? '1' : '0');
+            return this;
+        }
+
+        /// <summary>
+        /// A flag the model may leave unstated. Unstated is written as an unset flag always was, so the
+        /// fingerprints stored for models that never set it stay the same.
+        /// </summary>
+        public Line AddOptional(string key, bool? value)
+        {
+            _text.Append(' ').Append(key).Append('=').Append(value switch { null => '0', true => '1', false => 'n' });
             return this;
         }
 

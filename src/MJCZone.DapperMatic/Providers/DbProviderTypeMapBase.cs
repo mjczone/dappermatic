@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
@@ -485,7 +480,7 @@ public abstract partial class DbProviderTypeMapBase<TImpl> : IDbProviderTypeMap
         var numericConverter = GetNumericToSqlTypeConverter();
         var guidConverter = GetGuidToSqlTypeConverter();
         var charConverter = GetCharToSqlTypeConverter();
-        var textConverter = GetTextToSqlTypeConverter(-1, false);
+        var textConverter = GetTextToSqlTypeConverter(-1, GetProviderTypeMapping().IsUnicodeProvider);
         var xmlConverter = GetXmlToSqlTypeConverter();
         var jsonConverter = GetJsonToSqlTypeConverter();
         var dateTimeConverter = GetDateTimeToSqlTypeConverter();

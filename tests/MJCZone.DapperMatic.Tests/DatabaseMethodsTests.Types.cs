@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Text.Json;
@@ -213,7 +208,7 @@ public abstract partial class DatabaseMethodsTests
     [InlineData(typeof(string), "nvarchar(max)", "longtext", "text", "nvarchar(-1)", true, int.MaxValue)]
     [InlineData(typeof(Guid), "uniqueidentifier", "char(36)", "uuid", "char(36)")]
     // Date & Time Types
-    [InlineData(typeof(DateTime), "datetime", "datetime(6)", "timestamp without time zone", "datetime")]
+    [InlineData(typeof(DateTime), "datetime2", "datetime(6)", "timestamp without time zone", "datetime")]
     [InlineData(typeof(DateTimeOffset), "datetimeoffset", "timestamp(6)", "timestamp with time zone", "datetime")]
     [InlineData(typeof(TimeSpan), "time", "time", "interval", "time")]
     [InlineData(typeof(DateOnly), "date", "date", "date", "date")]

@@ -1,8 +1,4 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
+using System.Data;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Numerics;
@@ -23,6 +19,21 @@ public static partial class DapperMaticTypeMapping
 {
     private static int _initialized;
     private static DapperMaticMappingOptions _options = new();
+
+    /// <summary>
+    /// How <see cref="DateTime"/> parameters are sent.
+    /// </summary>
+    internal enum DateTimeParameters
+    {
+        /// <summary>As Dapper does: the driver picks the type.</summary>
+        Unchanged,
+
+        /// <summary>As datetime2 on SQL Server only, by a handler, which Dapper does not call for IN lists.</summary>
+        Handler,
+
+        /// <summary>As datetime2 everywhere, IN lists included, by Dapper's own type map.</summary>
+        TypeMap,
+    }
 
     /// <summary>
     /// Gets the options used for values stored as JSON.
@@ -85,6 +96,33 @@ public static partial class DapperMaticTypeMapping
         {
             RegisterEntryAssemblies();
         }
+    }
+
+    /// <summary>
+    /// Chooses how <see cref="DateTime"/> parameters are sent. Dapper's type map covers every use of a date, but holds
+    /// for every connection in the process, and three drivers do not take datetime2 for every date: Npgsql refuses it
+    /// for UTC values, and MySql.Data and System.Data.SQLite write it in a format they cannot read. Beside those a
+    /// handler is used. MySql.Data finds nothing for an IN list of a type with a handler, so beside it nothing is done
+    /// unless asked for.
+    /// </summary>
+    /// <param name="option">The value of <see cref="DapperMaticMappingOptions.SendDateTimeAsDateTime2"/>.</param>
+    /// <param name="hasSqlServer">Whether the application has a SQL Server driver.</param>
+    /// <param name="hasMySqlData">Whether it has MySql.Data.</param>
+    /// <param name="hasNpgsqlOrSystemDataSqlite">Whether it has Npgsql or System.Data.SQLite.</param>
+    /// <returns>The choice.</returns>
+    internal static DateTimeParameters ChooseDateTimeParameters(
+        bool? option,
+        bool hasSqlServer,
+        bool hasMySqlData,
+        bool hasNpgsqlOrSystemDataSqlite
+    )
+    {
+        if (!(option ?? (hasSqlServer && !hasMySqlData)))
+        {
+            return DateTimeParameters.Unchanged;
+        }
+
+        return hasMySqlData || hasNpgsqlOrSystemDataSqlite ? DateTimeParameters.Handler : DateTimeParameters.TypeMap;
     }
 
     /// <summary>
@@ -188,10 +226,43 @@ public static partial class DapperMaticTypeMapping
         TryAddTypeHandler(timeOnlyHandler, typeof(TimeOnly), replaceDapperMapping: true);
         TryAddTypeHandler(timeOnlyHandler, typeof(TimeOnly?), replaceDapperMapping: true);
 
+        RegisterDateTime();
+
         var dateTimeOffsetHandler = new SmartScalarDateTimeTypeHandler<DateTimeOffset>();
         TryAddTypeHandler(dateTimeOffsetHandler, typeof(DateTimeOffset), replaceDapperMapping: true);
         TryAddTypeHandler(dateTimeOffsetHandler, typeof(DateTimeOffset?), replaceDapperMapping: true);
 #pragma warning restore CA2263
+    }
+
+    private static void RegisterDateTime()
+    {
+        var choice = ChooseDateTimeParameters(
+            _options.SendDateTimeAsDateTime2,
+            IsPresent("Microsoft.Data.SqlClient.SqlParameter, Microsoft.Data.SqlClient")
+                || IsPresent("System.Data.SqlClient.SqlParameter, System.Data.SqlClient"),
+            IsPresent("MySql.Data.MySqlClient.MySqlParameter, MySql.Data"),
+            IsPresent("Npgsql.NpgsqlParameter, Npgsql")
+                || IsPresent("System.Data.SQLite.SQLiteParameter, System.Data.SQLite")
+        );
+
+        // An application's own DateTime handler only reads dates, and goes on doing so beside a type map, unless the
+        // application removed Dapper's type map to have the handler write them too. Then it decides how they are sent.
+#pragma warning disable CS0618 // Meant for Dapper itself, but nothing else tells which of the two writes a type
+        SqlMapper.LookupDbType(typeof(DateTime), string.Empty, false, out var writer);
+#pragma warning restore CS0618
+        if (choice == DateTimeParameters.TypeMap && writer is null)
+        {
+            SqlMapper.AddTypeMap(typeof(DateTime), DbType.DateTime2);
+            SqlMapper.AddTypeMap(typeof(DateTime?), DbType.DateTime2);
+        }
+        else if (choice != DateTimeParameters.Unchanged)
+        {
+            var handler = new SmartDateTimeTypeHandler();
+            TryAddTypeHandler(handler, typeof(DateTime), replaceDapperMapping: true);
+            TryAddTypeHandler(handler, typeof(DateTime?), replaceDapperMapping: true);
+        }
+
+        static bool IsPresent(string typeName) => Type.GetType(typeName) is not null;
     }
 
     /// <summary>

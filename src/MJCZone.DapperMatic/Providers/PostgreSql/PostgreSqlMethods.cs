@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Data;
 using MJCZone.DapperMatic.Providers.Base;
 
@@ -25,11 +20,6 @@ public partial class PostgreSqlMethods : DatabaseMethodsBase<PostgreSqlProviderT
     /// Gets the characters used for quoting identifiers.
     /// </summary>
     public override char[] QuoteChars => ['"'];
-
-    /// <summary>
-    /// Gets the schema a name with none is in, as <see cref="SetDefaultSchema(string)"/> last set it.
-    /// </summary>
-    internal static string DefaultSchemaName => _defaultSchema;
 
     /// <summary>
     /// Gets the default schema.

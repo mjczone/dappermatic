@@ -11,8 +11,8 @@ DapperMatic extends `IDbConnection` with extension methods for **DDL operations*
 [![.github/workflows/build-and-test.yml](https://github.com/mjczone/dappermatic/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/mjczone/dappermatic/actions/workflows/build-and-test.yml)
 [![.github/workflows/release.yml](https://github.com/mjczone/dappermatic/actions/workflows/release.yml/badge.svg)](https://github.com/mjczone/dappermatic/actions/workflows/release.yml)
 [![NuGet](https://img.shields.io/nuget/v/MJCZone.DapperMatic.svg?label=NuGet)](https://www.nuget.org/packages/MJCZone.DapperMatic/)
-[![.NET](https://img.shields.io/badge/.NET-8.0+-purple.svg)](https://dotnet.microsoft.com/download)
-[![License: LGPL v3](https://img.shields.io/badge/License-LGPL_v3-blue.svg)](LICENSE)
+[![.NET](https://img.shields.io/badge/.NET-10.0+-purple.svg)](https://dotnet.microsoft.com/download)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 📚 **[Full Documentation](https://dappermatic.mjczone.com/)**
 
@@ -36,8 +36,9 @@ How DapperMatic might fit your needs:
 - **Entity Framework Core**: Full-featured ORM with change tracking, LINQ queries, and comprehensive migration tooling - could be your better choice for complex LINQ scenarios
 - **FluentMigrator**: Version-controlled, code-based migrations with rollback support - better choice for team-based migration workflows
 
-DapperMatic can coexist in the same application as your other data access tools.
-The only DapperMatic dependency in the core library is Dapper.
+DapperMatic manages schemas and maps types; it does not write your queries. Use Dapper for those, or any other data
+access tool beside it.
+Its only dependency is Dapper.
 
 ---
 
@@ -48,19 +49,9 @@ The only DapperMatic dependency in the core library is Dapper.
 dotnet add package MJCZone.DapperMatic
 ```
 
-### ASP.NET Core Integration
-```bash
-dotnet add package MJCZone.DapperMatic.AspNetCore
-```
-
-### GraphQL (optional)
-```bash
-dotnet add package MJCZone.DapperMatic.GraphQL
-```
-
 ### Prerequisites
 
-- **.NET 10.0** or later
+- **.NET 10.0** or later (tested on .NET 10 and .NET 11)
 
 ---
 
@@ -278,27 +269,6 @@ foreach (var p in products)
 }
 ```
 
-Or let DapperMatic write the SQL from the same model, with conditions as C# expressions:
-
-```csharp
-using MJCZone.DapperMatic.Dml;
-
-var id = await connection.InsertAsync(product);                  // the generated key, also set on the row
-var expensive = await connection.SelectAsync<Product>(p => p.Price > 500m);
-
-var page = await connection.From<Product>()
-    .Where(p => p.Price > 100m && p.CreatedAt >= since)
-    .OrderByDescending(p => p.CreatedAt)
-    .Skip(20)
-    .Take(10)
-    .ToListAsync();
-
-// The same calls against a tenant's schema
-var tenantProducts = await connection.InSchema(tenantSchema).SelectAsync<Product>(p => p.Price > 500m);
-```
-
-See [Reading and Writing Rows](https://dappermatic.mjczone.com/guide/dml-methods.html).
-
 ### 4. Cross-Provider Support (Same Code, Any Database)
 
 ```csharp
@@ -324,13 +294,13 @@ await sqlite.CreateTableIfNotExistsAsync<Product>();    // Arrays stored as JSON
 
 ## Key Capabilities at a Glance
 
-| DDL Operations | DML Operations | ASP.NET Core Integration |
-|----------------|----------------|--------------------------|
-| Create/Drop Tables | Smart Type Handlers | REST API Endpoints |
-| Indexes & Constraints | Dapper Integration | Multi-Datasource Management |
-| Schema Inspection | Array/JSON/XML Support | Authorization Hooks |
-| Foreign Keys | Attribute-Based Mapping | Audit Logging |
-| Type Mapping | Modern C# (Records) | Encrypted Connection Strings |
+| DDL Operations | Dapper Type Mapping |
+|----------------|---------------------|
+| Create/Drop Tables | Smart Type Handlers |
+| Indexes & Constraints | Attribute-Based Mapping |
+| Schema Inspection | Array/JSON/XML Support |
+| Foreign Keys | Modern C# (Records) |
+| Reconciliation & Migrations | Same Types on Every Provider |
 
 ### DDL Operations - Complete Schema Management
 
@@ -350,7 +320,7 @@ await connection.DropColumnIfExistsAsync("dbo", "products", "discount");
 await connection.DropTableIfExistsAsync("dbo", "products");
 ```
 
-### DML Operations - Advanced Type Support
+### Dapper Queries - Advanced Type Support
 
 DapperMatic provides smart type handlers for seamless Dapper query compatibility:
 
@@ -388,119 +358,6 @@ var articles = await connection.QueryAsync<Article>("SELECT * FROM articles");
 
 ---
 
-## ASP.NET Core Integration
-
-### Basic Setup
-
-```csharp
-using MJCZone.DapperMatic.AspNetCore;
-using MJCZone.DapperMatic.Security;
-
-var builder = WebApplication.CreateBuilder(args);
-
-// Register DapperMatic services with the drivers your datasources use, and who may do what:
-// nothing is allowed until a policy grants it.
-builder.Services.AddDapperMatic(dm => dm
-    .AddProvider(Npgsql.NpgsqlFactory.Instance)
-    .Policy(DmPolicy.Allow(DmAction.All, "admin"))
-    .Policy(DmPolicy.Allow(DmAction.Read, "authenticated").OnTablesWithColumns("tenant_id").Where("tenant_id eq @tenant.id"))
-    .Tenancy(t => t.FromClaim("tenant_id")));
-
-var app = builder.Build();
-
-// Map DapperMatic API endpoints
-app.UseDapperMatic();
-
-app.Run();
-```
-
-This creates REST endpoints under `/api/dm` for datasources (`/d`), schemas, tables, views, columns, indexes and
-constraints, and for querying and writing rows (`/d/{datasourceId}/t/{table}/query`, `/rows`). See the
-[Web API guide](https://dappermatic.mjczone.com/guide/web-api/getting-started.html).
-
-### Custom Permission Handling
-
-```csharp
-using MJCZone.DapperMatic.AspNetCore;
-using MJCZone.DapperMatic.AspNetCore.Repositories;
-using MJCZone.DapperMatic.AspNetCore.Security;
-
-// Implement custom permissions (e.g., check user roles from database)
-public class CustomPermissions : IDapperMaticPermissions
-{
-    public CustomPermissions(/* Inject your dependencies here */)
-    {
-        // ...
-    }
-
-    public async Task<bool> IsAuthorizedAsync(DapperMaticOperation operation)
-    {
-        // Example: Check if user is authenticated
-        if(operation.User?.Identity?.IsAuthenticated != true)
-            return false;
-
-        //
-        // Add additional checks as needed
-        // 
-        // The operation has its name, the datasource, schema and table it acts on,
-        // the caller, their tenant, and critical request information.
-        //
-
-        return true;
-    }
-}
-
-// Configure DapperMatic options from the appsettings.json file
-builder.Services.Configure<DapperMaticOptions>(builder.Configuration.GetSection("DapperMatic"));
-
-// Override the datasource repository
-builder.Services.AddSingleton<IDapperMaticDatasourceRepository, CustomDatasourceRepository>();
-
-// Register in DI
-builder.Services.AddSingleton<IDapperMaticPermissions, CustomPermissions>();
-builder.Services.AddDapperMatic();
-
-// Or use the builder
-builder.Services.AddDapperMatic(options =>
-{
-    // Optionally use static datasource definitions
-    options.WithDatasources( ... );
-
-    // Optionally customize a datasource ID factory
-    options.UseCustomDatasourceIdFactory( ... );
-
-    // Optional use a custom permissions implementation (by default is registered as Singleton)
-    options.UseCustomPermissions<CustomPermissions>();
-
-    // Optionally override the audity logger
-    options.UseCustomAuditLogger<CustomAuditLogger>();
-
-    // Optionally override the datasource repository
-    options.UseCustomDatasourceRepository<CustomDatasourceRepository>();
-
-    // Or use an existing datasource repository instance
-    // ConnectionStrings are stored encrypted
-    options.UseFileDatasourceRepository("path/to/datasources.json");
-    options.UseDatabaseDatasourceRepository("postgresql" /*mysql,sqlite,sqlserver*/, "Host=...;Database=...;Username=...;Password=...;");
-})
-```
-
-### GraphQL
-
-`MJCZone.DapperMatic.GraphQL` adds a GraphQL endpoint beside the REST one, at `/api/dm/d/{datasourceId}/graphql`. Each
-caller gets their own schema: the tables, columns, relations, writes and functions their policies allow. It supports
-Relay connections and global ids, mutations that run as one transaction, and live-query subscriptions over
-`graphql-transport-ws`, and works with Apollo Client, Relay and Strawberry Shake.
-
-```csharp
-builder.Services.AddDapperMaticGraphQL();
-app.UseDapperMatic(); // serves REST and GraphQL
-```
-
-See the [GraphQL guide](https://dappermatic.mjczone.com/guide/web-api/graphql.html).
-
----
-
 ## Documentation & Resources
 
 - 📚 **[Full Documentation](https://dappermatic.mjczone.com/)** - Comprehensive guides and API reference
@@ -513,13 +370,13 @@ See the [GraphQL guide](https://dappermatic.mjczone.com/guide/web-api/graphql.ht
 
 ## License
 
-This project is licensed under the GNU Lesser General Public License v3.0 or later (LGPL-3.0-or-later) - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the [MIT License](LICENSE). Versions up to and including 0.2.0 were released under LGPL-3.0-or-later.
 
 **What this means:**
 - ✅ You can use DapperMatic in commercial applications
-- ✅ You can modify and distribute DapperMatic
+- ✅ You can modify and distribute DapperMatic, changed or not, without sharing your changes
 - ✅ Your application code remains under your chosen license
-- ⚠️ Changes to DapperMatic itself must be contributed back under LGPL
+- 📋 Keep the copyright and license notice with copies of DapperMatic
 
 ---
 

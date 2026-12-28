@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 using System.Collections.Concurrent;
 using System.Data;
 using System.Reflection;
@@ -24,6 +19,14 @@ internal static class ProviderParameter
     /// <param name="parameter">The parameter.</param>
     /// <returns>True for an Npgsql parameter.</returns>
     public static bool IsNpgsql(IDbDataParameter parameter) => TypeName(parameter).Contains("Npgsql", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Determines whether a parameter belongs to Microsoft.Data.SqlClient or System.Data.SqlClient.
+    /// </summary>
+    /// <param name="parameter">The parameter.</param>
+    /// <returns>True for a SQL Server parameter.</returns>
+    public static bool IsSqlServer(IDbDataParameter parameter) =>
+        TypeName(parameter).Contains("SqlClient.SqlParameter", StringComparison.Ordinal);
 
     /// <summary>
     /// Determines whether a parameter belongs to MySql.Data or MySqlConnector.

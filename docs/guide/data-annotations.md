@@ -496,6 +496,7 @@ public class Product
 - `isPrimaryKey` - Whether column is part of primary key
 - `isAutoIncrement` - Whether column auto-increments
 - `isUnique` - Whether column has unique constraint
+- `isUnicode` - `false` makes a text column `varchar` rather than `nvarchar` on SQL Server. Leave it out for the provider's default
 - `isIndexed` - Whether to create an index
 - `checkExpression` - Check constraint expression
 - `defaultExpression` - Default value expression
@@ -604,29 +605,6 @@ public class User
     public List<Order> Orders { get; set; } = new();
 }
 ```
-
-### DmRelationAttribute
-
-Marks a property as a relation to another model's rows: never a column, usable in [DML conditions](./dml-methods#relations), such as `o => o.Customer!.Country == "France"` or `c => c.Orders!.Any(o => o.Total > 100)`, and [loaded](./dml-methods#loading-related-rows) only when a query includes it.
-
-```csharp
-public class Order
-{
-    [DmColumn("customer_id", isForeignKey: true, referencedTableName: "customers", referencedColumnName: "id")]
-    public int CustomerId { get; set; }
-
-    [DmRelation]                                    // keys from the one foreign key between the models
-    public Customer? Customer { get; set; }
-
-    [DmRelation(nameof(OrderLine.OrderId))]         // the foreign key property, named
-    public List<OrderLine>? Lines { get; set; }
-
-    [DmRelation(through: typeof(OrderTag))]         // many-to-many through a link model
-    public List<Tag>? Tags { get; set; }
-}
-```
-
-A relation can also name its keys (`thisKeys`, `otherKeys`), fixed values of either side's rows (`otherValues`, `thisValues`) and a condition (`condition`), so it needs no foreign key in the database. See [Relations](./dml-methods#relations).
 
 ## Constraint Annotations
 

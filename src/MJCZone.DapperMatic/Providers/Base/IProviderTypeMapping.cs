@@ -1,8 +1,3 @@
-// Copyright 2025 MJCZone Inc.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-// Licensed under the GNU Lesser General Public License v3.0 or later.
-// See LICENSE in the project root for license information.
-
 namespace MJCZone.DapperMatic.Providers.Base;
 
 /// <summary>
@@ -17,7 +12,7 @@ public interface IProviderTypeMapping
     string BooleanType { get; }
 
     /// <summary>
-    /// Gets a value indicating whether this provider supports Unicode by default.
+    /// Gets a value indicating whether text is Unicode on this provider when a model does not say.
     /// </summary>
     bool IsUnicodeProvider { get; }
 
