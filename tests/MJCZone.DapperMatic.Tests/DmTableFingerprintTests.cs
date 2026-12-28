@@ -59,6 +59,18 @@ public class DmTableFingerprintTests
         Assert.True(missed.Count == 0, "The fingerprint did not change for: " + string.Join(", ", missed));
     }
 
+    /// <summary>
+    /// A model that does not use the referenced schema has the fingerprint it had before there was one.
+    /// </summary>
+    [Fact]
+    public void An_unset_referenced_schema_is_left_out_of_the_fingerprint()
+    {
+        var table = Model();
+        table.Columns[1].ReferencedSchemaName = null;
+        table.ForeignKeyConstraints[0].ReferencedSchemaName = null;
+        Assert.DoesNotContain("references-schema", DmTableFingerprint.GetCanonicalForm(table), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Equal_models_have_equal_fingerprints()
     {
@@ -176,7 +188,11 @@ public class DmTableFingerprintTests
     public void Fingerprint_is_stable_across_processes_and_releases()
     {
         const string expected = "db192c181cbb79378658fdd0e8953779a67980ea731cefa6e6067c69bcd68946";
-        var actual = DmTableFingerprint.Compute(Model());
+        // Without the referenced schema, which came later: the stored fingerprints of models that do not use it stay valid.
+        var table = Model();
+        table.Columns[1].ReferencedSchemaName = null;
+        table.ForeignKeyConstraints[0].ReferencedSchemaName = null;
+        var actual = DmTableFingerprint.Compute(table);
 
         Assert.Equal(1, DmTableFingerprint.FormatVersion);
         Assert.True(
@@ -218,6 +234,7 @@ public class DmTableFingerprintTests
             IsFixedLength = true,
             IsIndexed = true,
             IsForeignKey = true,
+            ReferencedSchemaName = "lookups",
             ReferencedTableName = "codes",
             ReferencedColumnName = "code",
             OnDelete = DmForeignKeyAction.Cascade,
@@ -300,7 +317,8 @@ public class DmTableFingerprintTests
                     "codes",
                     [new DmOrderedColumn("code")],
                     DmForeignKeyAction.Cascade,
-                    DmForeignKeyAction.SetNull
+                    DmForeignKeyAction.SetNull,
+                    "lookups"
                 )
                 {
                     PreviousNames = ["fk_order_code"],

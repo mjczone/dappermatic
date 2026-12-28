@@ -174,6 +174,7 @@ bool emailCreated = await connection.CreateColumnIfNotExistsAsync(
 - `referencedColumnName` (optional) - Referenced column for foreign key
 - `onDelete` (optional) - Foreign key delete action
 - `onUpdate` (optional) - Foreign key update action
+- `referencedSchemaName` (optional) - Schema of the referenced table (default: the table's own schema)
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 

@@ -236,7 +236,7 @@ public static partial class DbConnectionExtensions
             .ConfigureAwait(false);
 
         actual.TableName = table.TableName;
-        ResolveRenames(table, actual, elements, Database(db), refusals, renames, blocked, doNotAdd);
+        ResolveRenames(db, table, actual, elements, Database(db), refusals, renames, blocked, doNotAdd);
 
         // Check constraints the server cannot hold are blocked up front rather than planned. The provider
         // declines to create them (MySQL before 8.0.16 has none), so planning them would report the same
@@ -247,6 +247,7 @@ public static partial class DbConnectionExtensions
             || await db.SupportsCheckConstraintsAsync(tx, cancellationToken).ConfigureAwait(false);
 
         return BuildPlan(
+            db,
             table,
             actual,
             elements,

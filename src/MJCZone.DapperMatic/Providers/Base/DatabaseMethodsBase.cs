@@ -263,6 +263,16 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     }
 
     /// <summary>
+    /// Gets the schema a foreign key references as <see cref="DmForeignKeyConstraint.ReferencedSchemaName"/> has it: null when it
+    /// is the schema of the table the foreign key is on.
+    /// </summary>
+    /// <param name="schemaName">The schema of the table the foreign key is on.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table.</param>
+    /// <returns>The schema of the referenced table, or null.</returns>
+    protected static string? OtherSchemaOrNull(string? schemaName, string? referencedSchemaName) =>
+        string.Equals(schemaName, referencedSchemaName, StringComparison.OrdinalIgnoreCase) ? null : referencedSchemaName;
+
+    /// <summary>
     /// Normalizes the names.
     /// </summary>
     /// <param name="schemaName">The schema name.</param>

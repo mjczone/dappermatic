@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using MJCZone.DapperMatic.Interfaces;
 using MJCZone.DapperMatic.Models;
@@ -13,6 +14,7 @@ public static partial class DbConnectionExtensions
     /// <summary>
     /// Diffs a model table against the table as it exists in the database.
     /// </summary>
+    /// <param name="db">The database connection.</param>
     /// <param name="expected">The table as the model describes it.</param>
     /// <param name="actual">The table as read back from the database.</param>
     /// <param name="elements">The element kinds to consider.</param>
@@ -32,6 +34,7 @@ public static partial class DbConnectionExtensions
     /// <see cref="DmReconcileElements.None"/> reports drift and nothing else.
     /// </remarks>
     private static DmTableReconciliationPlan BuildPlan(
+        IDbConnection db,
         DmTable expected,
         DmTable actual,
         DmReconcileElements elements,
@@ -114,6 +117,7 @@ public static partial class DbConnectionExtensions
         );
 
         var missingForeignKeys = DiffForeignKeyConstraints(
+            db,
             expected,
             actual,
             drift,
@@ -733,6 +737,7 @@ public static partial class DbConnectionExtensions
     }
 
     private static List<DmForeignKeyConstraint> DiffForeignKeyConstraints(
+        IDbConnection db,
         DmTable expected,
         DmTable actual,
         List<DmSchemaDrift> drift,
@@ -741,6 +746,8 @@ public static partial class DbConnectionExtensions
     )
     {
         var missing = new List<DmForeignKeyConstraint>();
+        bool References(DmForeignKeyConstraint model, DmForeignKeyConstraint existing) =>
+            ReferencesTable(db, actual.SchemaName, existing, model.ReferencedSchemaName ?? expected.SchemaName, model.ReferencedTableName);
 
         foreach (var expectedFk in expected.ForeignKeyConstraints)
         {
@@ -752,7 +759,7 @@ public static partial class DbConnectionExtensions
             {
                 if (
                     !SameColumnSet(expectedFk.SourceColumns, byName.SourceColumns)
-                    || !expectedFk.ReferencedTableName.Equals(byName.ReferencedTableName, NameComparison)
+                    || !References(expectedFk, byName)
                     || !SameColumnSet(expectedFk.ReferencedColumns, byName.ReferencedColumns)
                 )
                 {
@@ -760,8 +767,8 @@ public static partial class DbConnectionExtensions
                         new DmSchemaDrift(
                             DmSchemaElementType.ForeignKeyConstraint,
                             expectedFk.ConstraintName,
-                            $"{DescribeColumns(expectedFk.SourceColumns)} -> {expectedFk.ReferencedTableName}({DescribeColumns(expectedFk.ReferencedColumns)})",
-                            $"{DescribeColumns(byName.SourceColumns)} -> {byName.ReferencedTableName}({DescribeColumns(byName.ReferencedColumns)})",
+                            $"{DescribeColumns(expectedFk.SourceColumns)} -> {DescribeReferencedTable(expectedFk)}({DescribeColumns(expectedFk.ReferencedColumns)})",
+                            $"{DescribeColumns(byName.SourceColumns)} -> {DescribeReferencedTable(byName)}({DescribeColumns(byName.ReferencedColumns)})",
                             $"Foreign key '{expectedFk.ConstraintName}' references differ."
                         )
                     );
@@ -787,7 +794,7 @@ public static partial class DbConnectionExtensions
 
             var byDefinition = actual.ForeignKeyConstraints.FirstOrDefault(f =>
                 SameColumnSet(expectedFk.SourceColumns, f.SourceColumns)
-                && expectedFk.ReferencedTableName.Equals(f.ReferencedTableName, NameComparison)
+                && References(expectedFk, f)
                 && SameColumnSet(expectedFk.ReferencedColumns, f.ReferencedColumns)
             );
 
@@ -908,6 +915,11 @@ public static partial class DbConnectionExtensions
         }
 
         return true;
+    }
+
+    private static string DescribeReferencedTable(DmForeignKeyConstraint fk)
+    {
+        return string.IsNullOrEmpty(fk.ReferencedSchemaName) ? fk.ReferencedTableName : $"{fk.ReferencedSchemaName}.{fk.ReferencedTableName}";
     }
 
     private static string DescribeColumns(IEnumerable<DmOrderedColumn> columns)

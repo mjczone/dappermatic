@@ -235,7 +235,7 @@ public sealed partial class DmMigrator
                 var references = await DbConnectionExtensions
                     .GetForeignKeysToAsync(db, drop.SchemaName, table, tx, cancellationToken)
                     .ConfigureAwait(false);
-                tables.Add((drop, table, [.. references.Select(r => TableStateLedger.GetTableKey(db, drop.SchemaName, r.TableName))]));
+                tables.Add((drop, table, [.. references.Select(r => TableStateLedger.GetTableKey(db, r.SchemaName, r.TableName))]));
             }
         }
 
@@ -294,7 +294,7 @@ public sealed partial class DmMigrator
         var references = await DbConnectionExtensions
             .GetForeignKeysToAsync(db, drop.SchemaName, table, tx, cancellationToken)
             .ConfigureAwait(false);
-        if (references.FirstOrDefault(r => !r.TableName.Equals(table.TableName, StringComparison.OrdinalIgnoreCase)) is { } reference)
+        if (references.FirstOrDefault(r => TableStateLedger.GetTableKey(db, r.SchemaName, r.TableName) != drop.TableKey) is { } reference)
         {
             return Blocked($"{reference} references it");
         }

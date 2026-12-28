@@ -29,6 +29,7 @@ public class DmForeignKeyConstraint : DmConstraint
     /// <param name="onUpdate">
     ///     The action to take when a row in the referenced table is updated. Defaults to <see cref="DmForeignKeyAction.NoAction"/>.
     /// </param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     [SetsRequiredMembers]
     public DmForeignKeyConstraint(
         string constraintName,
@@ -36,7 +37,8 @@ public class DmForeignKeyConstraint : DmConstraint
         string referencedTableName,
         DmOrderedColumn[] referencedColumns,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
-        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction
+        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
+        string? referencedSchemaName = null
     )
         : this(
             null,
@@ -46,7 +48,8 @@ public class DmForeignKeyConstraint : DmConstraint
             referencedTableName,
             referencedColumns,
             onDelete,
-            onUpdate
+            onUpdate,
+            referencedSchemaName
         ) { }
 
     /// <summary>
@@ -64,6 +67,7 @@ public class DmForeignKeyConstraint : DmConstraint
     /// <param name="onUpdate">
     ///     The action to take when a row in the referenced table is updated. Defaults to <see cref="DmForeignKeyAction.NoAction"/>.
     /// </param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     [SetsRequiredMembers]
     public DmForeignKeyConstraint(
         string? schemaName,
@@ -73,7 +77,8 @@ public class DmForeignKeyConstraint : DmConstraint
         string referencedTableName,
         DmOrderedColumn[] referencedColumns,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
-        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction
+        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
+        string? referencedSchemaName = null
     )
         : base(constraintName)
     {
@@ -85,6 +90,7 @@ public class DmForeignKeyConstraint : DmConstraint
         SchemaName = schemaName;
         TableName = tableName;
         SourceColumns = [.. sourceColumns];
+        ReferencedSchemaName = referencedSchemaName;
         ReferencedTableName = referencedTableName;
         ReferencedColumns = [.. referencedColumns];
         OnDelete = onDelete;
@@ -105,6 +111,16 @@ public class DmForeignKeyConstraint : DmConstraint
     /// Gets or sets the source columns.
     /// </summary>
     public required List<DmOrderedColumn> SourceColumns { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the schema of the referenced table.
+    /// </summary>
+    /// <remarks>
+    /// Null means the table's own schema, and an empty string the database's default schema. Databases without schemas
+    /// ignore it. On MySQL and MariaDB, a table read from the database has the name of the other database here when the
+    /// foreign key references a table in one.
+    /// </remarks>
+    public string? ReferencedSchemaName { get; set; }
 
     /// <summary>
     /// Gets or sets the referenced table name.

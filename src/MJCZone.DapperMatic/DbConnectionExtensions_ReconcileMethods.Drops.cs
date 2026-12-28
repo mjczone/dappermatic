@@ -80,14 +80,24 @@ public static partial class DbConnectionExtensions
         CancellationToken cancellationToken
     )
     {
-        var others = await db.GetTablesAsync(schemaName, null, tx, cancellationToken).ConfigureAwait(false);
+        bool IsThis(DmTable t) => SameTable(db, t.SchemaName, t.TableName, table.SchemaName, table.TableName);
+
+        var others = await Database(db)
+            .GetReferencingTablesAsync(db, schemaName, table.TableName, tx, cancellationToken)
+            .ConfigureAwait(false);
         return
         [
             .. others
-                .Where(t => !t.TableName.Equals(table.TableName, NameComparison))
+                .Where(t => !IsThis(t))
                 .Append(table)
-                .SelectMany(t => t.ForeignKeyConstraints.Select(fk => new ForeignKeyReference(t.TableName, fk)))
-                .Where(r => r.ForeignKey.ReferencedTableName.Equals(table.TableName, NameComparison)),
+                .SelectMany(t => t.ForeignKeyConstraints.Select(fk => (Table: t, ForeignKey: fk)))
+                .Where(r => ReferencesTable(db, r.Table.SchemaName, r.ForeignKey, table.SchemaName, table.TableName))
+                .Select(r => new ForeignKeyReference(
+                    r.Table.SchemaName,
+                    r.Table.TableName,
+                    r.ForeignKey,
+                    isInSameSchema: r.ForeignKey.ReferencedSchemaName is null
+                )),
         ];
     }
 
@@ -334,10 +344,48 @@ public static partial class DbConnectionExtensions
     }
 
     /// <summary>
+    /// Determines whether two names are the same table, a schema that is not stated being the default one.
+    /// </summary>
+    private static bool SameTable(IDbConnection db, string? schemaName, string tableName, string? otherSchemaName, string otherTableName) =>
+        db.GetSchemaQualifiedTableName(schemaName, tableName)
+            .Equals(db.GetSchemaQualifiedTableName(otherSchemaName, otherTableName), NameComparison);
+
+    /// <summary>
+    /// Determines whether a foreign key, as read from the database, references a table.
+    /// </summary>
+    /// <remarks>
+    /// Where there are no schemas, one read from the database is another database's, whose table is this one only if it is asked for by
+    /// that name.
+    /// </remarks>
+    private static bool ReferencesTable(
+        IDbConnection db,
+        string? foreignKeySchemaName,
+        DmForeignKeyConstraint foreignKey,
+        string? schemaName,
+        string tableName
+    ) =>
+        (
+            foreignKey.ReferencedSchemaName is null
+            || db.SupportsSchemas()
+            || foreignKey.ReferencedSchemaName.Equals(schemaName, NameComparison)
+        )
+        && SameTable(db, foreignKey.ReferencedSchemaName ?? foreignKeySchemaName, foreignKey.ReferencedTableName, schemaName, tableName);
+
+    /// <summary>
     /// A foreign key and the table it is on.
     /// </summary>
-    internal sealed class ForeignKeyReference(string tableName, DmForeignKeyConstraint foreignKey)
+    internal sealed class ForeignKeyReference(
+        string? schemaName,
+        string tableName,
+        DmForeignKeyConstraint foreignKey,
+        bool isInSameSchema
+    )
     {
+        /// <summary>
+        /// Gets the schema of the table the foreign key is on.
+        /// </summary>
+        public string? SchemaName { get; } = schemaName;
+
         /// <summary>
         /// Gets the table the foreign key is on.
         /// </summary>
@@ -349,7 +397,7 @@ public static partial class DbConnectionExtensions
         public DmForeignKeyConstraint ForeignKey { get; } = foreignKey;
 
         /// <inheritdoc/>
-        public override string ToString() => $"the foreign key '{ForeignKey.ConstraintName}' of table '{TableName}'";
+        public override string ToString() => $"the foreign key '{ForeignKey.ConstraintName}' of table '{(isInSameSchema ? TableName : $"{SchemaName}.{TableName}")}'";
     }
 
     #endregion // Reconciliation drops

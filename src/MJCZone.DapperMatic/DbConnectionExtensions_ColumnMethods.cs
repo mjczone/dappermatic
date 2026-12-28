@@ -472,6 +472,7 @@ public static partial class DbConnectionExtensions
     /// <param name="referencedColumnName">The referenced column name for the foreign key.</param>
     /// <param name="onDelete">The action to take on delete.</param>
     /// <param name="onUpdate">The action to take on update.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -496,6 +497,7 @@ public static partial class DbConnectionExtensions
         string? referencedColumnName = null,
         DmForeignKeyAction? onDelete = null,
         DmForeignKeyAction? onUpdate = null,
+        string? referencedSchemaName = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.CreateColumnIfNotExistsAsync(
@@ -519,6 +521,7 @@ public static partial class DbConnectionExtensions
             referencedColumnName,
             onDelete,
             onUpdate,
+            referencedSchemaName,
             tx,
             cancellationToken
         );
@@ -547,6 +550,7 @@ public static partial class DbConnectionExtensions
     /// <param name="referencedColumnName">The referenced column name for the foreign key.</param>
     /// <param name="onDelete">The action to take on delete.</param>
     /// <param name="onUpdate">The action to take on update.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -572,6 +576,7 @@ public static partial class DbConnectionExtensions
         string? referencedColumnName = null,
         DmForeignKeyAction? onDelete = null,
         DmForeignKeyAction? onUpdate = null,
+        string? referencedSchemaName = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -602,6 +607,7 @@ public static partial class DbConnectionExtensions
                 referencedColumnName,
                 onDelete,
                 onUpdate,
+                referencedSchemaName,
                 tx,
                 cancellationToken
             )
@@ -669,6 +675,7 @@ public static partial class DbConnectionExtensions
     /// <param name="referencedColumnName">The referenced column name for the foreign key.</param>
     /// <param name="onDelete">The action to take on delete.</param>
     /// <param name="onUpdate">The action to take on update.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -695,6 +702,7 @@ public static partial class DbConnectionExtensions
         string? referencedColumnName = null,
         DmForeignKeyAction? onDelete = null,
         DmForeignKeyAction? onUpdate = null,
+        string? referencedSchemaName = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -723,6 +731,7 @@ public static partial class DbConnectionExtensions
                 referencedColumnName,
                 onDelete,
                 onUpdate,
+                referencedSchemaName,
                 tx,
                 cancellationToken
             )

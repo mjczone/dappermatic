@@ -178,6 +178,7 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="referencedColumnName">The referenced column name for foreign key.</param>
     /// <param name="onDelete">The action on delete for foreign key.</param>
     /// <param name="onUpdate">The action on update for foreign key.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -204,6 +205,7 @@ public abstract partial class DatabaseMethodsBase
         string? referencedColumnName = null,
         DmForeignKeyAction? onDelete = null,
         DmForeignKeyAction? onUpdate = null,
+        string? referencedSchemaName = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -233,7 +235,8 @@ public abstract partial class DatabaseMethodsBase
                     onDelete,
                     onUpdate,
                     checkExpression: checkExpression,
-                    defaultExpression: defaultExpression
+                    defaultExpression: defaultExpression,
+                    referencedSchemaName: referencedSchemaName
                 ),
                 tx,
                 cancellationToken

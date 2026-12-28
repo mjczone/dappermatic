@@ -157,6 +157,7 @@ public static class DmTableFingerprint
                         .Add("name", fk.ConstraintName)
                         .Add("columns", fk.SourceColumns)
                         .Add("references", fk.ReferencedTableName)
+                        .AddWhenSet("references-schema", fk.ReferencedSchemaName)
                         .Add("referenced-columns", fk.ReferencedColumns)
                         .Add("on-delete", fk.OnDelete.ToString())
                         .Add("on-update", fk.OnUpdate.ToString())
@@ -206,6 +207,7 @@ public static class DmTableFingerprint
             .Add("indexed", column.IsIndexed)
             .Add("foreign-key", column.IsForeignKey)
             .Add("references", column.ReferencedTableName)
+            .AddWhenSet("references-schema", column.ReferencedSchemaName)
             .Add("referenced-column", column.ReferencedColumnName)
             .Add("on-delete", column.OnDelete?.ToString())
             .Add("on-update", column.OnUpdate?.ToString())
@@ -260,6 +262,12 @@ public static class DmTableFingerprint
             _text.Append(' ').Append(key).Append('=').Append(value switch { null => '0', true => '1', false => 'n' });
             return this;
         }
+
+        /// <summary>
+        /// A value added to the models later. It is left out when unset, so the fingerprints stored for models that do
+        /// not use it stay the same.
+        /// </summary>
+        public Line AddWhenSet(string key, string? value) => value is null ? this : Add(key, value);
 
         public Line Add(string key, IReadOnlyCollection<string>? values)
         {

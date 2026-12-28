@@ -126,7 +126,7 @@ Reconciliation also reports a column that exists in the database but not in the 
 | Index | Name, columns, column order, uniqueness | — |
 | Check constraint | Name | The expression |
 | Default constraint | Whether the column has a default | The expression |
-| Foreign key | Name, columns, referenced table and columns, `ON DELETE` and `ON UPDATE` | The difference between `NO ACTION` and `RESTRICT` |
+| Foreign key | Name, columns, referenced schema, table and columns, `ON DELETE` and `ON UPDATE` | The difference between `NO ACTION` and `RESTRICT` |
 
 Reconciliation does not compare expressions and type names because databases rewrite them. For example, PostgreSQL returns `varchar` as `character varying`, and SQL Server returns the default `0` as `((0))`. A text comparison would report differences that do not exist.
 

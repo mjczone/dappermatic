@@ -1,3 +1,4 @@
+using System.Data;
 using MJCZone.DapperMatic.Interfaces;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Providers;
@@ -13,6 +14,7 @@ public static partial class DbConnectionExtensions
     /// them in the in-memory copy of the table so that the diff sees them as present, and records the renames
     /// the database needs.
     /// </summary>
+    /// <param name="db">The database connection.</param>
     /// <param name="expected">The table as the model describes it.</param>
     /// <param name="actual">The table as read from the database. Renamed in place: it is this call's own copy.</param>
     /// <param name="elements">The element kinds being reconciled. A kind's renames are planned only when it is included.</param>
@@ -37,6 +39,7 @@ public static partial class DbConnectionExtensions
     /// </para>
     /// </remarks>
     private static void ResolveRenames(
+        IDbConnection db,
         DmTable expected,
         DmTable actual,
         DmReconcileElements elements,
@@ -191,7 +194,7 @@ public static partial class DbConnectionExtensions
                 ),
             (model, existing) =>
                 SameColumnSet(model.SourceColumns, existing.SourceColumns)
-                && IsSameName(model.ReferencedTableName, existing.ReferencedTableName)
+                && ReferencesTable(db, actual.SchemaName, existing, model.ReferencedSchemaName ?? expected.SchemaName, model.ReferencedTableName)
         );
 
         void ResolveNamedRenames<T>(

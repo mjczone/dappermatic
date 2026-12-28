@@ -116,4 +116,21 @@ public interface IDatabaseMigrationMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Gets the tables that have a foreign key to a table, in whatever schema they are.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema of the referenced table.</param>
+    /// <param name="tableName">The name of the referenced table.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The tables. The referenced table is one of them when it references itself.</returns>
+    Task<List<DmTable>> GetReferencingTablesAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
 }

@@ -101,6 +101,13 @@ public partial class MySqlMethods
                 $"Foreign key '{constraintName}' on '{tableName}' could not be read."
             );
 
+        // The foreign key may reference a table in another database, and has to keep doing so.
+        var referencedTable = GetSchemaQualifiedIdentifierName(schemaName, fk.ReferencedTableName);
+        if (fk.ReferencedSchemaName is { } database)
+        {
+            referencedTable = $"`{database.Replace("`", "``", StringComparison.Ordinal)}`.{referencedTable}";
+        }
+
         var columns = string.Join(", ", fk.SourceColumns.Select(c => QuoteName(c.ColumnName)));
         var referencedColumns = string.Join(", ", fk.ReferencedColumns.Select(c => QuoteName(c.ColumnName)));
 
@@ -111,7 +118,7 @@ public partial class MySqlMethods
                     DROP FOREIGN KEY {QuoteName(constraintName)},
                     ADD CONSTRAINT {QuoteName(newConstraintName)}
                         FOREIGN KEY ({columns})
-                        REFERENCES {GetSchemaQualifiedIdentifierName(schemaName, fk.ReferencedTableName)} ({referencedColumns})
+                        REFERENCES {referencedTable} ({referencedColumns})
                         ON DELETE {fk.OnDelete.ToSql()}
                         ON UPDATE {fk.OnUpdate.ToSql()}
                 """,

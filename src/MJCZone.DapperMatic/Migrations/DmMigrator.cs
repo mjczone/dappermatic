@@ -40,6 +40,9 @@ public sealed partial class DmMigrator
 {
     private readonly List<DmTable> _tables = [];
 
+    // How many runs of one MigrateSchemasAsync call can go at the same time.
+    private int _runsAtOnce = 1;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="DmMigrator"/> class.
     /// </summary>
@@ -184,7 +187,7 @@ public sealed partial class DmMigrator
     /// under the name creating the column would give them, when they reference a table not created yet.
     /// </summary>
     /// <param name="model">The model.</param>
-    /// <param name="notYetCreated">Whether a referenced table is one the run has still to reconcile.</param>
+    /// <param name="notYetCreated">Whether a table, given its schema and its name, is another one that the run has still to reconcile.</param>
     /// <returns>The model itself when it has no such foreign keys, otherwise a copy with them.</returns>
     /// <remarks>
     /// Reconciliation adds a column's foreign key only along with the column. One that references a table the run
@@ -194,7 +197,7 @@ public sealed partial class DmMigrator
     /// statement, as before: on SQL Server, adding them separately makes runs in parallel schemas deadlock on the
     /// catalog.
     /// </remarks>
-    internal static DmTable WithColumnForeignKeysDeclared(DmTable model, Func<string, bool> notYetCreated)
+    internal static DmTable WithColumnForeignKeysDeclared(DmTable model, Func<string?, string, bool> notYetCreated)
     {
         var declared = model
             .ForeignKeyConstraints.SelectMany(fk => fk.SourceColumns)
@@ -206,8 +209,7 @@ public sealed partial class DmMigrator
                 && !string.IsNullOrWhiteSpace(c.ReferencedTableName)
                 && !string.IsNullOrWhiteSpace(c.ReferencedColumnName)
                 && !declared.Contains(c.ColumnName)
-                && !c.ReferencedTableName.Equals(model.TableName, StringComparison.OrdinalIgnoreCase)
-                && notYetCreated(c.ReferencedTableName)
+                && notYetCreated(c.ReferencedSchemaName ?? model.SchemaName, c.ReferencedTableName)
             )
             .ToList();
         if (columnOnly.Count == 0)
@@ -239,7 +241,8 @@ public sealed partial class DmMigrator
                     c.ReferencedTableName!,
                     [new DmOrderedColumn(c.ReferencedColumnName!)],
                     c.OnDelete ?? DmForeignKeyAction.NoAction,
-                    c.OnUpdate ?? DmForeignKeyAction.NoAction
+                    c.OnUpdate ?? DmForeignKeyAction.NoAction,
+                    c.ReferencedSchemaName
                 )),
             ],
             Indexes = model.Indexes,
@@ -484,6 +487,40 @@ public sealed partial class DmMigrator
         return this;
     }
 
+    private async Task<bool> NeedsForeignKeyTurnAsync(
+        IDbConnection db,
+        IDbTransaction? tx,
+        TableStateLedger ledger,
+        List<(DmTable Table, string Fingerprint)> fingerprints,
+        bool force,
+        CancellationToken cancellationToken
+    )
+    {
+        if (_drops.Count == 0 && !fingerprints.Any(f => MayChangeForeignKeysToOtherSchemas(db, f.Table)))
+        {
+            return false;
+        }
+
+        var rows = await ledger.ExistsAsync(db, tx, cancellationToken).ConfigureAwait(false)
+            ? await ledger.ReadAsync(db, tx, cancellationToken).ConfigureAwait(false)
+            : [];
+        return PendingDrops(db, ledger, fingerprints, rows).Count > 0
+            || Classify(db, fingerprints, rows, force).Any(s => s.NeedsReconcile && MayChangeForeignKeysToOtherSchemas(db, s.Model));
+    }
+
+    // A dropped element may be such a foreign key, or take one along.
+    private static bool MayChangeForeignKeysToOtherSchemas(IDbConnection db, DmTable model)
+    {
+        bool IsOther(string? schemaName) =>
+            schemaName is not null
+            && TableStateLedger.GetTableKey(db, schemaName, model.TableName) != TableStateLedger.GetTableKey(db, model.SchemaName, model.TableName);
+
+        return model.ForeignKeyConstraints.Any(fk => IsOther(fk.ReferencedSchemaName))
+            || model.Columns.Any(c => c.IsForeignKey && IsOther(c.ReferencedSchemaName))
+            || model.DroppedColumns.Count > 0
+            || model.DroppedConstraints.Count > 0;
+    }
+
     private async Task<DmMigrationResult> MigrateUnderLockAsync(
         IDbConnection db,
         TableStateLedger ledger,
@@ -517,6 +554,27 @@ public sealed partial class DmMigrator
                     .ConfigureAwait(false);
 
                 Emit(DmMigrationEventKind.LockAcquired, DmMigrationEventLevel.Debug, $"Took the migration lock '{name}'.");
+            }
+
+            // Before the first change, which creating the ledger is.
+            if (await NeedsForeignKeyTurnAsync(db, tx, ledger, fingerprints, force, cancellationToken).ConfigureAwait(false))
+            {
+                // Every other run of the same MigrateSchemasAsync call can be ahead in the queue.
+                var turnTimeout = Options.LockTimeout > TimeSpan.Zero && Options.LockTimeout < TimeSpan.FromHours(1)
+                    ? Options.LockTimeout * _runsAtOnce
+                    : Options.LockTimeout;
+                await scope
+                    .TakeForeignKeyTurnAsync(
+                        turnTimeout,
+                        () =>
+                            Emit(
+                                DmMigrationEventKind.WaitingForLock,
+                                DmMigrationEventLevel.Information,
+                                $"Waiting up to {turnTimeout} for a run in another schema that changes foreign keys."
+                            ),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
             }
 
             // Everything is read again under the lock: another instance may have migrated in the meantime.
@@ -608,11 +666,14 @@ public sealed partial class DmMigrator
         List<DmTableState> changing = [.. states.Where(s => s.NeedsReconcile)];
         await RunHooksAsync(before: true, db, tx, changing, null, cancellationToken).ConfigureAwait(false);
 
-        var pending = changing.Select(s => s.Model.TableName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pending = changing.Select(s => s.TableKey).ToHashSet(StringComparer.Ordinal);
         foreach (var state in changing)
         {
-            models[state.TableKey] = WithColumnForeignKeysDeclared(state.Model, pending.Contains);
-            pending.Remove(state.Model.TableName);
+            pending.Remove(state.TableKey);
+            models[state.TableKey] = WithColumnForeignKeysDeclared(
+                state.Model,
+                (schema, name) => pending.Contains(TableStateLedger.GetTableKey(db, schema, name))
+            );
             first[state.TableKey] = await db.ReconcileTableAsync(
                     WithoutForeignKeys(models[state.TableKey]),
                     firstPass,

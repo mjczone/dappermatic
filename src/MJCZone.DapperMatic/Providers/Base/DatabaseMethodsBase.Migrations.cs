@@ -149,6 +149,54 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     ) => DropIndexIfExistsAsync(db, schemaName, tableName, indexName, tx, cancellationToken);
 
+    /// <inheritdoc/>
+    public virtual async Task<List<DmTable>> GetReferencingTablesAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var tables = await GetTablesAsync(db, schemaName, null, tx, cancellationToken).ConfigureAwait(false);
+        return
+        [
+            .. tables.Where(t =>
+                t.ForeignKeyConstraints.Any(fk =>
+                    fk.ReferencedSchemaName is null
+                    && NormalizeName(fk.ReferencedTableName).Equals(NormalizeName(tableName), StringComparison.OrdinalIgnoreCase)
+                )
+            ),
+        ];
+    }
+
+    /// <summary>
+    /// Reads the tables with the given names.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="names">The schema and the name of each table.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The tables.</returns>
+    protected async Task<List<DmTable>> GetTablesByNameAsync(
+        IDbConnection db,
+        IEnumerable<(string schema_name, string table_name)> names,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var tables = new List<DmTable>();
+        foreach (var (schema, name) in names)
+        {
+            if (await GetTableAsync(db, schema, name, tx, cancellationToken).ConfigureAwait(false) is { } table)
+            {
+                tables.Add(table);
+            }
+        }
+
+        return tables;
+    }
+
     /// <summary>
     /// Determines whether an error means that a change was refused, rather than that something went wrong.
     /// </summary>

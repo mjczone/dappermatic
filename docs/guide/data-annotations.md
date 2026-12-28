@@ -502,6 +502,7 @@ public class Product
 - `defaultExpression` - Default value expression
 - `isForeignKey` - Whether column is a foreign key
 - `referencedTableName` - Referenced table for foreign keys
+- `referencedSchemaName` - Schema of the referenced table. Omit it if it is the table's own schema
 - `referencedColumnName` - Referenced column for foreign keys
 - `onDelete` / `onUpdate` - Foreign key actions
 
@@ -654,7 +655,27 @@ public class Product
 {
     public int CategoryId { get; set; }
 }
+
+// Foreign key to a table in another schema
+[DmTable("crm", "customers")]
+public class Customer
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public int Id { get; set; }
+}
+
+[DmTable("sales", "orders")]
+public class Order
+{
+    [DmColumn("customer_id")]
+    [DmForeignKeyConstraint(referencedType: typeof(Customer), referencedColumnNames: new[] { "id" })]
+    public int CustomerId { get; set; } // references crm.customers
+}
 ```
+
+**The referenced schema:**
+- If you use `referencedType`, DapperMatic uses the schema of that model. If that model has no schema, DapperMatic uses the database's default schema.
+- If you use `referencedTableName`, DapperMatic uses the schema of the table that has the foreign key. To use another schema, set `referencedSchemaName`.
 
 **Foreign Key Actions:**
 - `NoAction` - No action (default)

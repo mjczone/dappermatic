@@ -60,6 +60,21 @@ public class DatabaseMigrationScope : IAsyncDisposable
     ) => throw new NotSupportedException($"Migrations do not support {Connection.GetDbProviderType()}.");
 
     /// <summary>
+    /// Makes runs in different schemas take turns when they change foreign keys that reference tables outside their schema,
+    /// for a database where they would otherwise deadlock. Called before the first change.
+    /// </summary>
+    /// <param name="timeout">How long to wait.</param>
+    /// <param name="waiting">Called once if another run has its turn, before waiting for it.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
+    /// <exception cref="TimeoutException">The other run did not finish in time.</exception>
+    public virtual Task TakeForeignKeyTurnAsync(
+        TimeSpan timeout,
+        Action waiting,
+        CancellationToken cancellationToken = default
+    ) => Task.CompletedTask;
+
+    /// <summary>
     /// Checks the changed tables before the run commits, and throws if they cannot stay as they are.
     /// </summary>
     /// <param name="tableNames">The names of the tables the run reconciled.</param>

@@ -144,6 +144,7 @@ var usernameColumn = new DmColumn("Username", typeof(string))
 **Foreign Key Properties:**
 - `IsForeignKey` - Whether the column is a foreign key
 - `ReferencedTableName` - Referenced table name (for foreign keys)
+- `ReferencedSchemaName` - Schema of the referenced table. Leave it `null` if it is the table's own schema
 - `ReferencedColumnName` - Referenced column name (for foreign keys)
 - `OnDelete` - Action on delete (for foreign keys)
 - `OnUpdate` - Action on update (for foreign keys)
@@ -294,7 +295,26 @@ var cascadeFK = new DmForeignKeyConstraint(
     OnDelete = DmForeignKeyAction.Cascade,
     OnUpdate = DmForeignKeyAction.Restrict
 };
+
+// Foreign key to a table in another schema
+var crossSchemaFK = new DmForeignKeyConstraint(
+    constraintName: "FK_Orders_Customers",
+    sourceColumns: new[] { new DmOrderedColumn("CustomerId") },
+    referencedTableName: "Customers",
+    referencedColumns: new[] { new DmOrderedColumn("Id") },
+    referencedSchemaName: "crm"
+);
 ```
+
+`ReferencedSchemaName` can have these values:
+
+| Value | Meaning |
+| --- | --- |
+| `null` (default) | The schema of the table that has the foreign key |
+| A name | That schema |
+| An empty string | The database's default schema |
+
+SQL Server and PostgreSQL use this property. SQLite, MySQL and MariaDB have no schemas, so DapperMatic ignores it when it creates a foreign key there. If a MySQL or MariaDB foreign key references a table in another database, DapperMatic puts that database's name in this property when it reads the table.
 
 ### DmForeignKeyAction
 

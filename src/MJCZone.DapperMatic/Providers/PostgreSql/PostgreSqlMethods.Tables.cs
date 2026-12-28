@@ -239,7 +239,8 @@ public partial class PostgreSqlMethods
                         row.referenced_table_name,
                         referencedColumns,
                         row.delete_rule.ToForeignKeyAction(),
-                        row.update_rule.ToForeignKeyAction()
+                        row.update_rule.ToForeignKeyAction(),
+                        OtherSchemaOrNull(row.schema_name, row.referenced_schema_name)
                     );
                 })
                 .ToArray();
@@ -422,7 +423,8 @@ public partial class PostgreSqlMethods
                             !string.IsNullOrWhiteSpace(c.ColumnName)
                             && c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
-                        ?.Expression
+                        ?.Expression,
+                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName
                 );
 
                 // Apply standardized auto-increment detection

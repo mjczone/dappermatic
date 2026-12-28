@@ -524,7 +524,11 @@ This has two consequences:
 - Each schema has its own ledger, lock and transaction. If one schema fails, the others continue.
 - A tenant can use the shared schema for its own tables. To allow this, include the shared schema in the list.
 
-A tenant's table cannot have a foreign key to a shared table, because DapperMatic does not support foreign keys between schemas. The migrator throws an exception before it changes anything. Keep the column in the model, but remove the foreign key.
+A tenant's table can have a foreign key to a shared table. You do not need to name the schema: the migrator uses the shared schema for shared tables and the tenant's schema for all others. The first time you add such a foreign key, plan for these effects:
+
+- Adding a foreign key locks the shared table for a short time, so your application can wait for it.
+- On SQL Server, runs that add or drop these foreign keys take turns, even if `maxParallelism` is higher. Otherwise they would deadlock. Each run can wait up to `LockTimeout` multiplied by `maxParallelism`. If your first run has many large tables, set a longer `LockTimeout`.
+- You cannot drop a shared table while a tenant's table references it.
 
 ## Options
 

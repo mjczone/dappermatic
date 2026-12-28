@@ -69,6 +69,36 @@ public partial class SqlServerMethods
     }
 
     /// <inheritdoc/>
+    public override async Task<List<DmTable>> GetReferencingTablesAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        const string sql = """
+            SELECT DISTINCT s.name AS schema_name, t.name AS table_name
+            FROM sys.foreign_keys fk
+                INNER JOIN sys.tables t ON t.object_id = fk.parent_object_id
+                INNER JOIN sys.schemas s ON s.schema_id = t.schema_id
+                INNER JOIN sys.tables rt ON rt.object_id = fk.referenced_object_id
+                INNER JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
+            WHERE rs.name = @schemaName AND rt.name = @tableName
+            ORDER BY s.name, t.name
+            """;
+        var names = await QueryAsync<(string schema_name, string table_name)>(
+                db,
+                sql,
+                new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName) },
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        return await GetTablesByNameAsync(db, names, tx, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// SQL Server ends the whole transaction on some ALTER COLUMN refusals. A transaction it has ended can no longer even
     /// run a query, so a failure to ask counts as closed.

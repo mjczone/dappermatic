@@ -76,6 +76,7 @@ public abstract partial class DatabaseMethodsBase
                 [.. constraint.ReferencedColumns],
                 constraint.OnDelete,
                 constraint.OnUpdate,
+                constraint.ReferencedSchemaName,
                 tx,
                 cancellationToken
             )
@@ -94,6 +95,7 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="referencedColumns">The referenced columns.</param>
     /// <param name="onDelete">The delete action.</param>
     /// <param name="onUpdate">The update action.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the constraint was created, otherwise false.</returns>
@@ -107,6 +109,7 @@ public abstract partial class DatabaseMethodsBase
         DmOrderedColumn[] referencedColumns,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
         DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
+        string? referencedSchemaName = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -160,7 +163,8 @@ public abstract partial class DatabaseMethodsBase
             referencedTableName,
             referencedColumns,
             onDelete,
-            onUpdate
+            onUpdate,
+            referencedSchemaName
         );
 
         await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);

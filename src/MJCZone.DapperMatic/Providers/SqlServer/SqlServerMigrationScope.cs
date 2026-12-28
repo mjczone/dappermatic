@@ -47,6 +47,17 @@ internal sealed class SqlServerMigrationScope(IDbConnection db) : DatabaseMigrat
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Adding or dropping a foreign key locks the referenced table's definition until the run commits. Runs in several
+    /// schemas that reference one shared table deadlocked on it every time, retries included.
+    /// </remarks>
+    public override Task TakeForeignKeyTurnAsync(
+        TimeSpan timeout,
+        Action waiting,
+        CancellationToken cancellationToken = default
+    ) => TakeLockAsync("dappermatic foreign keys to other schemas", timeout, waiting, cancellationToken);
+
+    /// <inheritdoc/>
     protected override async Task RestoreConnectionAsync()
     {
         // A severe error closes the connection, and with it the level; an error here would hide that one.

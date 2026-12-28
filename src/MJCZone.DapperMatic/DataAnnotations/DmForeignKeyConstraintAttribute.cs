@@ -21,6 +21,7 @@ public sealed class DmForeignKeyConstraintAttribute : Attribute
     /// <param name="constraintName">The name of the foreign key constraint.</param>
     /// <param name="onDelete">The action to take when a referenced row is deleted.</param>
     /// <param name="onUpdate">The action to take when a referenced row is updated.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas. With a referenced type, the default is that model's schema.</param>
     public DmForeignKeyConstraintAttribute(
         string[]? sourceColumnNames = null,
         Type? referencedType = null,
@@ -28,7 +29,8 @@ public sealed class DmForeignKeyConstraintAttribute : Attribute
         string[]? referencedColumnNames = null,
         string? constraintName = null,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
-        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction
+        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
+        string? referencedSchemaName = null
     )
     {
         // Either the referenced type or the referenced table name must be provided.
@@ -42,6 +44,7 @@ public sealed class DmForeignKeyConstraintAttribute : Attribute
 
         SourceColumnNames = sourceColumnNames;
         ReferencedType = referencedType;
+        ReferencedSchemaName = referencedSchemaName;
         ReferencedTableName = referencedTableName;
         ReferencedColumnNames = referencedColumnNames;
         ConstraintName = constraintName;
@@ -68,6 +71,11 @@ public sealed class DmForeignKeyConstraintAttribute : Attribute
     /// Gets the type of the referenced entity in the foreign key constraint.
     /// </summary>
     public Type? ReferencedType { get; }
+
+    /// <summary>
+    /// Gets the schema of the referenced table, or null when it is not stated.
+    /// </summary>
+    public string? ReferencedSchemaName { get; }
 
     /// <summary>
     /// Gets the name of the reference table in the foreign key constraint.
