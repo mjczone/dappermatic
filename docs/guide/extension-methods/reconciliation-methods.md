@@ -242,7 +242,7 @@ foreach (var b in result.Blocked)
 | The database server does not support the element. For example, MySQL before 8.0.16 has no check constraints. | Nothing. `Unsupported` is `true` for these elements. |
 
 ::: warning SQL Server transactions
-SQL Server ends the transaction when it refuses certain column changes. Reconciliation finds the known cases before it tries the change, and reports them in `Blocked`. Examples are an indexed decimal column, and a column used by a `SCHEMABINDING` view. To find these views, the user needs two permissions: `SELECT` on `sys.sql_expression_dependencies`, which only members of `db_owner` have by default, and `VIEW DEFINITION` on the database. If SQL Server ends the transaction in a case that reconciliation did not find, the call fails with an exception.
+SQL Server ends the transaction when it refuses certain column changes. Reconciliation finds the known cases before it tries the change, and reports them in `Blocked`. Examples are an indexed decimal column, and a column used by a `SCHEMABINDING` view. Members of `db_owner` can find these views. Other users need [two permissions](../migrations#changing-a-column). If SQL Server ends the transaction in a case that reconciliation did not find, the call fails with an exception.
 :::
 
 ## Choosing what to reconcile

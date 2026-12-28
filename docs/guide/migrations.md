@@ -244,7 +244,7 @@ DapperMatic does not know which views, triggers, functions and procedures use yo
 | SQLite | Views and triggers do not block the change. |
 
 ::: warning SQL Server permissions
-To find these objects, DapperMatic reads `sys.sql_expression_dependencies`. By default, only members of `db_owner` can read this view. Without the permission, DapperMatic cannot find them in advance. If one of them then blocks a change, the whole run fails with an exception, and nothing changes. To prevent this, grant the migrator's user two permissions: `SELECT` on `sys.sql_expression_dependencies`, and `VIEW DEFINITION` on the database.
+If the migrator's user is a member of `db_owner`, you do not need to do anything. A user with fewer permissions, such as a member of `db_ddladmin`, can change tables but cannot see which objects use them. If one of these objects then blocks a change, the whole run fails with an exception, and nothing changes. To prevent this, grant the user `VIEW DEFINITION` on the database, and `SELECT` on `sys.sql_expression_dependencies`. Members of `db_datareader` already have the second permission.
 :::
 
 ### Renaming a column
