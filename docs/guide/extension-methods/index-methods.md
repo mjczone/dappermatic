@@ -373,7 +373,7 @@ foreach (var index in customerIdIndexes)
 
 ### RenameIndexIfExistsAsync
 
-Rename an existing index. The rows in the table and what the index does are unchanged.
+Rename an existing index. This changes only the name.
 
 ```csharp
 bool renamed = await connection.RenameIndexIfExistsAsync(
@@ -392,14 +392,14 @@ bool renamed = await connection.RenameIndexIfExistsAsync<Employee>(
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
-**Returns:** `bool` - `true` if it was renamed, `false` if it doesn't exist or the new name is already taken
+**Returns:** `bool` - `true` if DapperMatic renamed the index, `false` if it does not exist or if the new name already exists
 
-| Provider | How it is renamed |
-|----------|-------------------|
+| Provider | How DapperMatic renames it |
+|----------|----------------------------|
 | SQL Server | `sp_rename` |
 | PostgreSQL | `ALTER INDEX ... RENAME TO` |
 | MySQL / MariaDB | `ALTER TABLE ... RENAME INDEX` |
-| SQLite | SQLite cannot rename an index, so it is dropped and created again with the same definition, in one transaction |
+| SQLite | DapperMatic drops the index and creates it again with the new name, in one transaction |
 
 ## Index Deletion
 
@@ -859,4 +859,4 @@ public async Task CreateStandardIndexSetAsync(IDbConnection connection, string s
 }
 ```
 
-Index methods provide essential performance optimization capabilities for your database, enabling you to create efficient data access patterns and significantly improve query performance across all supported database providers.
+Index methods provide essential performance optimization capabilities for your database, enabling you to create efficient data access patterns and significantly improve query performance across all supported database providers.

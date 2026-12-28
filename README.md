@@ -36,9 +36,8 @@ How DapperMatic might fit your needs:
 - **Entity Framework Core**: Full-featured ORM with change tracking, LINQ queries, and comprehensive migration tooling - could be your better choice for complex LINQ scenarios
 - **FluentMigrator**: Version-controlled, code-based migrations with rollback support - better choice for team-based migration workflows
 
-DapperMatic manages schemas and maps types; it does not write your queries. Use Dapper for those, or any other data
-access tool beside it.
-Its only dependency is Dapper.
+DapperMatic manages schemas and maps types. It does not write your queries. Use Dapper or any other data access library
+for them. DapperMatic's only dependency is Dapper.
 
 ---
 
@@ -227,8 +226,9 @@ using MJCZone.DapperMatic.TypeMapping;
 using Dapper;
 using System.Text.Json;
 
-// Initialize type mappings once at application startup. Arrays of simple values such as Tags are left to
-// Dapper by default, which expands them for IN lists; this stores them as JSON on providers without arrays.
+// Initialize type mappings once, when your application starts.
+// This option stores arrays such as Tags as JSON on databases without native arrays.
+// With it, you cannot pass these array types to an IN @ids list.
 DapperMaticTypeMapping.Initialize(new DapperMaticMappingOptions { StoreSimpleCollectionsAsJson = true });
 
 // Insert with Dapper (column names are automatically mapped via DmColumn attributes)

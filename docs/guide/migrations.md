@@ -1,11 +1,11 @@
 # Migrations
 
-`DmMigrator` keeps a database's tables in line with their models, typically when an application starts. It [reconciles](./extension-methods/reconciliation-methods) every table whose model changed since the last run, and only those: an application whose models have not changed starts with a single ledger query, without reading a single table back from the database.
+`DmMigrator` updates your database tables to match your C# models. You usually run it once, when your application starts.
 
 ```csharp
 using MJCZone.DapperMatic.Migrations;
 
-var migrator = new DmMigrator(new DmMigrationOptions { AppliedBy = Environment.MachineName })
+var migrator = new DmMigrator()
     .AddTable<Customer>()
     .AddTable<Order>()
     .AddTable<OrderLine>();
@@ -14,96 +14,206 @@ await using var connection = new NpgsqlConnection(connectionString);
 var result = await migrator.MigrateAsync(connection);
 ```
 
-The migrator is part of the `MJCZone.DapperMatic` package and supports every provider it does, so there is nothing more to install.
+The migrator is part of the `MJCZone.DapperMatic` package. It works with every supported database.
 
-## Quick Navigation
+## What the migrator changes
 
-- [What a run does](#what-a-run-does) - Fingerprints, the fast path, and the two passes
-- [Registering tables](#registering-tables)
-- [The ledger](#the-ledger) - The table that records each model's fingerprint
-- [Results and logging](#results-and-logging)
-- [Blocked tables](#blocked-tables) - What is not recorded, and is tried again
-- [Renames during a deploy](#renames-during-a-deploy) - Why an older model is left alone
-- [Forcing a full check](#forcing-a-full-check)
-- [Several instances at once](#several-instances-at-once) - The lock
-- [Transactions](#transactions) - What happens when a run fails part-way
-- [Options](#options)
-- [A schema per tenant](#a-schema-per-tenant) - `MigrateSchemasAsync`, shared models migrated once
-- [What the migrator does not do](#what-the-migrator-does-not-do)
+The migrator compares each model with its table and makes these changes:
 
-## What a run does
+- It creates missing tables, columns, indexes and constraints.
+- It renames tables, columns, indexes and constraints when the model [declares the old name](#renaming-tables-and-columns).
+- It makes [safe changes to existing columns](#changing-existing-columns), such as increasing a length.
 
-Each model gets a [fingerprint](./extension-methods/reconciliation-methods#fingerprints): a SHA-256 hash of everything reconciliation acts on, which is the same in every process and on every machine. The ledger records, per table, the fingerprint of the model the table was last reconciled to.
+It does not do the following:
 
-1. **The fast path.** The migrator reads the ledger. If every model's fingerprint matches the one recorded, it returns: no lock, no transaction, no catalog queries. Every instance of an unchanged application pays for a check that the ledger exists and one read of it, however many tables it has.
-2. **The lock.** Otherwise it takes the [lock](#several-instances-at-once), and reads the ledger again under it, because another instance may have migrated in the meantime. A missing ledger is created here.
-3. **Reconciling, in two passes.** Each table that needs it is reconciled with everything except foreign keys, then each is reconciled again for its foreign keys. By the second pass every table and column a foreign key could reference exists, so tables can reference each other in any registration order, and in cycles.
-4. **Recording.** A table whose reconcile left nothing blocked has its new fingerprint recorded. [Drift](./extension-methods/reconciliation-methods#drift) does not prevent recording: it is reported and never acted on, so checking it on every start would only keep the table from ever being skipped.
+- **It does not drop anything.** If you remove a column from a model, the column stays in the database. Drop it yourself when you no longer need it.
+- **It does not change your data.** Write your own code to fill a new column, split a column or insert seed data. Run that code after `MigrateAsync`.
+- **It does not manage views.**
 
-| Recorded for the table | Status | What happens |
-|------------------------|--------|--------------|
-| Nothing | `NotRecorded` | Reconciled. The first run against an existing database adopts it this way; there is no baseline step. |
-| The model's fingerprint | `Unchanged` | Skipped |
-| A different fingerprint | `ModelChanged` | Reconciled |
-| A fingerprint a rename replaced | `Superseded` | Skipped, with a warning. See [Renames during a deploy](#renames-during-a-deploy). |
-| Anything, in a run with `force: true` | `Forced` | Reconciled |
-
-Reconciling uses safe column alterations by default: a column whose model has a greater length, more precision or allows nulls is altered to match. See [Safe column alterations](./extension-methods/reconciliation-methods#safe-column-alterations); set `ApplySafeAlterations = false` to leave existing columns alone. The setting is not part of the fingerprint: turned on later, it reaches only tables whose model changes, unless the run is [forced](#forcing-a-full-check).
+This comparison is called *reconciliation*. You can also reconcile a single table without the migrator. See [Reconciliation Methods](./extension-methods/reconciliation-methods) for the full rules.
 
 ## Registering tables
 
+Register each model with the migrator before you run it:
+
 ```csharp
-migrator.AddTable<Customer>();                          // a class, as DmTableFactory reads it
-migrator.AddTable(customersTable);                      // a DmTable built in code
-migrator.AddTablesFromAssembly(typeof(Program).Assembly);                       // every [DmTable] class
+// A class
+migrator.AddTable<Customer>();
+
+// A DmTable that you built in code
+migrator.AddTable(customersTable);
+
+// Every class in an assembly that has the [DmTable] attribute
+migrator.AddTablesFromAssembly(typeof(Program).Assembly);
+
+// Only some of those classes
 migrator.AddTablesFromAssembly(typeof(Program).Assembly, t => t.Namespace == "Shop.Data");
 ```
 
-Classes found by scanning are registered in order of their full name. Registration order does not matter for foreign keys. Registering two models for the same table is an error. In a trimmed application, prefer `AddTable<T>()`, which scanning cannot miss.
+You can register tables in any order. The migrator adds foreign keys last, so two tables can also reference each other.
 
-## The ledger
+You cannot register two models for the same table.
 
-The ledger is a table named `dm_table_state` in the provider's default schema, created on the first run. `SchemaName` and `TableStateTableName` change where it lives; both must be plain identifiers (letters, digits and underscores), since they go into SQL the migrator writes.
+If you publish a trimmed application, use `AddTable<T>()`. Trimming can remove classes that an assembly scan would otherwise find.
 
-| Column | Holds |
-|--------|-------|
-| `table_key` | The table's schema-qualified name, with the schema resolved, in lowercase. The primary key. |
-| `schema_name`, `table_name` | The same, split out for whoever reads the ledger |
-| `model_hash` | The fingerprint of the model the table was last reconciled to |
-| `rename_history` | The renames reconciling the table made, as JSON. See [Renames during a deploy](#renames-during-a-deploy). |
-| `reconciled_at_utc` | When |
-| `applied_by` | `DmMigrationOptions.AppliedBy`, such as a machine name |
-| `library_version` | The DapperMatic version that reconciled it |
+## How the migrator detects changes
 
-Nothing in it needs editing by hand. To have every table checked again, run with [`force`](#forcing-a-full-check); to have one table checked again, delete its row.
+Comparing a model with its table takes several database queries. To avoid that work on every start, the migrator remembers which models it has already applied.
 
-## Results and logging
+It does this with a *fingerprint*, which is a SHA-256 hash of the model. After the migrator updates a table, it saves the model's fingerprint in a table named `dm_table_state`. This table is called the *ledger*.
 
-`MigrateAsync` returns a `DmMigrationResult` with one entry per registered table, in registration order:
+On each run, the migrator reads the ledger and compares fingerprints:
+
+- If no model has changed, the migrator stops there. It does not inspect your tables.
+- If a model has changed, or has no saved fingerprint, the migrator compares that model with its table.
+
+You do not need a special first step for an existing database. On the first run the ledger is empty, so the migrator checks every table.
+
+### Changes made outside the migrator
+
+A fingerprint describes the model, not the table. If someone drops an index by hand, the model is still the same, so the migrator does not notice.
+
+To check every table regardless of its fingerprint, use `force`:
+
+```csharp
+await migrator.MigrateAsync(connection, force: true);
+```
+
+To check only one table, delete its row from the ledger. The migrator then treats the table as new and checks it on the next run:
+
+```csharp
+await connection.ExecuteAsync(
+    "DELETE FROM dm_table_state WHERE table_key = @key",
+    new { key = "public.customers" });
+```
+
+The key is the schema name and table name in lowercase. On SQL Server, the default schema gives `dbo.customers`. SQLite, MySQL and MariaDB do not use a schema name, so the key is `customers`.
+
+::: warning
+Only force a run from the current version of your application. A forced run from an older version can add back columns that a newer version renamed.
+:::
+
+### Models configured in code
+
+If you use `DmTableFactory.Configure`, make sure it produces the same model in every instance of your application. If two instances produce different models, each one sees the other's fingerprint as a change.
+
+## Changing existing columns
+
+By default, the migrator changes an existing column only when the change cannot lose data:
+
+- The model has a greater length.
+- The model has a greater decimal precision, and no digits are lost.
+- The model allows nulls and the column does not.
+
+The migrator reports any other difference as [drift](./extension-methods/reconciliation-methods#drift) and does not change the column. See [Safe column alterations](./extension-methods/reconciliation-methods#safe-column-alterations) for details.
+
+To leave all existing columns unchanged, set `ApplySafeAlterations` to `false`:
+
+```csharp
+var migrator = new DmMigrator(new DmMigrationOptions { ApplySafeAlterations = false });
+```
+
+If you turn the option on again later, run the migrator once with `force: true`. Otherwise, it skips tables whose models have not changed, and their columns stay as they are.
+
+## Renaming tables and columns
+
+To rename a table or column, change the name in the model and put the old name in `PreviousNames`:
+
+```csharp
+[DmColumn("email_address", length: 320, PreviousNames = new[] { "email" })]
+public string EmailAddress { get; set; } = default!;
+```
+
+Without `PreviousNames`, the migrator adds a new, empty column and leaves the old one in place. See [Renames](./extension-methods/reconciliation-methods#renames) for the full rules.
+
+### When the rename happens
+
+A rename is part of a normal `MigrateAsync` run. You do not call a different method or set an option. The migrator renames the column on the first run that uses the new model. The data stays in the column.
+
+This matters when you replace a running application gradually, because the old and new versions then share one database for a while. For example, you rename `email` to `email_address` and deploy to three servers:
+
+1. The new version starts on server 1 and calls `MigrateAsync`. The migrator renames the column **immediately**.
+2. Servers 2 and 3 still run the old version. Their queries use `email`, which no longer exists. **Those queries fail** until you deploy the new version there.
+3. Server 2 restarts before you deploy to it. The old version calls `MigrateAsync`, and its model still contains `email`. The migrator recognizes that this model is out of date. It skips the table and logs a warning.
+
+Without the check in step 3, the old version would add an empty `email` column. The migrator can do this check because it saves each rename, and the fingerprint of the model before the rename, in the ledger. The outcome for a skipped table is `Superseded`.
+
+The check works only if the old version also used the migrator.
+
+### Renaming without downtime
+
+If the old version must keep working during the deployment, do not use `PreviousNames`. Replace the column in steps instead:
+
+1. Add the new column. Release a version that writes to both columns and reads from the old one.
+2. Copy the existing data to the new column.
+3. Release a version that uses only the new column.
+4. Drop the old column.
+
+## Checking the result
+
+`MigrateAsync` returns one entry for each registered table:
 
 ```csharp
 var result = await migrator.MigrateAsync(connection);
 
 foreach (var table in result.Reconciled)
 {
-    var r = table.Reconciliation!;      // the same DmTableReconciliationResult ReconcileTableAsync returns
-    Console.WriteLine($"{table.State.TableKey}: {r.Applied.Count} added, {r.Altered.Count} altered");
-}
-
-if (!result.IsComplete)
-{
-    // result.Pending: tables left with blocked elements, reconciled again on the next run
+    var changes = table.Reconciliation!;
+    Console.WriteLine($"{table.State.TableKey}: {changes.Applied.Count} added, {changes.Altered.Count} altered");
 }
 ```
 
+Each entry has one of these outcomes:
+
 | Outcome | Meaning |
 |---------|---------|
-| `Unchanged` | Skipped; `Reconciliation` is null |
-| `Superseded` | Skipped, because a newer model renamed things away from this one |
-| `Reconciled` | Reconciled, and the new fingerprint recorded |
-| `Pending` | Reconciled, but something was blocked, so not recorded |
+| `Unchanged` | The model has not changed. The migrator skipped the table. |
+| `Reconciled` | The migrator updated the table where necessary and saved the fingerprint. |
+| `Pending` | The migrator could not make at least one change. It did not save the new fingerprint, so the next run checks the table again. |
+| `Superseded` | A newer version of the application renamed this table or part of it. The migrator skipped the table. |
 
-`DmMigrationOptions.Log` receives each step as it happens. Map it onto the logger you use:
+### When the migrator cannot make a change
+
+Sometimes the database refuses a change. For example, PostgreSQL does not let you change the type of a column that a view uses. The migrator then does the following:
+
+1. It lists the change in `Blocked`, with the reason from the database.
+2. It makes the other changes to the table.
+3. It gives the table the outcome `Pending`.
+
+The migrator does **not** save the new fingerprint, and it does not store anything about the failure. The ledger still contains the fingerprint from the last complete update, or no row if there was none. The next time you call `MigrateAsync`, the fingerprints still differ, so the migrator checks the table again. This continues until you remove the cause. The migrator does not retry in the background.
+
+```csharp
+foreach (var table in result.Pending)
+{
+    foreach (var blocked in table.Reconciliation!.Blocked)
+    {
+        Console.WriteLine($"{table.State.TableKey}: {blocked}");
+    }
+}
+```
+
+To treat a blocked change as an error, set `ThrowOnBlocked` to `true`. The migrator saves the changes that succeeded, and then throws a `DmMigrationException`. The exception's `Result` property contains the same result object.
+
+There is one exception. If the database server does not support a feature at all, the table does not become `Pending`. For example, MySQL versions before 8.0.16 do not support check constraints. The migrator still lists the constraint in `Blocked`, with `Unsupported` set to `true`.
+
+### Previewing a run
+
+`GetPlanAsync` tells you which tables a run would check. It does not change the database.
+
+```csharp
+var plan = await migrator.GetPlanAsync(connection);
+
+foreach (var table in plan.ChangedTables)
+{
+    Console.WriteLine($"{table.TableKey}: {table.Status}");
+}
+```
+
+The plan lists tables, not individual changes. To see the changes for one table, use [`GetTableReconciliationPlanAsync`](./extension-methods/reconciliation-methods#gettablereconciliationplanasync).
+
+### Logging
+
+Set the `Log` option to receive a message for each step. This example sends the messages to an `ILogger`:
 
 ```csharp
 var options = new DmMigrationOptions
@@ -120,109 +230,250 @@ var options = new DmMigrationOptions
 };
 ```
 
-`GetPlanAsync` works out what a run would do from the ledger and the models alone, without changing anything or taking the lock. Its `ChangedTables` are the tables a run would reconcile; what reconciling them would do takes the catalog queries the ledger exists to avoid, so it is not part of the plan.
+## Views, triggers, functions and procedures
 
-## Blocked tables
+DapperMatic does not know which views, triggers, functions and procedures use your tables. They can affect a migration in two ways: the database refuses the change, or the change succeeds and the object stops working.
 
-A table is recorded only when its reconcile left nothing [blocked](./extension-methods/reconciliation-methods#blocked-elements): an element the database would not create, an alteration it refused, a table found under more than one previous name. Otherwise it is reported as `Pending` and its fingerprint is not recorded, so every run reconciles it again and reports it again until the cause is fixed. The rest of the run carries on. An element the server cannot hold at all, such as a check constraint on MySQL before 8.0.16, does not keep a table pending: it is reported in the reconciliation's `Blocked` with `Unsupported` set, and the table is recorded.
+### Changing a column
 
-Set `ThrowOnBlocked = true` to make a run that leaves tables pending throw a `DmMigrationException` instead, once its work is saved. The exception's `Result` says what the run did.
+| Database | What happens |
+|----------|--------------|
+| PostgreSQL | The database refuses to change the type of a column that is used by a view, a materialized view, a row-level security policy, or a trigger declared with `UPDATE OF` that column. The table becomes `Pending`. |
+| SQL Server | The database refuses to change a column that is used by a computed column, a security policy, the filter of an index, or a view or function created `WITH SCHEMABINDING`. The table becomes `Pending`. Other views keep the old column length until you run `sp_refreshview`. |
+| MySQL, MariaDB | Views, triggers and procedures do not block the change. |
+| SQLite | Views and triggers do not block the change. |
 
-## Renames during a deploy
+::: warning SQL Server permissions
+To find these objects, DapperMatic reads `sys.sql_expression_dependencies`. By default, only members of `db_owner` can read this view. Without the permission, DapperMatic cannot find them in advance. If one of them then blocks a change, the whole run fails with an exception, and nothing changes. To prevent this, grant the migrator's user two permissions: `SELECT` on `sys.sql_expression_dependencies`, and `VIEW DEFINITION` on the database.
+:::
 
-A rename is declared with `PreviousNames` and made by reconciliation; see [Renames](./extension-methods/reconciliation-methods#renames). During a rolling or blue/green deploy, the previous version of the application keeps running against the same database for a while, and its model still has the old name. Reconciling that model would add the old column back, empty, beside the renamed one — and then the new version would see both and report the table blocked on every start.
+### Renaming a column
 
-So the migrator records each rename in the table's `rename_history`, along with the fingerprint of the model it replaced. A model with that fingerprint is `Superseded`: the table is left alone and a warning is logged. For a renamed table, the ledger row under the old name is kept for the same reason, so the previous version does not create the table again under its old name.
+| Database | What happens |
+|----------|--------------|
+| PostgreSQL | Views, policies and trigger definitions follow the new name. Function and procedure bodies do not, and fail when you call them. |
+| SQL Server | Views, triggers, functions and procedures keep the old name, and fail when you use them. If a computed column, a security policy, the filter of an index, or an object created `WITH SCHEMABINDING` uses the column, the database refuses the rename and the table becomes `Pending`. |
+| MySQL, MariaDB | Views, triggers and procedures keep the old name, and fail when you use them. |
+| SQLite | Views and triggers follow the new name. A view column without an alias also gets the new name, so queries that read `email` from the view fail. |
 
-The previous version's own queries still use the old name and will fail; the history only stops it from damaging the schema. A rename that must not break the running version needs expand and contract instead: add the new column, write to both, backfill, and drop the old one in a later release.
+### Dropping and creating a view around a run
 
-## Forcing a full check
-
-The fingerprint describes the model, not the database, so a change made by hand — an index dropped, a column altered, a table restored from an old backup — goes unnoticed while the model stays the same. `force` reconciles every registered table whatever was recorded:
+The solution is the same in each case: drop the object before the change, and create it again afterwards. Use hooks to do this. `BeforeChanges` runs your code before the first change. `AfterChanges` runs it after the last change.
 
 ```csharp
-await migrator.MigrateAsync(connection, force: true);
+var migrator = new DmMigrator()
+    .AddTable<Customer>()
+    .BeforeChanges<Customer>(hook =>
+        hook.Connection.DropViewIfExistsAsync(
+            hook.SchemaName, "active_customers", hook.Transaction))
+    .AfterChanges<Customer>(hook =>
+        hook.Connection.CreateViewIfNotExistsAsync(
+            hook.SchemaName,
+            "active_customers",
+            "SELECT id, email FROM customers WHERE status = 'active'",
+            hook.Transaction));
+
+await migrator.MigrateAsync(connection);
 ```
 
-A forced run also reconciles models that a rename superseded, so run it from the current version of the application.
+These hooks run only when the migrator checks the `customers` table. If the model has not changed, they do not run.
 
-## Several instances at once
+Always pass `hook.Transaction`. The hook then belongs to the migrator's transaction, and other connections do not see the change until the run commits.
 
-When several instances start together, one migrates and the others wait for it, then read the ledger again under the lock and find nothing left to do. The lock is each database's own, and is released by the database when the connection closes, so an instance that dies mid-run cannot hold it forever.
-
-| Provider | Lock |
-|----------|------|
-| SQL Server | `sp_getapplock`, owned by the run's transaction |
-| PostgreSQL | `pg_try_advisory_xact_lock`, owned by the run's transaction. This also keeps it correct with Npgsql multiplexing. |
-| MySQL / MariaDB | `GET_LOCK`, released at the end of the run |
-| SQLite | The run's write transaction: only one connection can hold one |
-
-`LockTimeout` (30 seconds by default) is how long to wait before giving up with a `TimeoutException`. On SQLite the wait is also bounded by the driver's own timeout. The lock name is derived from the database and the ledger, so applications with different ledgers never wait for each other; `LockName` overrides it. Turn `UseLock` off only if a single instance ever migrates.
-
-Runs with different ledgers, such as runs in different schemas, hold no lock in common, and their schema changes can deadlock in the database. A run the database chooses as the victim was rolled back whole, so the migrator runs it again after a short pause, up to `DeadlockRetries` times (3 by default; 0 throws the first deadlock), logging each retry as a `Retrying` warning. On SQL Server a run also reads the catalog without shared locks: its reads are of its own schema and of a ledger the lock guards, and with them, runs in different schemas deadlocked on each other's catalog rows on most runs. The connection's isolation level is put back afterwards.
-
-## Transactions
-
-| Provider | A run is | If it fails part-way |
-|----------|----------|----------------------|
-| PostgreSQL, SQL Server, SQLite | One transaction, ledger writes included | Nothing is changed and nothing is recorded |
-| MySQL, MariaDB | One statement at a time: DDL commits implicitly | What was done stays done; tables not yet recorded are reconciled again next run |
-
-On MySQL a table is recorded only after its changes are made, never before, so a failure can only cause a repeat — and reconciling is idempotent.
-
-On SQLite, most schema changes rebuild the table, and a rebuild inside a transaction is [refused](./providers#sqlite) for a table other tables reference while foreign keys are on. So the migrator turns foreign keys off for the run, before its transaction begins, and puts the setting back afterwards. Before committing, it runs `PRAGMA foreign_key_check` on each table it reconciled, and rolls back if a foreign key it added does not hold for the existing rows.
-
-The connection passed to the migrator must not have a transaction open. If it is closed, the migrator opens it and closes it again.
-
-## Options
-
-| Option | Default | |
-|--------|---------|-|
-| `SchemaName` | provider default | The ledger's schema |
-| `TableStateTableName` | `dm_table_state` | The ledger's name |
-| `CreateLedgerIfMissing` | `true` | When false, a missing ledger is an error |
-| `ApplySafeAlterations` | `true` | Widen columns and relax `NOT NULL` to match the model |
-| `ThrowOnBlocked` | `false` | Throw when tables are left pending |
-| `UseLock` | `true` | Take turns with other instances |
-| `LockName` | derived | What the lock name is derived from |
-| `LockTimeout` | 30 seconds | How long to wait for the lock |
-| `DeadlockRetries` | 3 | How many times a run chosen as a deadlock victim is run again |
-| `AppliedBy` | null | Recorded with each table |
-| `Log` | null | Receives each step |
-
-## A schema per tenant
-
-`MigrateSchemasAsync` migrates the registered models into several schemas: the models `DmSchemaLayout` declares shared once, into the shared schema, and every other model into each schema listed.
+DapperMatic has no methods for triggers, functions and procedures. Use `hook.ExecuteAsync` to run your own SQL:
 
 ```csharp
-DmSchemaLayout.Configure(layout => layout.SharedSchema("public").Shared<Plan>().Shared<Tenant>());
+migrator
+    .BeforeChanges<Customer>(hook =>
+        hook.ExecuteAsync("DROP TRIGGER IF EXISTS customers_audit ON customers"))
+    .AfterChanges<Customer>(hook =>
+        hook.ExecuteAsync(
+            """
+            CREATE TRIGGER customers_audit AFTER UPDATE OF email ON customers
+            FOR EACH ROW EXECUTE FUNCTION write_audit()
+            """));
+```
 
+`CreateViewIfNotExistsAsync` cannot create a view `WITH SCHEMABINDING`. Use `hook.ExecuteAsync` for these views too.
+
+#### Running a hook for every table
+
+Leave out the type to run a hook for each table that the migrator checks. Use the table name to decide what to do:
+
+```csharp
+migrator.BeforeChanges(async hook =>
+{
+    if (hook.SchemaName == "sales" && hook.TableName == "orders")
+    {
+        await hook.Connection.DropViewIfExistsAsync(
+            hook.SchemaName, "open_orders", hook.Transaction);
+    }
+});
+```
+
+If you register a table as a `DmTable`, use this form, because the table has no class.
+
+#### What a hook receives
+
+| Property | Contents |
+|----------|----------|
+| `Connection` | The migrator's open connection. |
+| `Transaction` | The run's transaction. `null` on MySQL and MariaDB. |
+| `ProviderType` | The database type. |
+| `SchemaName`, `TableName` | The table that the migrator checks. `SchemaName` is `null` for the default schema. |
+| `Table`, `ModelType` | The model, and its class. `ModelType` is `null` if you registered a `DmTable`. |
+| `Reconciliation` | What the migrator changed in the table. `null` in `BeforeChanges`. |
+| `CancellationToken` | The token that you passed to the migrator. |
+
+#### When hooks run
+
+1. The migrator takes the lock and finds the tables to check.
+2. All `BeforeChanges` hooks run, in the order that you added them.
+3. The migrator changes all the tables.
+4. All `AfterChanges` hooks run, in the order that you added them.
+5. The migrator updates the ledger and commits.
+
+A table is checked when its model has changed, when it is still `Pending`, or when you pass `force: true`. `GetPlanAsync` does not run hooks.
+
+Note these points:
+
+- **A hook can run more than once.** The migrator runs hooks again after a deadlock, and on every run while a table is `Pending`. Use `IfExists` and `IfNotExists` methods.
+- **If a hook throws an exception, the run fails.** PostgreSQL, SQL Server and SQLite roll back everything, including your hooks' changes. MySQL and MariaDB do not roll back, so a dropped view stays dropped until the next successful run creates it.
+- **A change to the view's SQL alone does not run the hooks.** The migrator compares only the table models. To apply it, run the migrator once with `force: true`.
+- **If you rename a column**, update the view's SQL in the same release.
+- **If a view uses two tables**, add the hooks for both, because either table can change alone.
+
+## Transactions and failures
+
+What happens after a failure depends on the database:
+
+| Database | Behavior |
+|----------|----------|
+| PostgreSQL, SQL Server, SQLite | The run uses one transaction. If it fails, the database rolls back every change. |
+| MySQL, MariaDB | The server commits each schema change immediately. If the run fails, earlier changes remain. The next run continues with the unfinished tables. |
+
+Do not start a transaction on the connection before you call `MigrateAsync`. If the connection is closed, the migrator opens it and closes it again.
+
+### SQLite foreign keys
+
+SQLite must rebuild a table to make most schema changes. To do this safely, the migrator turns off foreign key enforcement during the run and restores your setting afterwards.
+
+If enforcement was on, the migrator checks the foreign keys of the updated tables before it commits. If existing rows violate a foreign key, the run fails and nothing changes.
+
+## Running several instances
+
+You can start several instances of your application at the same time. The migrator uses a database lock, so only one instance changes the tables. The others wait. When they get the lock, they read the ledger again and usually find nothing to do.
+
+An instance waits up to 30 seconds for the lock, and then throws a `TimeoutException`. On SQLite, the driver throws its own "database is locked" exception instead. If your migrations can take longer than that, increase `LockTimeout`. Use the same value in every instance:
+
+```csharp
+var migrator = new DmMigrator(new DmMigrationOptions
+{
+    LockTimeout = TimeSpan.FromMinutes(5),
+});
+```
+
+If an instance crashes, the database releases its lock when the connection closes.
+
+| Database | Lock |
+|----------|------|
+| PostgreSQL | `pg_try_advisory_xact_lock` |
+| SQL Server | `sp_getapplock` |
+| MySQL, MariaDB | `GET_LOCK` |
+| SQLite | The write transaction |
+
+Runs that use different ledgers do not wait for each other. Their schema changes can occasionally deadlock. If the database stops a run because of a deadlock, the migrator tries again up to three times. You can change this number with `DeadlockRetries`.
+
+::: info SQL Server isolation level
+On SQL Server, the migrator uses the `READ UNCOMMITTED` isolation level for its transaction. This prevents deadlocks between runs in different schemas. The migrator restores the connection's isolation level afterwards.
+:::
+
+## Using one schema per tenant
+
+If each tenant has its own schema, use `MigrateSchemasAsync` to update all of them. This requires PostgreSQL or SQL Server.
+
+First, declare which models all tenants share. Do this once, at startup:
+
+```csharp
+DmSchemaLayout.Configure(layout => layout
+    .SharedSchema("public")
+    .Shared<Plan>()
+    .Shared<Tenant>());
+```
+
+Then pass a connection factory and the list of schemas:
+
+```csharp
 var migrator = new DmMigrator().AddTablesFromAssembly(typeof(Order).Assembly);
 
-// One tenant, beside the shared models.
-await migrator.MigrateSchemasAsync(() => new NpgsqlConnection(connectionString), ["public"]);
+string[] schemas = ["tenant_1", "tenant_2", "tenant_3"];
 
-// Later: every tenant, the first still in public.
-var schemas = await registry.GetTenantSchemasAsync();      // ["public", "tenant_2", "tenant_3", ...]
-var result = await migrator.MigrateSchemasAsync(() => new NpgsqlConnection(connectionString), schemas, maxParallelism: 4);
+var result = await migrator.MigrateSchemasAsync(
+    () => new NpgsqlConnection(connectionString),
+    schemas,
+    maxParallelism: 4);
+
 foreach (var failed in result.Failed)
 {
     logger.LogError(failed.Exception, "Schema {Schema} was not migrated", failed.SchemaName);
 }
 ```
 
-`DmSchemaLayout` is set once, at startup; configuring it again replaces the earlier layout. `SharedSchema` names the schema the shared models are in, and `Shared` declares them: one at a time as above, or as a list of types, such as those an assembly scan found, with `Shared(typeof(Plan), typeof(Setting))`. A deployment with a single schema needs no layout.
+In this example, the migrator creates the `Plan` and `Tenant` tables in `public`. It creates all other tables in each tenant's schema.
 
-- The shared schema runs first, then the others, up to `maxParallelism` at once, each on a connection of its own from the factory.
-- Each schema has its own ledger, lock and transaction, so one that fails does not stop the others, and records nothing: the next run migrates it again. `MigrateAsync` is unchanged for a deployment with one schema.
-- A schema that does not exist is created.
-- A model migrated into every schema cannot have a foreign key to a shared one, since a foreign key names its table without a schema: keep the column and drop the foreign key. This is refused before anything runs.
-- Providers without schemas (SQLite, MySQL and MariaDB) refuse `MigrateSchemasAsync`.
+### Which schema each table goes to
 
-## What the migrator does not do
+`MigrateSchemasAsync` chooses the schema for each model. **It ignores a schema name that you set on the model**, for example in `[DmTable("billing", "invoices")]`:
 
-- **Data changes.** Backfills, data-transforming type changes, splitting a column and seed data are not part of a model, so they are not part of a run. Run them yourself after `MigrateAsync`, checking the database's state first so that running them twice does no harm.
-- **Drops.** A column or table removed from the model stays in the database, reported as drift. Drop it yourself, in the same release as the model change.
-- **Views.** Only tables are registered.
-- **Changes made by hand** are invisible until a [forced run](#forcing-a-full-check).
-- **Non-deterministic models.** `DmTableFactory.Configure` must configure a model the same way in every instance, or each instance will see the others' fingerprints as changes.
+| Model | Schema |
+|-------|--------|
+| Declared with `Shared` | The shared schema. If you did not call `SharedSchema`, the model's own schema. |
+| Any other registered model | Every schema in the list, whether or not the model has its own schema name. |
+
+This has two consequences:
+
+- To keep a table in one fixed schema that is not the shared schema, do not register its model with this migrator. Use a second `DmMigrator` and call `MigrateAsync`, which does use the model's schema name.
+- Two models with the same table name but different schema names conflict, because both would go to the same schema. The migration then fails for every schema in the list.
+
+### How the schemas run
+
+- The migrator updates the shared schema first. It then updates up to `maxParallelism` schemas at the same time.
+- It creates any schema that does not exist.
+- Hooks run in each schema. `hook.SchemaName` is the schema that the migrator is updating. DapperMatic does not change your own SQL, so put the schema name before each table name. This includes the `SELECT` of a view: `$"SELECT id, email FROM {hook.SchemaName}.customers"`.
+- Each schema has its own ledger, lock and transaction. If one schema fails, the others continue.
+- A tenant can use the shared schema for its own tables. To allow this, include the shared schema in the list.
+
+A tenant's table cannot have a foreign key to a shared table, because DapperMatic does not support foreign keys between schemas. The migrator throws an exception before it changes anything. Keep the column in the model, but remove the foreign key.
+
+## Options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `ApplySafeAlterations` | `true` | Change existing columns when no data can be lost. |
+| `ThrowOnBlocked` | `false` | Throw an exception if any table is `Pending` after the run. |
+| `AppliedBy` | `null` | A name to save with each updated table, such as the machine name. |
+| `Log` | `null` | A callback that receives a message for each step. |
+| `SchemaName` | The database's default schema | The schema that contains the ledger. |
+| `TableStateTableName` | `dm_table_state` | The name of the ledger table. |
+| `CreateLedgerIfMissing` | `true` | Create the ledger if it does not exist. If `false`, a missing ledger is an error. |
+| `UseLock` | `true` | Allow only one instance to run at a time. Turn this off only if a single instance runs migrations. |
+| `LockTimeout` | 30 seconds | How long to wait for the lock. |
+| `LockName` | `null` | A custom lock name. By default, the name comes from the database and the ledger. |
+| `DeadlockRetries` | `3` | How many times to try again after a deadlock. |
+
+`SchemaName` and `TableStateTableName` can contain only letters, digits and underscores, and cannot start with a digit.
+
+## Ledger columns
+
+You do not need to edit the ledger, but you can read it to see when the migrator last updated each table.
+
+| Column | Contents |
+|--------|----------|
+| `table_key` | The schema and table name in lowercase. This is the primary key. |
+| `schema_name` | The schema name. |
+| `table_name` | The table name. |
+| `model_hash` | The fingerprint of the last model that the migrator applied. |
+| `rename_history` | The renames that the migrator made to this table, as JSON. |
+| `reconciled_at_utc` | When the migrator last wrote the row, in UTC. |
+| `applied_by` | The value of the `AppliedBy` option. |
+| `library_version` | The DapperMatic version that wrote the row. |

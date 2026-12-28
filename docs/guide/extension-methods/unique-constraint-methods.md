@@ -394,7 +394,7 @@ else
 
 ### RenameUniqueConstraintIfExistsAsync
 
-Rename an existing unique constraint. The rows in the table and what the unique constraint does are unchanged.
+Rename an existing unique constraint. This changes only the name.
 
 ```csharp
 bool renamed = await connection.RenameUniqueConstraintIfExistsAsync(
@@ -413,14 +413,14 @@ bool renamed = await connection.RenameUniqueConstraintIfExistsAsync<Employee>(
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
-**Returns:** `bool` - `true` if it was renamed, `false` if it doesn't exist or the new name is already taken
+**Returns:** `bool` - `true` if DapperMatic renamed the unique constraint, `false` if it does not exist or if the new name already exists
 
-| Provider | How it is renamed |
-|----------|-------------------|
+| Provider | How DapperMatic renames it |
+|----------|----------------------------|
 | SQL Server | `sp_rename` |
-| PostgreSQL | `ALTER TABLE ... RENAME CONSTRAINT`, which renames the index behind it too |
-| MySQL / MariaDB | A unique constraint is a unique index here, so `ALTER TABLE ... RENAME INDEX` |
-| SQLite | Constraints are part of the table definition, so the table is [recreated](../providers#sqlite) with the new name |
+| PostgreSQL | `ALTER TABLE ... RENAME CONSTRAINT`. This also renames the constraint's index |
+| MySQL / MariaDB | `ALTER TABLE ... RENAME INDEX`, because these databases store a unique constraint as an index |
+| SQLite | DapperMatic [recreates the table](../providers#sqlite) with the new name |
 
 ## Unique Constraint Deletion
 

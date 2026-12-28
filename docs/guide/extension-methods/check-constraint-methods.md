@@ -384,7 +384,7 @@ else
 
 ### RenameCheckConstraintIfExistsAsync
 
-Rename an existing check constraint. The rows in the table and what the check constraint does are unchanged.
+Rename an existing check constraint. This changes only the name.
 
 ```csharp
 bool renamed = await connection.RenameCheckConstraintIfExistsAsync(
@@ -403,14 +403,14 @@ bool renamed = await connection.RenameCheckConstraintIfExistsAsync<Employee>(
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
-**Returns:** `bool` - `true` if it was renamed, `false` if it doesn't exist or the new name is already taken
+**Returns:** `bool` - `true` if DapperMatic renamed the check constraint, `false` if it does not exist or if the new name already exists
 
-| Provider | How it is renamed |
-|----------|-------------------|
+| Provider | How DapperMatic renames it |
+|----------|----------------------------|
 | SQL Server | `sp_rename` |
 | PostgreSQL | `ALTER TABLE ... RENAME CONSTRAINT` |
-| MySQL / MariaDB | Neither can rename a check, so it is dropped and added back with the same expression, in one `ALTER TABLE` statement |
-| SQLite | Constraints are part of the table definition, so the table is [recreated](../providers#sqlite) with the new name |
+| MySQL / MariaDB | DapperMatic drops the constraint and adds it again with the new name, in one `ALTER TABLE` statement |
+| SQLite | DapperMatic [recreates the table](../providers#sqlite) with the new name |
 
 ## Check Constraint Deletion
 

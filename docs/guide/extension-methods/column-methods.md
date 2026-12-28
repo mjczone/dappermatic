@@ -167,7 +167,7 @@ bool emailCreated = await connection.CreateColumnIfNotExistsAsync(
 - `isPrimaryKey` (optional) - Whether column is part of primary key (default: false)
 - `isAutoIncrement` (optional) - Whether column auto-increments (default: false)
 - `isUnique` (optional) - Whether column has unique constraint (default: false)
-- `isUnicode` (optional) - Whether the column holds Unicode text (default: null, the provider's default; `false` gives `varchar` on SQL Server)
+- `isUnicode` (optional) - Whether the column holds Unicode text (default: `null`, which uses the provider's default. `false` creates `varchar` on SQL Server)
 - `isIndexed` (optional) - Whether to create index on column (default: false)
 - `isForeignKey` (optional) - Whether column is a foreign key (default: false)
 - `referencedTableName` (optional) - Referenced table for foreign key
@@ -330,18 +330,18 @@ bool renamed = await connection.RenameColumnIfExistsAsync(
 
 ### AlterColumnIfExistsAsync
 
-Change an existing column's data type and nullability. Everything else about the column is kept: its collation, default and comment, and on MySQL and MariaDB its generated expression.
+Change the data type and nullability of an existing column. DapperMatic keeps the column's collation, default and comment.
 
 ```csharp
 // Lengthen a column and allow nulls
 bool altered = await connection.AlterColumnIfExistsAsync(
     "app", "app_employees", "title", "varchar(200)", isNullable: true);
 
-// Or describe the column and let DapperMatic render the type, as CREATE TABLE would
+// Or use a DmColumn, and DapperMatic chooses the SQL type
 bool altered = await connection.AlterColumnIfExistsAsync(
     new DmColumn("app", "app_employees", "salary", typeof(decimal), precision: 12, scale: 2));
 
-// Or bring a column back in line with the model class it is mapped from
+// Or change the column to match a model class
 bool altered = await connection.AlterColumnIfExistsAsync<Employee>(e => e.Salary);
 ```
 
@@ -350,23 +350,27 @@ bool altered = await connection.AlterColumnIfExistsAsync<Employee>(e => e.Salary
 - `tableName` - Name of the table containing the column
 - `columnName` - Name of the column
 - `sqlType` - The new data type, including any length, precision and scale, for example `varchar(200)`
-- `isNullable` - Whether the column allows nulls afterwards
+- `isNullable` - Whether the column allows nulls after the change
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
 **Returns:** `bool` - `true` if the column exists and now has the given type and nullability, `false` if the table or column doesn't exist
 
 ::: warning Existing values are not checked
-Shortening a column or making it `NOT NULL` fails on data that doesn't fit. Some providers also refuse to alter a column that something depends on: PostgreSQL won't change the type of a column a view uses, and SQL Server won't change the precision of an indexed decimal column. For changes that can't lose data, use [reconciliation with safe alterations](./reconciliation-methods#safe-column-alterations), which applies only those and reports the rest.
+The change fails if existing data does not fit, for example when you reduce a length or stop allowing nulls.
+
+The database can also refuse the change if another object uses the column, such as a view or an index. See [Views, triggers, functions and procedures](../migrations#views-triggers-functions-and-procedures).
+
+To make only changes that cannot lose data, use [safe column alterations](./reconciliation-methods#safe-column-alterations).
 :::
 
-How each provider keeps the rest of the column:
+How DapperMatic makes the change:
 
-| Provider | Statement | What is kept, and how |
-|----------|-----------|-----------------------|
-| SQL Server | `ALTER COLUMN` | The collation is restated, because `ALTER COLUMN` would otherwise reset it to the database default. Defaults survive on their own. |
-| PostgreSQL | `ALTER COLUMN ... TYPE`, `SET` / `DROP NOT NULL` | Only the clauses that change are issued, so changing nullability alone works even when a view uses the column. A non-default collation is restated. |
-| MySQL / MariaDB | `MODIFY COLUMN` | The full definition is taken from `SHOW CREATE TABLE` with only the type and nullability replaced, so the character set, collation, default, `ON UPDATE`, comment and generated expression are kept. |
+| Provider | Statement | Notes |
+|----------|-----------|-------|
+| SQL Server | `ALTER COLUMN` | DapperMatic repeats the collation, because SQL Server otherwise resets it. |
+| PostgreSQL | `ALTER COLUMN ... TYPE`, `SET NOT NULL`, `DROP NOT NULL` | If only the nullability changes, DapperMatic does not restate the type. This works even when a view uses the column. |
+| MySQL / MariaDB | `MODIFY COLUMN` | DapperMatic copies the rest of the definition from `SHOW CREATE TABLE`, including `ON UPDATE` and generated expressions. |
 | SQLite | Table recreation | See [SQLite](../providers#sqlite). |
 
 ## Column Deletion
@@ -691,4 +695,4 @@ private DmColumn CreateOptimalColumn(string columnName, Type dataType, string sc
 }
 ```
 
-Column methods provide essential functionality for evolving your database schema over time, supporting everything from simple column additions to complex data type migrations across all supported database providers.
+Column methods provide essential functionality for evolving your database schema over time, supporting everything from simple column additions to complex data type migrations across all supported database providers.

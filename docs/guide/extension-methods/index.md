@@ -9,7 +9,7 @@ All extension methods follow consistent patterns:
 - **Async operations** - All methods are asynchronous and return `Task` or `Task<T>`
 - **Provider agnostic** - Same API works across SQL Server, MySQL, PostgreSQL, and SQLite
 - **Transaction support** - Optional `IDbTransaction` parameter for atomic operations
-- **Models or names** - A method that takes a model as a type argument, such as `CreateTableIfNotExistsAsync<Order>()`, also takes it as a `Type`, for models found at run time: `CreateTableIfNotExistsAsync(typeof(Order))`
+- **Generic and `Type` overloads** - You can pass a model as a type argument, `CreateTableIfNotExistsAsync<Order>()`, or as a `Type`, `CreateTableIfNotExistsAsync(typeof(Order))`
 - **Cancellation support** - `CancellationToken` parameter for graceful cancellation
 
 ## Method Categories
@@ -62,7 +62,7 @@ Database view creation, modification, and management.
 
 ### [Reconciliation Methods](./reconciliation-methods)
 
-Bring an existing table in line with its model in one call: add missing columns, indexes and constraints, rename what the model says was renamed, and optionally widen columns. Nothing is dropped; anything else that differs is reported as drift.
+Update an existing table to match its model. Reconciliation adds missing columns, indexes and constraints, and makes the renames that you declare. It never drops anything.
 
 ## Common Usage Patterns
 

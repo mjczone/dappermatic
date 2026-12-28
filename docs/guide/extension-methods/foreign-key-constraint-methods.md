@@ -388,7 +388,7 @@ else
 
 ### RenameForeignKeyConstraintIfExistsAsync
 
-Rename an existing foreign key. The rows in the table and what the foreign key does are unchanged.
+Rename an existing foreign key. This changes only the name.
 
 ```csharp
 bool renamed = await connection.RenameForeignKeyConstraintIfExistsAsync(
@@ -407,14 +407,14 @@ bool renamed = await connection.RenameForeignKeyConstraintIfExistsAsync<Order>(
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
-**Returns:** `bool` - `true` if it was renamed, `false` if it doesn't exist or the new name is already taken
+**Returns:** `bool` - `true` if DapperMatic renamed the foreign key, `false` if it does not exist or if the new name already exists
 
-| Provider | How it is renamed |
-|----------|-------------------|
+| Provider | How DapperMatic renames it |
+|----------|----------------------------|
 | SQL Server | `sp_rename` |
 | PostgreSQL | `ALTER TABLE ... RENAME CONSTRAINT` |
-| MySQL / MariaDB | Neither can rename a foreign key, so it is dropped and added back with the same definition, in one `ALTER TABLE` statement. Adding it back checks every existing row, which takes time on a large table |
-| SQLite | Constraints are part of the table definition, so the table is [recreated](../providers#sqlite) with the new name |
+| MySQL / MariaDB | DapperMatic drops the foreign key and adds it again with the new name, in one `ALTER TABLE` statement. The server then checks every row, which can take a long time on a large table |
+| SQLite | DapperMatic [recreates the table](../providers#sqlite) with the new name |
 
 ## Foreign Key Deletion
 
@@ -877,4 +877,4 @@ public async Task RepairOrphanedForeignKeysAsync(IDbConnection connection, strin
 }
 ```
 
-Foreign key constraint methods provide essential functionality for maintaining referential integrity and establishing robust data relationships across all supported database providers.
+Foreign key constraint methods provide essential functionality for maintaining referential integrity and establishing robust data relationships across all supported database providers.

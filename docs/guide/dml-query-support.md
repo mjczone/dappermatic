@@ -184,26 +184,26 @@ DapperMaticTypeMapping.Initialize(new DapperMaticMappingOptions
     // Enable/disable record constructor support
     EnableRecordSupport = true,
 
-    // Store collections of simple values (string[], List<int>, ...) as JSON; see "Collections and IN lists"
+    // Store collections such as string[] and List<int> as JSON. See "Collections and IN Lists"
     StoreSimpleCollectionsAsJson = false,
 
-    // How values stored as JSON are serialized (default: System.Text.Json's defaults)
+    // Options for JSON columns. Null uses the System.Text.Json defaults
     JsonSerializerOptions = null,
 
-    // Look through the application's assemblies for model property types that need a handler
+    // Search your application's assemblies for models when Initialize() runs
     ScanEntryAssembly = true,
 
-    // Send DateTime to SQL Server as datetime2; see "Dates on SQL Server". Null decides by the drivers present
+    // Send DateTime values as datetime2. Null lets DapperMatic decide. See "Dates on SQL Server"
     SendDateTimeAsDateTime2 = null,
 });
 ```
 
 ### Handler Precedence Options
 
-These decide what happens when a Dapper type handler is already registered for a type DapperMatic handles, typically one the application registered itself before calling `Initialize`:
+Your application can register its own Dapper type handlers before it calls `Initialize`. This option decides what happens when you and DapperMatic both have a handler for the same type:
 
-- **`SkipIfExists`** (default): Keep the existing handler
-- **`OverrideExisting`**: Replace it with DapperMatic's
+- **`SkipIfExists`** (default): Keep your handler
+- **`OverrideExisting`**: Replace your handler with DapperMatic's
 - **`ThrowIfExists`**: Throw an `InvalidOperationException`
 
 ### Record Support
@@ -262,21 +262,25 @@ public class SimpleUser
 }
 ```
 
-Anything else maps the way Dapper maps it: a snake_case column such as `first_name` maps to `FirstName` when `Dapper.DefaultTypeMap.MatchNamesWithUnderscores` is on, public fields map like properties, and `[ExplicitConstructor]` is honoured.
+DapperMatic also follows Dapper's own rules:
+
+- If you set `Dapper.DefaultTypeMap.MatchNamesWithUnderscores` to `true`, the column `first_name` maps to the property `FirstName`.
+- Public fields map in the same way as properties.
+- Dapper uses the constructor that you mark with `[ExplicitConstructor]`.
 
 ## What Maps Out of the Box
 
-After `Initialize()`, every type below can be written as a parameter and read back into a property, on every provider, with nothing registered. The column types are the ones DapperMatic creates for a property of that type.
+After you call `Initialize()`, you can use the types below as query parameters and as model properties on every database. The second column shows the column type that DapperMatic creates.
 
 | .NET type | Stored as |
 |-----------|-----------|
 | `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `char`, `string` | The provider's own type |
-| `sbyte`, `ushort`, `uint`, `ulong` | Unsigned types on MySQL and MariaDB; elsewhere the next larger signed type, and `decimal(20,0)` / `numeric(20,0)` for `ulong` |
+| `sbyte`, `ushort`, `uint`, `ulong` | Unsigned types on MySQL and MariaDB. Other databases use a larger signed type. For `ulong`, SQL Server uses `decimal(20,0)` and PostgreSQL uses `numeric(20,0)`. |
 | `Half` | `real` (MySQL `float`) |
-| `Int128`, `UInt128`, `BigInteger` | Their digits as text: every driver reads decimal columns into `System.Decimal`, which overflows past 28 digits |
+| `Int128`, `UInt128`, `BigInteger` | Text, because the values can be too large for a .NET `decimal` |
 | `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` | The provider's own type, or text on SQLite |
 | Enums | Their underlying integer type |
-| Nullable forms of all of these | The same, allowing nulls |
+| Nullable versions of these types | The same type, with nulls allowed |
 | `byte[]` | Binary |
 | `Uri`, `Version`, `IPEndPoint`, `char[]` | Text |
 | `IPAddress`, `IPNetwork`, `PhysicalAddress` | `inet`, `cidr`, `macaddr` on PostgreSQL; text elsewhere |
@@ -285,100 +289,143 @@ After `Initialize()`, every type below can be written as a parameter and read ba
 | Dictionaries, of any key and value types | JSON |
 | Collections of objects: `List<OrderLine>`, `OrderLine[]`, `IReadOnlyList<Address>`, `HashSet<Tag>`, ... | JSON |
 | Collections of simple values: `string[]`, `List<int>`, `HashSet<Guid>`, ... | See [Collections and IN lists](#collections-and-in-lists) |
-| Objects of your own types | JSON, where the property is a column; see [Your own types](#your-own-types) |
+| Your own classes | JSON, if the property is a column. See [Your Own Types](#your-own-types). |
 
 ### Collections and IN Lists
 
-Dapper uses one handler per .NET type for every parameter, and a type with a handler is no longer expanded into a list for `WHERE id IN @ids`. So a collection of simple values (numbers, strings, Guids, dates and times, or enums, in an array, list, set or any other collection) keeps Dapper's own behaviour by default:
+You can use a collection such as `int[]` or `List<string>` in two ways:
 
-- `WHERE id IN @ids` expands on every provider. On PostgreSQL, Dapper passes the collection as one array, which takes `WHERE id = ANY(@ids)`.
-- PostgreSQL stores arrays natively: `int[]` in an `integer[]` column, `string[]` in `text[]`, and so on.
-- On SQL Server, MySQL and SQLite, such a collection cannot be written to a column.
+- As a list of values in a query, such as `WHERE id IN @ids`
+- As the value of one column, stored as JSON
 
-To store them as JSON columns instead, at the cost of `IN` lists of those types:
+Dapper cannot support both for the same .NET type. By default, DapperMatic keeps the first behavior for collections of simple values. Simple values are numbers, strings, GUIDs, dates, times and enums.
+
+| Database | Query with a list | Store in a column |
+|----------|-------------------|-------------------|
+| PostgreSQL | `WHERE id = ANY(@ids)` | Yes, as a native array such as `integer[]` or `text[]` |
+| SQL Server, MySQL, MariaDB, SQLite | `WHERE id IN @ids` | Only if you choose JSON storage |
+
+To store simple collections as JSON, choose one of these options:
 
 ```csharp
-// Every collection of simple values
+// All collections of simple values
 DapperMaticTypeMapping.Initialize(new DapperMaticMappingOptions { StoreSimpleCollectionsAsJson = true });
 
-// Or only the types you store, after Initialize()
+// Only the types that you choose. Call this after Initialize()
 DapperMaticTypeMapping.RegisterJsonTypes(typeof(List<string>), typeof(int[]));
 ```
 
-Arrays registered this way stay native on PostgreSQL. `DateTimeOffset[]` is the one exception to the default: it always has a handler, because Npgsql reads `timestamptz[]` as `DateTime[]`.
+You can then no longer use those types in `IN` lists. PostgreSQL continues to store arrays as native arrays.
 
-Collections of anything else, and dictionaries, are never used for `IN` lists, so they are always JSON.
+DapperMatic always stores dictionaries and collections of objects as JSON.
+
+`DateTimeOffset[]` is an exception. You cannot use it in an `IN` list, because it always needs a type handler on PostgreSQL.
 
 ### Dates on SQL Server
 
-DapperMatic creates `DateTime` columns as `datetime2`. Dapper on its own sends a `DateTime` as `datetime`, which rounds the time to about 3 milliseconds and refuses years before 1753, so a value read from a `datetime2` column and sent back in `WHERE updated_at = @updatedAt` finds nothing. `Initialize()` makes Dapper send `datetime2`, depending on the drivers the application has:
+DapperMatic creates `datetime2` columns for `DateTime` properties. However, Dapper sends `DateTime` parameters as the older `datetime` type. That type rounds the time to about 3 milliseconds and does not accept years before 1753.
 
-| Drivers in the application | Dates sent to SQL Server |
-|----------------------------|--------------------------|
-| SQL Server, with or without MySqlConnector and Microsoft.Data.Sqlite | `datetime2` everywhere |
-| Also Npgsql or System.Data.SQLite | `datetime2`, except in `IN` lists |
-| Also MySql.Data | As Dapper sends them, unless `SendDateTimeAsDateTime2 = true` |
+As a result, this query can find no rows, even if you read `updatedAt` from the same row:
 
-Those three drivers do not accept `datetime2` for every date, so beside them a type handler is used, and Dapper does not call handlers for the values of an `IN` list. On SQL Server such a list does not match `datetime2` columns, and does not use an index on `datetime` columns. With MySql.Data a handler makes every `IN` list of dates find nothing, so it is registered there only on request. Dates sent to the other databases DapperMatic supports are stored and compared as before.
+```csharp
+await connection.QueryAsync<Order>(
+    "SELECT * FROM orders WHERE updated_at = @updatedAt",
+    new { updatedAt });
+```
 
-Two kinds of application need to look further:
+`Initialize()` corrects this by making Dapper send `datetime2`. How well this works depends on which database drivers your application uses:
 
-- **A driver for another database**, such as Oracle or an ODBC driver, gets `datetime2` as well in the first case of the table. Set `SendDateTimeAsDateTime2 = false` if it does not accept that.
-- **Your own Dapper handler for `DateTime`** keeps reading dates. In the first case of the table they are sent as `datetime2` all the same, unless you removed Dapper's type map so that your handler writes them. In that case, and in the second case of the table, your handler takes the place of DapperMatic's, so set `parameter.DbType = DbType.DateTime2` in it and remove Dapper's type map with `SqlMapper.RemoveTypeMap(typeof(DateTime))`.
+| Drivers in your application | How Dapper sends dates to SQL Server |
+|-----------------------------|--------------------------------------|
+| Only SQL Server, MySqlConnector or Microsoft.Data.Sqlite | Always `datetime2` |
+| Also Npgsql or System.Data.SQLite | `datetime2`, but `datetime` in `IN` lists |
+| Also MySql.Data | `datetime`, unless you set `SendDateTimeAsDateTime2` to `true` |
 
-#### Columns that are still `datetime`
+If you use Npgsql or System.Data.SQLite in the same application, do not use `IN` lists of dates with `datetime2` columns. They can find no rows.
 
-Version 0.2.0 and earlier created `datetime` columns, and neither the migrator nor reconciliation changes them. They have the opposite problem: most values read from one no longer equal it when sent as `datetime2`. New columns are `datetime2`, so an upgraded database has both kinds, and no single setting suits both. If your queries compare dates for equality, choose one kind:
+If you use MySql.Data, setting `SendDateTimeAsDateTime2` to `true` breaks `IN` lists of dates on MySQL. They then find no rows.
 
-- **Convert the old columns** to `datetime2`. SQL Server refuses this while an index or a default constraint uses the column, so drop those first.
+These settings do not change how the other supported databases store or compare dates.
+
+#### Existing `datetime` columns
+
+DapperMatic 0.2.0 and earlier created `datetime` columns. The migrator and reconciliation do not change them.
+
+If you compare one of these columns with a `datetime2` parameter, most values do not match. If your queries compare dates for equality, use the same type everywhere. You have two options:
+
+- **Convert the old columns to `datetime2`.** First drop any index or default constraint on the column, because SQL Server otherwise refuses the change.
 
   ```csharp
   await connection.AlterColumnIfExistsAsync(null, "orders", "updated_at", "datetime2", isNullable: false);
   ```
 
-- **Or stay with `datetime`**: set `SendDateTimeAsDateTime2 = false`, and give the date properties of your models `providerDataType: "{sqlserver:datetime}"`, so that new columns match the old ones.
+- **Keep using `datetime`.** Set `SendDateTimeAsDateTime2` to `false`. Add `providerDataType: "{sqlserver:datetime}"` to the date properties in your models, so that new columns also use `datetime`.
+
+#### Other drivers and custom handlers
+
+- **Drivers for other databases**, such as Oracle or ODBC, can also receive `datetime2`. If your driver does not accept it, set `SendDateTimeAsDateTime2` to `false`.
+- **Your own `DateTime` type handler** continues to read dates, but Dapper might not use it to write them. To write dates with your handler, call `SqlMapper.RemoveTypeMap(typeof(DateTime))` and set `parameter.DbType = DbType.DateTime2` in the handler.
 
 ### Decimals on SQLite with .NET 11
 
-SQLite stores a decimal with a fraction as a floating-point number. Up to .NET 10, converting one back to a `decimal` rounded it to 15 digits; .NET 11 returns its exact binary value, so a stored `12.34` is read as `12.339999999999999857891452848`. This happens with Dapper alone too.
+SQLite stores decimals as floating-point numbers. .NET 11 no longer rounds these numbers when it converts them to `decimal`. A stored value of `12.34` can therefore return as `12.339999999999999857891452848`. This also happens if you use Dapper without DapperMatic.
 
-- **Microsoft.Data.Sqlite**: call `DapperMaticTypeMapping.Initialize()`, and decimals are read with the digits that were stored.
-- **System.Data.SQLite**: the driver converts the value before Dapper sees it, so add `Flags=Default,GetDecimalAsText` to the connection string.
+The solution depends on your driver:
+
+- **Microsoft.Data.Sqlite**: Call `DapperMaticTypeMapping.Initialize()`.
+- **System.Data.SQLite**: Add `Flags=Default,GetDecimalAsText` to the connection string.
 
 ### Unions
 
-On .NET 11, a C# union in a model is stored as JSON like any other type of your own. The JSON holds the value without saying which case it is, so a union with more than one object case needs `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]`, which tells the cases apart by their properties. Without it such a value is written, but reading it fails.
+On .NET 11, DapperMatic stores a C# union as JSON. The JSON contains the value, but not which case of the union it is.
+
+If a union has more than one case that is an object, add this attribute so that .NET can identify the case from its properties:
+
+```csharp
+[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]
+```
+
+Without the attribute, you can write the value but not read it.
 
 ### Your Own Types
 
-Dapper needs a handler registered for each exact type, so DapperMatic registers them from your models: those it finds in your application's assemblies when `Initialize()` runs (unless `ScanEntryAssembly` is off), those `DmTableFactory` builds, and any Dapper reads. Then:
+DapperMatic can store your own classes as JSON. It decides this for each property of a model:
 
-- A collection or dictionary property is stored as JSON, whatever it holds: `List<OrderLine>`, `Dictionary<string, Address>`.
-- An object property is stored as JSON only where it is clearly a column: it has a `[DmColumn]` or `[Column]` attribute, or its class has `[DmTable]` or `[Table]`. A handler for a type stops Dapper reading that type as rows, so a navigation property such as `Order.Customer`, filled by multi-mapping, is left alone, and so is any type with `[DmTable]` or `[Table]` of its own.
+| Property | Stored as JSON |
+|----------|----------------|
+| A collection or dictionary, such as `List<OrderLine>` | Always |
+| An object with a `[DmColumn]` or `[Column]` attribute | Yes |
+| An object in a class that has a `[DmTable]` or `[Table]` attribute | Yes |
+| An object whose own class has a `[DmTable]` or `[Table]` attribute | Never, because it is a separate table |
+| Any other object | No |
+
+For example:
 
 ```csharp
 public class Order
 {
     public int Id { get; set; }
 
-    // JSON: a collection
+    // JSON, because it is a collection
     public List<OrderLine> Lines { get; set; } = [];
 
-    // JSON: a column
+    // JSON, because it has a column attribute
     [DmColumn("shipping_address")]
     public Address? ShippingAddress { get; set; }
 
-    // Not stored: filled by multi-mapping
+    // Not stored. You can fill it with Dapper's multi-mapping
     public Customer? Customer { get; set; }
 }
 ```
 
-Dapper never asks before writing a parameter, so a model written before it is ever read must already be known. If one lives somewhere the scan does not reach, such as an assembly loaded later, register it:
+`Initialize()` finds your models by searching your application's assemblies. If a model is in an assembly that your application loads later, register it before you write it to the database:
 
 ```csharp
 DapperMaticTypeMapping.RegisterModels(typeof(Order), typeof(Invoice));
 DapperMaticTypeMapping.RegisterAssembly(typeof(Order).Assembly);
-DapperMaticTypeMapping.RegisterJsonTypes(typeof(Address)); // a type stored as JSON wherever it appears
+
+// Store this type as JSON everywhere
+DapperMaticTypeMapping.RegisterJsonTypes(typeof(Address));
 ```
 
 ## Advanced Type Support
@@ -555,7 +602,7 @@ foreach (var setting in userSettings)
 
 ### List Support
 
-Store and query collections using `List<T>`. A list of objects is stored as JSON as it is; a list of simple values, such as the `List<string>` here, needs `StoreSimpleCollectionsAsJson` or `RegisterJsonTypes(typeof(List<string>))` first, because by default it is left to Dapper for `IN` lists. See [Collections and IN lists](#collections-and-in-lists).
+Store and query collections using `List<T>`. DapperMatic stores a list of objects as JSON automatically. For a list of simple values, such as the `List<string>` in this example, first call `RegisterJsonTypes(typeof(List<string>))` or set `StoreSimpleCollectionsAsJson`. See [Collections and IN Lists](#collections-and-in-lists).
 
 ```csharp
 public class BlogPost
@@ -596,7 +643,7 @@ foreach (var blogPost in posts)
 ```
 
 ::: info Supported Collection Types
-Any collection or dictionary is stored as JSON: `List<T>`, `IList<T>`, `ICollection<T>`, `IEnumerable<T>`, `IReadOnlyList<T>`, `HashSet<T>`, `ImmutableArray<T>`, `Dictionary<TKey, TValue>`, `IReadOnlyDictionary<TKey, TValue>` and the rest, of your own types as much as of the framework's. The one exception is a collection of simple values; see [Collections and IN lists](#collections-and-in-lists).
+DapperMatic stores all common collection and dictionary types as JSON, including `List<T>`, `IReadOnlyList<T>`, `HashSet<T>`, `ImmutableArray<T>` and `Dictionary<TKey, TValue>`. Collections of simple values are the exception. See [Collections and IN Lists](#collections-and-in-lists).
 :::
 
 ### Performance Characteristics
@@ -614,7 +661,7 @@ Any collection or dictionary is stored as JSON: `List<T>`, `IList<T>`, `ICollect
 | `IPAddress` | PostgreSQL: Native inet<br/>Others: String | PostgreSQL: **~0.1ms**<br/>Others: ~1-2ms | ✅ All providers |
 | `PhysicalAddress` | PostgreSQL: Native macaddr<br/>Others: String | PostgreSQL: **~0.1ms**<br/>Others: ~1-2ms | ✅ All providers |
 | `IPNetwork` | PostgreSQL: Native cidr<br/>Others: String | PostgreSQL: **~0.1ms**<br/>Others: ~1-2ms | ✅ All providers |
-| `NpgsqlCidr` (obsolete from Npgsql 10) | PostgreSQL: Native cidr<br/>Others: String | PostgreSQL: **~0.1ms**<br/>Others: ~1-2ms | ✅ All providers |
+| `NpgsqlCidr` (obsolete in Npgsql 10) | PostgreSQL: Native cidr<br/>Others: String | PostgreSQL: **~0.1ms**<br/>Others: ~1-2ms | ✅ All providers |
 | `NpgsqlRange<T>` | PostgreSQL: Native ranges<br/>Others: JSON | PostgreSQL: **~0.1ms**<br/>Others: ~1-5ms | ✅ All providers |
 
 ::: tip PostgreSQL Performance
@@ -626,7 +673,7 @@ PostgreSQL automatically benefits from native types for optimal performance:
 
 ### Scalar DateTime Types
 
-DapperMatic provides smart type handlers for `DateOnly`, `TimeOnly`, and `DateTimeOffset` scalar values with automatic provider-specific handling, on Npgsql 9 and 10:
+DapperMatic provides type handlers for `DateOnly`, `TimeOnly` and `DateTimeOffset` on every database. They support Npgsql 9 and 10:
 
 ```csharp
 public class Event
@@ -682,7 +729,7 @@ The smart scalar DateTime type handler automatically adapts to each provider:
 
 ### Array Support
 
-Store and query arrays with automatic provider optimization. PostgreSQL stores arrays of simple values natively by default; on the other providers they are JSON only with `StoreSimpleCollectionsAsJson` or `RegisterJsonTypes`, as described in [Collections and IN lists](#collections-and-in-lists). Arrays of objects are JSON everywhere.
+PostgreSQL stores arrays of simple values as native arrays. To store them on other databases, set `StoreSimpleCollectionsAsJson` or call `RegisterJsonTypes`. See [Collections and IN Lists](#collections-and-in-lists). DapperMatic stores arrays of objects as JSON on every database.
 
 ```csharp
 public class Product
@@ -730,7 +777,7 @@ foreach (var prod in products)
 ::: tip Smart Array Performance
 DapperMatic uses **runtime provider detection** for optimal performance:
 - **PostgreSQL**: Native arrays (text[], int4[], etc.) - **10-50x faster** than JSON!
-- **Other providers**: JSON array serialization, when asked for
+- **Other providers**: JSON arrays, if you turn on JSON storage
 :::
 
 **Native Array Types on PostgreSQL** (14 total):
@@ -738,7 +785,7 @@ DapperMatic uses **runtime provider detection** for optimal performance:
 - **Decimals**: `double[]`, `float[]`, `decimal[]`
 - **Temporal**: `Guid[]`, `DateTime[]`, `DateTimeOffset[]`, `DateOnly[]`, `TimeOnly[]`, `TimeSpan[]`
 
-`byte[]` is not an array of values here: it is binary data, stored natively by every provider.
+Every database stores `byte[]` as binary data, not as an array.
 
 ### Network Types Support
 
@@ -835,7 +882,7 @@ public IPNetwork? Subnet { get; set; }
 - ✅ **DDL:** Creates `cidr` column in PostgreSQL
 - ✅ **DML:** Returns as `IPNetwork` on every provider (`.BaseAddress`, `.PrefixLength`, `.Contains()`)
 
-`NpgsqlCidr` works the same way. Npgsql 10 marks it obsolete in favour of `IPNetwork`, and reads `cidr` as `IPNetwork` by default.
+You can also use `NpgsqlCidr`, but Npgsql 10 marks it as obsolete and recommends `IPNetwork`.
 
 **Option 2:** Use `object?` with explicit provider data type:
 ```csharp
@@ -843,7 +890,7 @@ public IPNetwork? Subnet { get; set; }
 public object? Subnet { get; set; }
 ```
 - ✅ **DDL:** Creates `cidr` column in PostgreSQL
-- ⚠️ **DML:** Returns whatever the driver returns: an `IPNetwork` on PostgreSQL with Npgsql 10, a string elsewhere. DapperMatic's type handlers apply to typed members only.
+- ⚠️ **DML:** Returns the driver's own type. This is `IPNetwork` on PostgreSQL with Npgsql 10, and a string on other databases. DapperMatic's type handlers do not apply to `object` properties.
 
 **Option 3 (Limited):** Use `object?` alone without `providerDataType`:
 ```csharp
@@ -860,7 +907,7 @@ public object? Subnet { get; set; }
 - `IPAddress` - IPv4 and IPv6 addresses
 - `PhysicalAddress` - MAC addresses (Ethernet hardware addresses)
 - `IPNetwork` - Network ranges in CIDR notation
-- `NpgsqlCidr` - Network ranges in CIDR notation (requires the Npgsql package; obsolete from Npgsql 10, which recommends `IPNetwork`)
+- `NpgsqlCidr` - Network ranges in CIDR notation (requires the Npgsql package; use `IPNetwork` with Npgsql 10)
 
 ### Range Types Support
 

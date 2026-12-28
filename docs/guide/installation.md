@@ -69,21 +69,39 @@ dotnet add package System.Data.SQLite
 
 ## Upgrading from 0.2.0
 
-DapperMatic is now the schema library alone. Schema methods, reconciliation, migrations and the Dapper type mapping are unchanged. These are gone:
+### Removed features
 
-- The `MJCZone.DapperMatic.AspNetCore` and `MJCZone.DapperMatic.GraphQL` packages. Version 0.2.0 of each stays on NuGet and works with version 0.2.0 of `MJCZone.DapperMatic`.
-- The row methods and queries in `MJCZone.DapperMatic.Dml` (`InsertAsync`, `From<T>()` and the rest), with the attributes only they used: `DmRelation`, `DmSoftDelete`, `DmConcurrencyToken`, `DmTenantKey`, `DmCreatedAt`, `DmCreatedBy`, `DmUpdatedAt` and `DmUpdatedBy`. Mark a property that held a relation with `[DmIgnore]`, or it is taken for a column. Write queries with Dapper or another query library.
-- The access policies in `MJCZone.DapperMatic.Security` (`DmPolicy`, `DmAccessContext`, `DmTenant`), and `DmTelemetry`.
+DapperMatic now contains only the schema features and the Dapper type mapping. This release removes:
 
-On SQL Server, two defaults changed for columns created from now on. Existing columns are left as they are, and reconciliation does not report them.
+- **The web packages**, `MJCZone.DapperMatic.AspNetCore` and `MJCZone.DapperMatic.GraphQL`. You can still use version 0.2.0 of these packages with version 0.2.0 of `MJCZone.DapperMatic`.
+- **The query and row methods** in `MJCZone.DapperMatic.Dml`, such as `InsertAsync` and `From<T>()`. Use Dapper or another query library.
+- **The attributes for those methods**: `DmRelation`, `DmSoftDelete`, `DmConcurrencyToken`, `DmTenantKey`, `DmCreatedAt`, `DmCreatedBy`, `DmUpdatedAt` and `DmUpdatedBy`. If a property used `DmRelation`, add `[DmIgnore]`. Otherwise, DapperMatic treats the property as a column.
+- **The access policies** `DmPolicy`, `DmAccessContext` and `DmTenant`, and the `DmTelemetry` class.
 
-- **Text is `nvarchar`** where it was `varchar`, which stored every character outside its code page as `?`. Set `isUnicode: false` to keep `varchar`. These columns need that, or a shorter length:
-  - A new column with a foreign key to an existing `varchar` column, because SQL Server requires both to have the same type.
-  - An indexed, unique or key column longer than 4,000 characters, which would become `nvarchar(max)` and cannot be indexed. An `nvarchar` key also holds half as many characters: 850 in an index, 450 in a clustered primary key.
-- **`DateTime` is `datetime2`** where it was `datetime`, and `DapperMaticTypeMapping.Initialize()` makes Dapper send `datetime2`. **If your queries compare a date column for equality** with a value read from it, as optimistic concurrency checks do, they stop matching existing `datetime` columns: convert those columns or keep `datetime` throughout, as [Dates on SQL Server](./dml-query-support#dates-on-sql-server) shows.
-- `IsUnicode` on `DmColumn` and `DmColumnAttribute` is now a `bool?`, where null leaves the choice to the provider.
+### SQL Server changes
 
-`DmSession.SetAsync` now throws with MySql.Data unless the connection string has `ConnectionReset=True` or `Pooling=False`. **Version 0.2.0 does not check this**: MySql.Data returns connections to its pool with their session values, so the next request can read the previous tenant's. If you use both, add `ConnectionReset=True` whether or not you upgrade. See [Session Values](./errors-and-sessions#session-values-for-row-level-security).
+Two default column types are different on SQL Server. They apply only to new columns. Upgrading does not change existing columns, and reconciliation does not report them.
+
+**Text columns are now `nvarchar` instead of `varchar`.** This prevents the loss of characters that are not in the `varchar` code page. Set `isUnicode: false` to keep `varchar` in these cases:
+
+- The new column has a foreign key to an existing `varchar` column. SQL Server requires the same type.
+- The column is longer than 4,000 characters and has an index. It would become `nvarchar(max)`, which you cannot index.
+- The column is in an index key and is longer than 850 characters, or 450 characters in a clustered index.
+
+**`DateTime` columns are now `datetime2` instead of `datetime`.** `DapperMaticTypeMapping.Initialize()` also makes Dapper send `datetime2` values.
+
+::: warning Check queries that compare dates for equality
+If a query compares an existing `datetime` column with a value that you read from it, the query can now find no rows. Optimistic concurrency checks often do this. See [Existing datetime columns](./dml-query-support#existing-datetime-columns) for solutions.
+:::
+
+### API changes
+
+- `IsUnicode` on `DmColumn` and `DmColumnAttribute` is now a `bool?`. `null` means the database's default.
+- `DmSession.SetAsync` now throws an exception with the MySql.Data driver, unless the connection string contains `ConnectionReset=True` or `Pooling=False`.
+
+::: danger If you use DmSession with MySql.Data in version 0.2.0
+Add `ConnectionReset=True` to your connection string now, even if you do not upgrade. Without it, a request can read the previous request's session values, such as another tenant's ID. Version 0.2.0 does not check this. See [Session Values](./errors-and-sessions#session-values-for-row-level-security).
+:::
 
 ## Verify Installation
 

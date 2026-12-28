@@ -1,26 +1,26 @@
 # Row-Level Security
 
-With row-level security, the database itself decides which rows a query may read or write. A forgotten `WHERE organization_id = ...` then returns no other organization's rows, whether the query comes from Dapper, linq2db or anything else on the connection.
+With row-level security, the database decides which rows each query can read or write. If you forget a `WHERE organization_id = ...` clause, the query still cannot return another organization's rows. This protection applies to every query on the connection, from any library.
 
-It takes two parts:
+Row-level security has two parts:
 
-1. **Your application says who is asking**, on every connection it opens, with [`DmSession.SetAsync`](./errors-and-sessions#session-values-for-row-level-security).
-2. **Policies in the database** compare each row to those values.
+1. **Your application identifies the current user or organization.** It sets values on each connection with [`DmSession.SetAsync`](./errors-and-sessions#session-values-for-row-level-security).
+2. **Policies in the database** compare each row with those values.
 
-DapperMatic does the first part. It does not create policies or read them back, so the second part is SQL that you run yourself. This page is a collection of policies to start from.
+DapperMatic helps with the first part only. You write the policies in SQL and run them yourself. This page contains example policies that you can copy and change.
 
 | Database | Support |
 |----------|---------|
 | [PostgreSQL](#postgresql) | Policies per table and per command |
-| [SQL Server](#sql-server) | Security policies, made of filter and block predicates |
-| [MySQL and MariaDB](#mysql-and-mariadb) | None built in; views come close |
-| SQLite | None, and `DmSession` does not support it |
+| [SQL Server](#sql-server) | Security policies with filter and block predicates |
+| [MySQL and MariaDB](#mysql-and-mariadb) | No built-in support. You can use views instead |
+| SQLite | No support |
 
-The names are only examples: `app.organization_id` could as well be `app.tenant_id`, and `organization_id` any column.
+The examples use the names `app.organization_id` and `organization_id`. You can use any names, such as `app.tenant_id` and `tenant_id`.
 
 ## Setting the Values
 
-Set the values each time you open a connection, before the first query:
+Set the values each time you open a connection, before you run a query:
 
 ```csharp
 using MJCZone.DapperMatic.Security;
@@ -35,23 +35,23 @@ await DmSession.SetAsync(connection, new Dictionary<string, object?>
 });
 ```
 
-Put this in the one place your application opens connections, so no code path can miss it. If one does, the policies below find no value and show no organization's rows.
+Open all connections in one place in your code, so that you always set the values. If you do not set them, the policies on this page return no organization's rows.
 
-PostgreSQL needs a dot in the name. SQL Server accepts the same names, so the same code works for both. MySQL and MariaDB are [different](#mysql-and-mariadb).
+PostgreSQL requires a dot in each name. SQL Server accepts the same names. On MySQL and MariaDB, use the name of the variable that [your function reads](#mysql-and-mariadb).
 
 ## PostgreSQL
 
-### Roles, functions and turning it on
+### Setting up
 
-Superusers, roles with `BYPASSRLS` and a table's owner skip the policies. Create and migrate the tables as one role, and have the application connect as another:
+Policies do not apply to superusers, to roles with `BYPASSRLS`, or to the owner of the table. Therefore, use one role to create and migrate the tables, and a different role for your application:
 
 ```sql
 CREATE ROLE app LOGIN;           -- the application
-CREATE ROLE catalog_admin LOGIN; -- maintains the global data
+CREATE ROLE catalog_admin LOGIN; -- changes the global data
 CREATE ROLE service LOGIN;       -- background jobs
 ```
 
-Read the session values in functions, so the policies stay short and the details are in one place:
+Create functions that read the session values. This keeps the policies short:
 
 ```sql
 CREATE FUNCTION current_org_id() RETURNS uuid LANGUAGE sql STABLE AS
@@ -61,20 +61,23 @@ CREATE FUNCTION current_user_id() RETURNS uuid LANGUAGE sql STABLE AS
 $$ SELECT NULLIF(current_setting('app.user_id', true), '')::uuid $$;
 ```
 
-::: warning Do not leave out NULLIF
-A setting that was never set is NULL, but once a pooled connection has been reset it is an empty string, and `''::uuid` is an error, as is `''::int`. Without `NULLIF` a policy works on a new connection, and later fails with `invalid input syntax for type uuid: ""` on a reused one that was given no value. With it the value is NULL, which matches no row.
+::: warning Always use NULLIF
+A new connection returns `NULL` for a value that you have not set. A reused connection from the pool returns an empty string instead, and `''::uuid` causes an error. Without `NULLIF`, a policy can work at first and later fail with `invalid input syntax for type uuid: ""`. With `NULLIF`, the value is `NULL` and the policy matches no rows.
 :::
 
-Then turn row-level security on for each table, and grant the application what it needs:
+Then turn on row-level security for each table, and give the application role the permissions that it needs:
 
 ```sql
 ALTER TABLE projects ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, UPDATE, DELETE ON projects TO app;
 ```
 
-A table with row-level security on and no policy shows no rows. A table without it shows every row, and that includes each new table you create, until you turn it on.
+If a table has row-level security but no policy, queries return no rows. If a table does not have row-level security, queries return every row. **Remember to turn it on for each new table.**
 
-In a policy, `USING` decides which existing rows a command can see, and `WITH CHECK` which new or changed rows it may write.
+A policy has two conditions:
+
+- `USING` decides which existing rows a command can see.
+- `WITH CHECK` decides which new or changed rows a command can write.
 
 ### Organization member: read and write
 
@@ -84,11 +87,11 @@ CREATE POLICY org_member ON projects FOR ALL
   WITH CHECK (organization_id = current_org_id());
 ```
 
-The `WITH CHECK` also refuses moving a row to another organization.
+`WITH CHECK` also prevents a user from moving a row to another organization.
 
 ### Append only
 
-For audit logs and events. There is no policy for `UPDATE` or `DELETE`, so neither finds a row:
+Use this for audit logs and events. There is no policy for `UPDATE` or `DELETE`, so those commands find no rows:
 
 ```sql
 CREATE POLICY org_read ON audit_events FOR SELECT
@@ -98,11 +101,11 @@ CREATE POLICY org_append ON audit_events FOR INSERT
   WITH CHECK (organization_id = current_org_id());
 ```
 
-`INSERT ... RETURNING` needs the `SELECT` policy as well as the `INSERT` one.
+`INSERT ... RETURNING` needs both policies.
 
 ### Read only
 
-For rows another role writes, such as invoices:
+Use this for rows that another role writes, such as invoices:
 
 ```sql
 CREATE POLICY org_read ON invoices FOR SELECT
@@ -111,7 +114,7 @@ CREATE POLICY org_read ON invoices FOR SELECT
 
 ### Organization rows plus global rows
 
-Global rows have no organization. Everyone reads them, and each organization writes only its own:
+Global rows have no organization. Everyone can read them, but each organization can write only its own rows:
 
 ```sql
 CREATE POLICY org_or_global_read ON templates FOR SELECT
@@ -130,7 +133,7 @@ CREATE POLICY org_delete ON templates FOR DELETE
 
 ### Global catalog
 
-Everyone reads, and only the `catalog_admin` role writes:
+Everyone can read the rows. Only the `catalog_admin` role can write them:
 
 ```sql
 CREATE POLICY catalog_read ON countries FOR SELECT
@@ -151,7 +154,7 @@ CREATE POLICY own_rows ON user_settings FOR ALL
 
 ### A user's own rows within the organization
 
-Both conditions belong in one policy. As two policies they would be combined with `OR`, and show every row of the organization:
+Put both conditions in one policy. PostgreSQL combines separate policies with `OR`, so two policies would show every row of the organization:
 
 ```sql
 CREATE POLICY own_rows_in_org ON drafts FOR ALL
@@ -160,6 +163,8 @@ CREATE POLICY own_rows_in_org ON drafts FOR ALL
 ```
 
 ### Everyone in the organization reads, the author writes
+
+PostgreSQL combines these two policies with `OR`:
 
 ```sql
 CREATE POLICY org_read ON comments FOR SELECT
@@ -172,7 +177,7 @@ CREATE POLICY author_write ON comments FOR ALL
 
 ### Service or internal tables
 
-Only the `service` role sees these rows:
+Only the `service` role can see these rows:
 
 ```sql
 CREATE POLICY service_only ON job_queue FOR ALL TO service
@@ -180,11 +185,11 @@ CREATE POLICY service_only ON job_queue FOR ALL TO service
   WITH CHECK (true);
 ```
 
-To let background jobs work across organizations in a table that has other policies, add a policy like this one to it.
+You can also add this policy to a table that has other policies. Background jobs can then use the rows of every organization.
 
 ### Reports across organizations
 
-A role that reads everything and writes nothing:
+The `reporting` role can read every row but cannot write:
 
 ```sql
 CREATE ROLE reporting LOGIN;
@@ -196,7 +201,7 @@ CREATE POLICY reporting_read ON projects FOR SELECT TO reporting
 
 ### Several organizations at once
 
-For a parent organization that sees its children, or a user who belongs to several. `DmSession` joins a list with commas:
+Use this when a parent organization can see its child organizations, or when a user belongs to several organizations. `DmSession` joins the items of a list with commas:
 
 ```csharp
 await DmSession.SetAsync(connection, new Dictionary<string, object?>
@@ -216,7 +221,7 @@ CREATE POLICY any_of_my_orgs ON sites FOR ALL
 
 ### A child table without the column
 
-`order_lines` has no `organization_id`, but its order does. The policy on `orders` applies inside the subquery too:
+The table `order_lines` has no `organization_id` column, but `orders` does. The policy on `orders` also applies inside the subquery:
 
 ```sql
 CREATE POLICY org_member ON orders FOR ALL
@@ -228,11 +233,11 @@ CREATE POLICY through_order ON order_lines FOR ALL
   WITH CHECK (EXISTS (SELECT 1 FROM orders o WHERE o.id = order_lines.order_id));
 ```
 
-Repeating `organization_id` on the child table is usually faster, and simpler to check.
+It is usually faster and simpler to add `organization_id` to the child table.
 
 ### Roles from a membership table
 
-Every member reads, and only the organization's admins delete:
+Every member can read the documents. Only an admin of the organization can delete them:
 
 ```sql
 CREATE POLICY own_memberships ON memberships FOR SELECT
@@ -253,20 +258,23 @@ CREATE POLICY admin_delete ON documents FOR DELETE
   );
 ```
 
-Write `documents.organization_id` in full: inside the subquery a plain `organization_id` is the one in `memberships`. Keep the policy on `memberships` itself simple, because a policy that queries its own table fails with "infinite recursion detected".
+Note two things about this example:
+
+- Write `documents.organization_id` in full. Inside the subquery, `organization_id` alone means the column in `memberships`.
+- Do not query `memberships` in its own policy. PostgreSQL then fails with "infinite recursion detected".
 
 ### Published rows
 
-Everyone reads what is published, and the organization also reads its unpublished rows:
+Everyone can read published rows. An organization can also read its own unpublished rows:
 
 ```sql
 CREATE POLICY published_or_own ON articles FOR SELECT
   USING (is_published OR organization_id = current_org_id());
 ```
 
-### Rows that lock
+### Rows that become read-only
 
-A posted entry can still be read, but no longer changed or deleted. An open entry can be changed, and posted:
+Users can change, post or delete an open entry. After they post it, they can only read it:
 
 ```sql
 CREATE POLICY org_read ON ledger_entries FOR SELECT
@@ -283,9 +291,9 @@ CREATE POLICY open_delete ON ledger_entries FOR DELETE
   USING (organization_id = current_org_id() AND NOT is_posted);
 ```
 
-### A boundary no other policy can widen
+### A limit that applies to all policies
 
-Policies are combined with `OR`, so each one you add can only show more. A `RESTRICTIVE` policy is combined with `AND` instead. It grants nothing by itself, so the table needs an ordinary policy too:
+PostgreSQL combines ordinary policies with `OR`, so each new policy can only give more access. It combines a `RESTRICTIVE` policy with `AND`, so the condition always applies. A restrictive policy gives no access itself, so the table also needs an ordinary policy:
 
 ```sql
 CREATE POLICY org_boundary ON contracts AS RESTRICTIVE FOR ALL TO app
@@ -300,34 +308,41 @@ CREATE POLICY shared_read ON contracts FOR SELECT
   USING (is_shared);
 ```
 
-Here a shared contract is still visible only within its organization.
+In this example, users can see a shared contract only if it belongs to their organization.
 
 ### Things to watch for on PostgreSQL
 
 ::: danger PgBouncer in transaction mode
-Do not use `DmSession` through PgBouncer in transaction (or statement) mode, or through a hosted pooler that works the same way. The values belong to the server connection, which PgBouncer hands to another client after each transaction: that client could read this one's organization, and this one's next query could run without its own. Connect directly or use session mode. Otherwise set the values for one transaction only, at the start of every transaction:
+Do not use `DmSession` with PgBouncer in transaction or statement mode, or with a hosted pooler that works in the same way. The pooler shares one database connection between clients. Another client could read your organization's rows, and your own query could run without its values.
+
+Connect directly or use session mode. If you cannot, set the values at the start of every transaction, for that transaction only:
 
 ```csharp
 await using var tx = await connection.BeginTransactionAsync();
 await connection.ExecuteAsync(
-    "SELECT set_config('app.organization_id', @id, true)", // true: until the transaction ends
+    "SELECT set_config('app.organization_id', @id, true)", // true: only for this transaction
     new { id = organizationId.ToString() },
     tx
 );
 ```
 :::
 
-- **Refused changes are often silent.** An `INSERT`, or an `UPDATE` that moves a row out of reach, fails with an error. An `UPDATE` or `DELETE` of rows the policy hides changes 0 rows and reports nothing. For an error, do not grant the permission: `GRANT SELECT, INSERT ON audit_events TO app`.
-- **Settings are not secrets.** Any SQL on the connection can call `set_config`, including injected SQL. Use a separate role for admin and service access, as above, rather than a setting such as `app.is_admin`, and keep passing values as parameters.
-- **An application that owns its tables** skips the policies, unless you add `ALTER TABLE projects FORCE ROW LEVEL SECURITY`. Nothing restricts a superuser.
-- **Views run as their owner**, and so skip the policies when the owner does. On PostgreSQL 15 and later, create them `WITH (security_invoker = true)`.
-- **`TRUNCATE` ignores policies.** Do not grant it to the application.
-- **Foreign keys and unique constraints see every row.** A row can reference another organization's row by its id. To prevent that, make the key include the organization: `FOREIGN KEY (organization_id, project_id) REFERENCES projects (organization_id, id)`.
-- **Index the column the policy compares**, usually `organization_id`, because every query now filters on it.
+- **PostgreSQL does not always report a refused change.** An `INSERT` that the policy does not allow fails with an error. So does an `UPDATE` that moves a row out of reach. An `UPDATE` or `DELETE` of a hidden row changes 0 rows and reports no error. If you want an error, do not give the role that permission: `GRANT SELECT, INSERT ON audit_events TO app`.
+- **Any SQL on the connection can change the values.** This includes injected SQL. Do not use a setting such as `app.is_admin` to give admin access. Use a separate role, and always pass values to queries as parameters.
+- **Policies do not apply to the owner of a table.** If your application owns its tables, run `ALTER TABLE projects FORCE ROW LEVEL SECURITY`. Policies never apply to a superuser.
+- **A view uses the permissions of its owner.** If the policies do not apply to the owner, the view returns every row. On PostgreSQL 15 and later, create views `WITH (security_invoker = true)`.
+- **`TRUNCATE` ignores policies.** Do not give this permission to the application role.
+- **Foreign keys and unique constraints check every row.** A row can therefore reference another organization's row. To prevent this, include the organization in the key: `FOREIGN KEY (organization_id, project_id) REFERENCES projects (organization_id, id)`.
+- **Add an index on the column that the policy compares**, which is usually `organization_id`. Every query now filters on it.
 
 ## SQL Server
 
-A security policy adds predicates to a table. A **filter** predicate hides rows from every command, and a **block** predicate refuses writes with an error. Each is an inline function that returns a row when access is allowed:
+A security policy adds two kinds of predicate to a table:
+
+- A **filter** predicate hides rows from every command.
+- A **block** predicate refuses a write with an error.
+
+Each predicate is an inline function. It returns a row if it allows access:
 
 ```sql
 CREATE SCHEMA rls;
@@ -364,9 +379,9 @@ RETURNS TABLE WITH SCHEMABINDING AS RETURN
 GO
 ```
 
-`GO` separates batches in tools such as SSMS and `sqlcmd`. It is not SQL: from code, run each part as its own command.
+`GO` works only in tools such as SSMS and `sqlcmd`. If you run this script from code, run each part as a separate command.
 
-The same cases as above:
+These policies cover the same cases as the PostgreSQL examples:
 
 ```sql
 -- Organization member: read and write
@@ -411,16 +426,18 @@ CREATE SECURITY POLICY rls.sites_policy
   ADD BLOCK PREDICATE rls.any_of_my_orgs(organization_id) ON dbo.sites;
 ```
 
-What differs from PostgreSQL:
+SQL Server differs from PostgreSQL in these ways:
 
-- **A table has one filter predicate**, so everything that makes a row visible goes into one function. There are no policies per role; test the role in the function.
-- **Policies apply to everyone, `dbo` and `sysadmin` included.** A data fix run by an administrator sees no rows either, unless the function lets them through or the policy is turned off meanwhile with `ALTER SECURITY POLICY ... WITH (STATE = OFF)`.
-- **A value is set once.** `DmSession` sets values read-only, so injected SQL cannot change them, and neither can you until the connection goes back to the pool.
-- **A value holds up to 4,000 characters**, which is about 100 ids in a list.
+- **A table can have only one filter predicate.** Put every condition that makes a row visible in one function. You cannot create a policy for one role. Check the role inside the function instead.
+- **Policies apply to everyone**, including `dbo` and `sysadmin`. An administrator who corrects data also sees no rows. To avoid this, allow the administrator in the function, or temporarily turn off the policy with `ALTER SECURITY POLICY ... WITH (STATE = OFF)`.
+- **You can set each value only once per connection.** `DmSession` makes the values read-only, so injected SQL cannot change them. You can set them again after the connection returns to the pool.
+- **A value can contain up to 4,000 characters.** This is enough for about 100 GUIDs.
+
+A `SCHEMABINDING` function also prevents changes to objects that it uses. See [Views, triggers, functions and procedures](./migrations#views-triggers-functions-and-procedures).
 
 ## MySQL and MariaDB
 
-Neither has row-level security. A view that filters on the session value, with the application allowed to use only the view, does much of the same:
+MySQL and MariaDB do not have row-level security. Instead, create a view that filters on the session value. Give the application access to the view, but not to the table:
 
 ```sql
 CREATE FUNCTION current_org_id() RETURNS char(36) DETERMINISTIC NO SQL
@@ -430,10 +447,17 @@ CREATE SQL SECURITY DEFINER VIEW my_projects AS
   SELECT * FROM projects WHERE organization_id = current_org_id()
   WITH CASCADED CHECK OPTION;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON my_projects TO 'app'@'%'; -- and nothing on projects itself
+GRANT SELECT, INSERT, UPDATE, DELETE ON my_projects TO 'app'@'%'; -- no permissions on projects
 ```
 
-`WITH CASCADED CHECK OPTION` refuses inserting a row for another organization, or moving one there. The function is needed because a view cannot read a variable directly. For a read-only table grant only `SELECT` on the view, for an append-only one `SELECT` and `INSERT`. For organization rows plus global rows use two views, one to read from and one to write through:
+`WITH CASCADED CHECK OPTION` prevents users from writing a row for another organization. The example needs a function because a view cannot read a variable directly.
+
+The permissions on the view control what the application can do:
+
+- For a read-only table, grant only `SELECT`.
+- For an append-only table, grant `SELECT` and `INSERT`.
+
+For organization rows plus global rows, create two views. The application reads from the first and writes to the second:
 
 ```sql
 CREATE SQL SECURITY DEFINER VIEW all_templates AS
@@ -447,19 +471,21 @@ GRANT SELECT ON all_templates TO 'app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON my_templates TO 'app'@'%';
 ```
 
-The value is a user variable, so set it without a dot or prefix:
+The function above reads the variable `@organization_id`, so set the value with that name:
 
 ```csharp
 await DmSession.SetAsync(connection, new Dictionary<string, object?> { ["organization_id"] = organizationId });
 ```
 
-The connection string needs `AllowUserVariables=True`, and with MySql.Data also `ConnectionReset=True`. See [Errors and Sessions](./errors-and-sessions#session-values-for-row-level-security). As on PostgreSQL, any SQL on the connection can change the variable.
+Add `AllowUserVariables=True` to the connection string. With the MySql.Data driver, also add `ConnectionReset=True`. See [Errors and Sessions](./errors-and-sessions#session-values-for-row-level-security).
+
+Any SQL on the connection can change the variable, as on PostgreSQL.
 
 ## With Migrations
 
-[`DmMigrator`](./migrations) and the other DapperMatic methods neither create nor report policies. Run them as the role that owns the tables, then run your policy script.
+[`DmMigrator`](./migrations) does not create, change or report policies. First run the migrator as the role that owns the tables. Then run your policy script.
 
-On PostgreSQL there is no `CREATE POLICY IF NOT EXISTS`, so make the script repeatable by dropping each policy first, in one transaction, so that no other connection sees the table without it:
+PostgreSQL has no `CREATE POLICY IF NOT EXISTS` command. To make the script safe to run again, drop each policy before you create it. Do this in one transaction, so that other connections never use the table without its policy:
 
 ```sql
 BEGIN;
@@ -471,13 +497,13 @@ CREATE POLICY org_member ON projects FOR ALL
 COMMIT;
 ```
 
-A policy also ties down the columns it uses: PostgreSQL and SQL Server refuse to change such a column's type or drop it. Drop the policy, make the change, and create the policy again.
+PostgreSQL and SQL Server do not let you drop a column that a policy uses, or change its type. Drop the policy, run the migration, and then create the policy again.
 
 ## Testing Your Policies
 
-Test as the application's role, not as the owner or a superuser, or every policy will seem to be missing. For each table, check at least that:
+Connect as the application role when you test. Policies do not apply to the owner or to a superuser. For each table, check the following:
 
-1. With one organization's id set, its own rows are visible and another organization's are not.
-2. Inserting a row for another organization fails.
-3. Updating and deleting another organization's row changes nothing.
-4. With no value set, on a connection that was used before, no organization's rows are visible and nothing fails.
+1. Set one organization's ID. You can see its rows, but not the rows of another organization.
+2. Insert a row for another organization. The command fails.
+3. Update and delete another organization's row. Nothing changes.
+4. Reuse a pooled connection without setting a value. You see no organization's rows, and no error occurs.
