@@ -61,6 +61,26 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         Assert.True(fourth.Succeeded, Failures(fourth));
         Assert.True(await db.DoesTableExistAsync("sch_t3", "sch_projects"));
 
+        // Hooks run in each schema, for the models that go there.
+        var hooked = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var withHooks = new DmMigrator()
+            .AddTable<SchPlan>()
+            .AddTable<SchProject>()
+            .AddTable<SchTask>()
+            .BeforeChanges<SchProject>(hook =>
+            {
+                hooked.Add($"{hook.SchemaName} {hook.TableName}");
+                return Task.CompletedTask;
+            })
+            .AfterChanges<SchPlan>(hook =>
+            {
+                hooked.Add($"{hook.SchemaName} {hook.TableName}");
+                return Task.CompletedTask;
+            });
+        var fifth = await withHooks.MigrateSchemasAsync(Connect, tenants, force: true);
+        Assert.True(fifth.Succeeded, Failures(fifth));
+        Assert.Equal([$"{SharedSchema} sch_plans", "sch_t1 sch_projects", "sch_t2 sch_projects"], hooked.Order());
+
         // A per-tenant model cannot have a foreign key to a shared one.
         await Assert.ThrowsAsync<InvalidOperationException>(() => new DmMigrator().AddTable<SchPlan>().AddTable<SchInvoice>().MigrateSchemasAsync(Connect, tenants));
 

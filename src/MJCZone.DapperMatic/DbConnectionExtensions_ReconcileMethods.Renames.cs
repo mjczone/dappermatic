@@ -1,3 +1,4 @@
+using MJCZone.DapperMatic.Interfaces;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Providers;
 
@@ -15,10 +16,11 @@ public static partial class DbConnectionExtensions
     /// <param name="expected">The table as the model describes it.</param>
     /// <param name="actual">The table as read from the database. Renamed in place: it is this call's own copy.</param>
     /// <param name="elements">The element kinds being reconciled. A kind's renames are planned only when it is included.</param>
-    /// <param name="providerType">The database provider, which decides whether an implied rename is made.</param>
+    /// <param name="methods">The database provider, which decides whether an implied rename is made.</param>
+    /// <param name="refusals">The changes the database is known to refuse.</param>
     /// <param name="renames">Receives the renames to make, in the order they must be made.</param>
-    /// <param name="blocked">Receives the renames that are ambiguous.</param>
-    /// <param name="doNotAdd">Receives the elements that must not be created because they exist under an ambiguous previous name.</param>
+    /// <param name="blocked">Receives the renames that are ambiguous, or that the database would refuse.</param>
+    /// <param name="doNotAdd">Receives the elements that must not be created because they exist under a previous name that was not renamed.</param>
     /// <remarks>
     /// <para>
     /// A declared previous name (<see cref="DmColumn.PreviousNames"/> and its kin) is a rename the model asks for.
@@ -38,7 +40,8 @@ public static partial class DbConnectionExtensions
         DmTable expected,
         DmTable actual,
         DmReconcileElements elements,
-        DbProviderType providerType,
+        IDatabaseMethods methods,
+        DmChangeRefusals refusals,
         List<DmSchemaRename> renames,
         List<DmSchemaAddition> blocked,
         HashSet<(DmSchemaElementType, string)> doNotAdd
@@ -60,7 +63,18 @@ public static partial class DbConnectionExtensions
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
-                if (found.Count == 1)
+                if (found.Count == 1 && refusals.ForColumnRename(found[0]) is { } reason)
+                {
+                    blocked.Add(
+                        new DmSchemaAddition(
+                            DmSchemaElementType.Column,
+                            column.ColumnName,
+                            $"it cannot be renamed from '{found[0]}': {reason}"
+                        )
+                    );
+                    doNotAdd.Add((DmSchemaElementType.Column, column.ColumnName));
+                }
+                else if (found.Count == 1)
                 {
                     renames.Add(new DmSchemaRename(DmSchemaElementType.Column, found[0], column.ColumnName));
                     RenameColumnInTable(actual, found[0], column.ColumnName);
@@ -242,7 +256,7 @@ public static partial class DbConnectionExtensions
 
                 if (implied.Count == 1)
                 {
-                    if (planned && CanRenameInPlace(providerType, elementType))
+                    if (planned && methods.CanRenameInPlace(elementType))
                     {
                         renames.Add(new DmSchemaRename(elementType, implied[0], name));
                     }
@@ -342,19 +356,6 @@ public static partial class DbConnectionExtensions
             dc.ColumnName = newName;
         }
     }
-
-    /// <summary>
-    /// Returns whether a provider renames an element of this kind in place, without rebuilding the table or
-    /// replacing the element.
-    /// </summary>
-    private static bool CanRenameInPlace(DbProviderType providerType, DmSchemaElementType elementType) =>
-        providerType switch
-        {
-            DbProviderType.SqlServer or DbProviderType.PostgreSql => true,
-            DbProviderType.MySql => elementType is DmSchemaElementType.Index or DmSchemaElementType.UniqueConstraint,
-            DbProviderType.Sqlite => elementType is DmSchemaElementType.Index,
-            _ => false,
-        };
 
     private static bool HasColumn(DmTable table, string columnName) =>
         table.Columns.Any(c => IsSameName(c.ColumnName, columnName));

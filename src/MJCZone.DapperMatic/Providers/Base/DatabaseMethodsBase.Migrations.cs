@@ -1,0 +1,145 @@
+using System.Data;
+using System.Data.Common;
+using System.Globalization;
+using Dapper;
+using MJCZone.DapperMatic.Models;
+
+namespace MJCZone.DapperMatic.Providers.Base;
+
+public abstract partial class DatabaseMethodsBase
+{
+    /// <summary>
+    /// Gets the statements that create a savepoint, roll back to it and release it, or null when the provider has none.
+    /// </summary>
+    /// <remarks>
+    /// Savepoints are issued as SQL rather than through <see cref="DbTransaction"/>, which older drivers such as
+    /// System.Data.SqlClient do not implement.
+    /// </remarks>
+    protected virtual (string Save, string Rollback, string? Release)? SavepointSql => null;
+
+    /// <summary>
+    /// Gets a value indicating whether a refused schema change leaves the connection usable without a savepoint.
+    /// </summary>
+    protected virtual bool SurvivesRefusalWithoutSavepoint => false;
+
+    /// <summary>
+    /// Creates the scope of one migration run: its transaction, its lock and its connection settings.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <returns>The scope, which has not begun yet.</returns>
+    public virtual DatabaseMigrationScope CreateMigrationScope(IDbConnection db) => new(db);
+
+    /// <summary>
+    /// Runs a query outside a transaction without waiting for locks that other connections hold.
+    /// </summary>
+    /// <typeparam name="TResult">The type of the result.</typeparam>
+    /// <param name="db">The database connection.</param>
+    /// <param name="read">The query.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The query's result, or null when a lock stopped it.</returns>
+    public virtual Task<TResult?> ReadWithoutWaitingAsync<TResult>(
+        IDbConnection db,
+        Func<Task<TResult?>> read,
+        CancellationToken cancellationToken = default
+    )
+        where TResult : class => read();
+
+    /// <summary>
+    /// Tries a schema change, and returns the database's reason if it refuses the change.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="change">The change.</param>
+    /// <param name="tx">The database transaction, which can still be used after a refusal.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>Null when the change was made, otherwise the database's reason for refusing it.</returns>
+    /// <remarks>
+    /// A failed statement can leave a transaction unusable, so inside a transaction the change runs under a savepoint and
+    /// is rolled back to it on refusal. For a provider without a known savepoint statement the error is not caught inside
+    /// a transaction, because the transaction may not survive it.
+    /// </remarks>
+    public virtual async Task<string?> TryChangeAsync(
+        IDbConnection db,
+        Func<Task> change,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var savepoint = tx is null ? null : SavepointSql;
+        var canRecover = tx is null || savepoint is not null || SurvivesRefusalWithoutSavepoint;
+
+        async Task RunAsync(string? sql)
+        {
+            if (sql is not null)
+            {
+                await db.ExecuteAsync(new CommandDefinition(sql, transaction: tx, cancellationToken: cancellationToken))
+                    .ConfigureAwait(false);
+            }
+        }
+
+        await RunAsync(savepoint?.Save).ConfigureAwait(false);
+
+        try
+        {
+            await change().ConfigureAwait(false);
+        }
+        catch (DbException ex) when (canRecover && !DmDatabaseErrors.IsDeadlock(ex))
+        {
+            // A deadlock is not the database refusing the change: it propagates, for the transaction to be run again.
+            // Nor can the caller carry on in a transaction that the database has ended, so that error propagates too.
+            if (tx is not null && !await IsTransactionOpenAsync(db, tx, cancellationToken).ConfigureAwait(false))
+            {
+                throw;
+            }
+
+            await RunAsync(savepoint?.Rollback).ConfigureAwait(false);
+            return ex.Message.Split('\n')[0].Trim();
+        }
+
+        await RunAsync(savepoint?.Release).ConfigureAwait(false);
+        return null;
+    }
+
+    /// <summary>
+    /// Gets the changes to a table that the database is known to refuse.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="table">The table as it exists in the database.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The refusals.</returns>
+    public virtual Task<DmChangeRefusals> GetChangeRefusalsAsync(
+        IDbConnection db,
+        DmTable table,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(DmChangeRefusals.None);
+
+    /// <summary>
+    /// Determines whether the database renames an element of this kind in place, without rebuilding the table or
+    /// replacing the element.
+    /// </summary>
+    /// <param name="elementType">The kind of element.</param>
+    /// <returns><c>true</c> if the database renames it in place; otherwise, <c>false</c>.</returns>
+    public virtual bool CanRenameInPlace(DmSchemaElementType elementType) => false;
+
+    /// <summary>
+    /// Gets how the database writes a length in a column type.
+    /// </summary>
+    /// <param name="sqlType">The column type, such as <c>varchar(50)</c>.</param>
+    /// <param name="length">The new length.</param>
+    /// <returns>The text to put between the parentheses.</returns>
+    public virtual string GetLengthArgument(string sqlType, int length) => length.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Determines whether a transaction can still be committed after a statement failed in it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the transaction is still open; otherwise, <c>false</c>.</returns>
+    protected virtual Task<bool> IsTransactionOpenAsync(
+        IDbConnection db,
+        IDbTransaction tx,
+        CancellationToken cancellationToken
+    ) => Task.FromResult(true);
+}

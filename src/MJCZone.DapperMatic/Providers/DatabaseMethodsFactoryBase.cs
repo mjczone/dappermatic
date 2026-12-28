@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data;
+using System.Data.Common;
 using MJCZone.DapperMatic.Interfaces;
 
 namespace MJCZone.DapperMatic.Providers;
@@ -38,6 +39,13 @@ public abstract class DatabaseMethodsFactoryBase : IDatabaseMethodsFactory
     /// <param name="db">The database connection.</param>
     /// <returns><c>true</c> if the connection is supported; otherwise, <c>false</c>.</returns>
     public abstract bool SupportsConnection(IDbConnection db);
+
+    /// <summary>
+    /// Classifies an error thrown by one of the provider's drivers.
+    /// </summary>
+    /// <param name="error">The error.</param>
+    /// <returns>The kind of error, or null when the error is not from one of the provider's drivers.</returns>
+    public virtual DmDatabaseErrorKind? ClassifyError(DbException error) => null;
 
     /// <summary>
     /// Creates the core database methods.

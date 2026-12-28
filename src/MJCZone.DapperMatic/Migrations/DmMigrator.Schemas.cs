@@ -39,6 +39,7 @@ public sealed partial class DmMigrator
     )
     {
         ArgumentNullException.ThrowIfNull(connectionFactory);
+        RefuseHooksForUnregisteredModels();
         ArgumentNullException.ThrowIfNull(schemas);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxParallelism, 1);
         List<string> listed = [.. schemas.Distinct(StringComparer.OrdinalIgnoreCase)];
@@ -65,12 +66,12 @@ public sealed partial class DmMigrator
         var outcomes = new List<DmSchemaMigrationOutcome>();
         if (shared.Count > 0 || sharedListed)
         {
-            List<DmTable> tables =
+            List<(DmTable Copy, DmTable Model)> tables =
             [
-                .. shared.Select(t => sharedSchema is null ? t : InSchema(t, sharedSchema)),
-                .. sharedListed ? perSchema.Select(t => InSchema(t, sharedSchema!)) : [],
+                .. shared.Select(t => (sharedSchema is null ? t : InSchema(t, sharedSchema), t)),
+                .. sharedListed ? perSchema.Select(t => (InSchema(t, sharedSchema!), t)) : [],
             ];
-            outcomes.Add(await RunAsync(sharedSchema ?? Options.SchemaName, tables, isShared: true, cancellationToken).ConfigureAwait(false));
+            outcomes.Add(await RunSchemaAsync(sharedSchema ?? Options.SchemaName, tables, isShared: true, cancellationToken).ConfigureAwait(false));
         }
 
         var others = listed.Where(s => !sharedListed || !Same(s, sharedSchema!)).ToList();
@@ -80,25 +81,27 @@ public sealed partial class DmMigrator
                 Enumerable.Range(0, others.Count),
                 new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken },
                 async (i, token) =>
-                    results[i] = await RunAsync(others[i], [.. perSchema.Select(t => InSchema(t, others[i]))], isShared: false, token)
+                    results[i] = await RunSchemaAsync(others[i], [.. perSchema.Select(t => (InSchema(t, others[i]), t))], isShared: false, token)
                         .ConfigureAwait(false)
             )
             .ConfigureAwait(false);
         outcomes.AddRange(results);
         return new DmSchemaMigrationResult { Schemas = outcomes };
 
-        async Task<DmSchemaMigrationOutcome> RunAsync(string? schema, List<DmTable> tables, bool isShared, CancellationToken token)
+        async Task<DmSchemaMigrationOutcome> RunSchemaAsync(string? schema, List<(DmTable Copy, DmTable Model)> tables, bool isShared, CancellationToken token)
         {
             try
             {
                 using var db = connectionFactory();
                 var migrator = new DmMigrator(Options.ForSchema(schema));
-                foreach (var table in tables)
+                migrator._hooks.AddRange(_hooks);
+                foreach (var (copy, model) in tables)
                 {
-                    migrator.AddTable(table);
+                    var origin = _origins[model];
+                    migrator.Register(copy, origin.ModelType, origin.Source);
                 }
 
-                var result = await migrator.MigrateAsync(db, force, token).ConfigureAwait(false);
+                var result = await migrator.RunAsync(db, force, token).ConfigureAwait(false);
                 return new DmSchemaMigrationOutcome { SchemaName = schema, IsShared = isShared, Result = result };
             }
             catch (Exception exception) when (exception is not OperationCanceledException)

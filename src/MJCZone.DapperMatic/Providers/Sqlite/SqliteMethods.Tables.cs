@@ -417,8 +417,34 @@ public partial class SqliteMethods
             shouldCommit = true;
         }
 
+        // In the caller's transaction, a failure part-way must not leave the table half rebuilt for the caller to commit.
+        if (!shouldCommit)
+        {
+            await ExecuteAsync(db, "SAVEPOINT dm_rebuild", tx: innerTx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         try
         {
+            // SQLite deletes a table's triggers with the table, so they are created again once it is rebuilt.
+            var triggers = await QueryAsync<string>(
+                    db,
+                    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = @tableName COLLATE NOCASE ORDER BY rowid",
+                    new { tableName },
+                    tx: innerTx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            // SQLite creates a trigger that uses a missing column without complaint, and then every write that fires
+            // it fails. A trigger that did not work before the change is not this change's doing.
+            var checkTriggers =
+                triggers.Count > 0
+                && existingTable.Columns.Any(c =>
+                    !updatedTable.Columns.Any(u => u.ColumnName.Equals(c.ColumnName, StringComparison.OrdinalIgnoreCase))
+                )
+                && await FindTriggerErrorAsync(db, existingTable, innerTx, cancellationToken).ConfigureAwait(false) is null;
+
             // create a temporary table from the existing table's data
             await ExecuteAsync(
                     db,
@@ -459,6 +485,25 @@ public partial class SqliteMethods
                         .ConfigureAwait(false);
                 }
 
+                // after the rows are copied back, so that copying them does not fire the triggers
+                foreach (var trigger in triggers)
+                {
+                    await ExecuteAsync(db, trigger, tx: innerTx, cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
+
+                if (
+                    checkTriggers
+                    && await FindTriggerErrorAsync(db, updatedTable, innerTx, cancellationToken).ConfigureAwait(false)
+                        is { } triggerError
+                )
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot change table '{tableName}', because one of its triggers would stop working: {triggerError.Message} "
+                            + "Drop or change the trigger first.",
+                        triggerError
+                    );
+                }
+
                 // drop the temp table
                 await ExecuteAsync(db, $"DROP TABLE {GetQuotedIdentifier(tempTableName)}", tx: innerTx, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
@@ -476,9 +521,29 @@ public partial class SqliteMethods
                     }
                 }
             }
+
+            if (!shouldCommit)
+            {
+                await ExecuteAsync(db, "RELEASE dm_rebuild", tx: innerTx, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
         catch
         {
+            if (!shouldCommit)
+            {
+                try
+                {
+                    await ExecuteAsync(db, "ROLLBACK TO dm_rebuild; RELEASE dm_rebuild", tx: innerTx, cancellationToken: CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (DbException)
+                {
+                    // SQLite ends the whole transaction on some errors, such as a full disk. The first error is the one
+                    // worth reporting.
+                }
+            }
+
             // rollback only if we created the transaction
             if (shouldCommit && innerTx != null)
             {
@@ -516,6 +581,43 @@ public partial class SqliteMethods
                     cancellationToken: cancellationToken
                 )
                 .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Finds out whether any trigger on a table fails to compile, without running it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="table">The table.</param>
+    /// <param name="tx">The transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>SQLite's error, or null when every trigger compiles.</returns>
+    /// <remarks>EXPLAIN compiles a statement together with the triggers it fires, and changes nothing.</remarks>
+    private async Task<DbException?> FindTriggerErrorAsync(
+        IDbConnection db,
+        DmTable table,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var name = GetQuotedIdentifier(table.TableName);
+        var assignments = string.Join(
+            ", ",
+            table.Columns.Select(c => $"{GetQuotedIdentifier(c.ColumnName)} = {GetQuotedIdentifier(c.ColumnName)}")
+        );
+
+        try
+        {
+            foreach (var statement in new[] { $"INSERT INTO {name} DEFAULT VALUES", $"UPDATE {name} SET {assignments}", $"DELETE FROM {name}" })
+            {
+                await ExecuteAsync(db, $"EXPLAIN {statement}", tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            return null;
+        }
+        catch (DbException exception)
+        {
+            return exception;
         }
     }
 }

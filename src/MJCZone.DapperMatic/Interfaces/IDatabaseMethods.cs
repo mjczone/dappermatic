@@ -16,7 +16,9 @@ public interface IDatabaseMethods
         IDatabaseUniqueConstraintMethods,
         IDatabaseForeignKeyConstraintMethods,
         IDatabaseSchemaMethods,
-        IDatabaseViewMethods
+        IDatabaseViewMethods,
+        IDatabaseMigrationMethods,
+        IDatabaseSessionMethods
 {
     /// <summary>
     /// Gets the type of the database provider.

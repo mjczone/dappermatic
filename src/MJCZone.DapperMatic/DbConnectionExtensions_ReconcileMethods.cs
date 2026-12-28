@@ -176,8 +176,32 @@ public static partial class DbConnectionExtensions
             };
         }
 
+        // Asked for only when the plan can hold a rename or an alteration, since it costs queries.
+        var refusals =
+            applySafeAlterations || renames.Count > 0 || table.Columns.Any(c => c.PreviousNames.Count > 0)
+                ? await Database(db).GetChangeRefusalsAsync(db, actual, tx, cancellationToken).ConfigureAwait(false)
+                : DmChangeRefusals.None;
+
+        if (renames.Count > 0 && refusals.ForTableRename() is { } reason)
+        {
+            return new DmTableReconciliationPlan
+            {
+                SchemaName = table.SchemaName,
+                TableName = table.TableName,
+                Elements = elements,
+                Blocked =
+                [
+                    new DmSchemaAddition(
+                        DmSchemaElementType.Table,
+                        table.TableName,
+                        $"it cannot be renamed from '{actual.TableName}': {reason}"
+                    ),
+                ],
+            };
+        }
+
         actual.TableName = table.TableName;
-        ResolveRenames(table, actual, elements, db.GetDbProviderType(), renames, blocked, doNotAdd);
+        ResolveRenames(table, actual, elements, Database(db), refusals, renames, blocked, doNotAdd);
 
         // Check constraints the server cannot hold are blocked up front rather than planned. The provider
         // declines to create them (MySQL before 8.0.16 has none), so planning them would report the same
@@ -193,7 +217,8 @@ public static partial class DbConnectionExtensions
             elements,
             applySafeAlterations,
             supportsCheckConstraints,
-            db.GetDbProviderType(),
+            Database(db),
+            refusals,
             renames,
             drift,
             blocked,
@@ -535,41 +560,6 @@ public static partial class DbConnectionExtensions
     }
 
     /// <summary>
-    /// Tells whether an error, or one it wraps, is a deadlock as its provider reports it: SQL Server 1205 and MySQL
-    /// 1213 as the error's number (both drivers of each have the property), PostgreSQL as SQLSTATE 40P01, or 40001
-    /// when it is serialization that failed.
-    /// </summary>
-    /// <param name="db">The connection the error came from.</param>
-    /// <param name="exception">The error.</param>
-    /// <returns>True for a deadlock, which running the transaction again may get past.</returns>
-    internal static bool IsDeadlock(IDbConnection db, Exception exception)
-    {
-        for (var inner = exception; inner is not null; inner = inner.InnerException)
-        {
-            if (inner is not DbException error)
-            {
-                continue;
-            }
-
-            var number = error.GetType().GetProperty("Number")?.GetValue(error);
-            var deadlocked = db.GetDbProviderType() switch
-            {
-                DbProviderType.SqlServer => number is 1205,
-                DbProviderType.MySql => number is 1213,
-                DbProviderType.PostgreSql => error.SqlState is "40P01" or "40001",
-                _ => false,
-            };
-
-            if (deadlocked)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
     /// Makes one planned rename.
     /// </summary>
     /// <param name="db">The database connection.</param>
@@ -653,125 +643,30 @@ public static partial class DbConnectionExtensions
     /// column a view depends on, and SQL Server will not resize an indexed decimal column. Those are reported
     /// as blocked, like any other element the database will not take, rather than failing the whole run.
     /// </para>
-    /// <para>
-    /// A failed statement can leave a transaction unusable -- PostgreSQL aborts it outright -- so inside a
-    /// transaction the attempt runs under a savepoint and is rolled back to it on refusal. Savepoints are
-    /// issued as SQL rather than through <see cref="DbTransaction"/>, which older drivers such as
-    /// System.Data.SqlClient do not implement. MySQL needs none: its DDL commits implicitly and a failed
-    /// statement leaves nothing behind. For a provider without a known savepoint statement the error is not
-    /// caught inside a transaction, because the transaction may not survive it.
-    /// </para>
     /// </remarks>
-    private static async Task<string?> TryAlterColumnAsync(
+    private static Task<string?> TryAlterColumnAsync(
         IDbConnection db,
         DmTable table,
         DmColumnAlteration alteration,
         IDbTransaction? tx,
         CancellationToken cancellationToken
-    )
-    {
-        var (save, rollback, release) = tx is null
-            ? (null, null, null)
-            : db.GetDbProviderType() switch
-            {
-                DbProviderType.SqlServer => (
-                    "SAVE TRANSACTION dm_reconcile_alter",
-                    "ROLLBACK TRANSACTION dm_reconcile_alter",
-                    (string?)null
-                ),
-                DbProviderType.PostgreSql => (
-                    "SAVEPOINT dm_reconcile_alter",
-                    "ROLLBACK TO SAVEPOINT dm_reconcile_alter",
-                    "RELEASE SAVEPOINT dm_reconcile_alter"
-                ),
-                DbProviderType.Sqlite => (
-                    "SAVEPOINT dm_reconcile_alter",
-                    "ROLLBACK TO dm_reconcile_alter",
-                    "RELEASE dm_reconcile_alter"
-                ),
-                _ => ((string?)null, (string?)null, (string?)null),
-            };
-
-        var canRecover = tx is null || save is not null || db.GetDbProviderType() == DbProviderType.MySql;
-
-        async Task RunAsync(string? sql)
-        {
-            if (sql is not null)
-            {
-                await db.ExecuteAsync(new CommandDefinition(sql, transaction: tx, cancellationToken: cancellationToken))
-                    .ConfigureAwait(false);
-            }
-        }
-
-        await RunAsync(save).ConfigureAwait(false);
-
-        try
-        {
-            await db.AlterColumnIfExistsAsync(
-                    table.SchemaName,
-                    table.TableName,
-                    alteration.ColumnName,
-                    alteration.SqlType,
-                    alteration.IsNullable,
-                    tx,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-        catch (DbException ex) when (canRecover && !IsDeadlock(db, ex))
-        {
-            // A deadlock is not the database refusing the change: it propagates, for the transaction to be run again.
-            //
-            // SQL Server ends the whole transaction on some ALTER COLUMN refusals. Reporting the column as
-            // blocked would then let the caller carry on in a transaction that no longer exists, so the
-            // original error is rethrown instead.
-            if (!await IsTransactionStillOpenAsync(db, tx, cancellationToken).ConfigureAwait(false))
-            {
-                throw;
-            }
-
-            await RunAsync(rollback).ConfigureAwait(false);
-            return ex.Message.Split('\n')[0].Trim();
-        }
-
-        await RunAsync(release).ConfigureAwait(false);
-        return null;
-    }
-
-    /// <summary>
-    /// Returns whether the caller's transaction survived a failed statement.
-    /// </summary>
-    /// <param name="db">The database connection.</param>
-    /// <param name="tx">The caller's transaction, or null.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>True when there is no transaction, or it can still be committed.</returns>
-    /// <remarks>
-    /// Only SQL Server ends a transaction on its own here. A transaction it has ended can no longer even run a
-    /// query, so a failure to ask counts as closed.
-    /// </remarks>
-    private static async Task<bool> IsTransactionStillOpenAsync(
-        IDbConnection db,
-        IDbTransaction? tx,
-        CancellationToken cancellationToken
-    )
-    {
-        if (tx is null || db.GetDbProviderType() != DbProviderType.SqlServer)
-        {
-            return true;
-        }
-
-        try
-        {
-            return await db.ExecuteScalarAsync<int>(
-                    new CommandDefinition("SELECT XACT_STATE()", transaction: tx, cancellationToken: cancellationToken)
-                )
-                .ConfigureAwait(false) == 1;
-        }
-        catch (Exception ex) when (ex is DbException or InvalidOperationException)
-        {
-            return false;
-        }
-    }
+    ) =>
+        Database(db)
+            .TryChangeAsync(
+                db,
+                () =>
+                    db.AlterColumnIfExistsAsync(
+                        table.SchemaName,
+                        table.TableName,
+                        alteration.ColumnName,
+                        alteration.SqlType,
+                        alteration.IsNullable,
+                        tx,
+                        cancellationToken
+                    ),
+                tx,
+                cancellationToken
+            );
 
     /// <summary>
     /// Returns the column to add, minus the column-level constraints this plan creates separately under

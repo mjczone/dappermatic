@@ -35,6 +35,41 @@ public class DmMigratorTests
         Assert.Equal(["migrator_scan_owner", "migrator_scan_target"], migrator.Tables.Select(t => t.TableName).ToArray());
     }
 
+    [Fact]
+    public async Task A_hook_for_a_model_that_is_not_registered_is_refused()
+    {
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        var migrator = new DmMigrator().AddTable<MigratorScanOwner>().BeforeChanges<MigratorScanTarget>(_ => Task.CompletedTask);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => migrator.MigrateAsync(db));
+        Assert.Contains(nameof(MigratorScanTarget), error.Message);
+    }
+
+    [Fact]
+    public async Task A_hook_for_a_model_runs_for_its_table_only()
+    {
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        var calls = new List<string>();
+
+        // The second is registered as the model its class gives, rather than as the class.
+        var migrator = new DmMigrator()
+            .AddTable<MigratorScanOwner>()
+            .AddTable(DmTableFactory.GetTable(typeof(MigratorScanTarget)))
+            .BeforeChanges<MigratorScanTarget>(hook =>
+            {
+                calls.Add($"{hook.TableName} {hook.ModelType!.Name}");
+                return Task.CompletedTask;
+            })
+            .AfterChanges<MigratorScanOwner>(hook =>
+            {
+                calls.Add($"{hook.TableName} {hook.ModelType!.Name}");
+                return Task.CompletedTask;
+            });
+
+        await migrator.MigrateAsync(db);
+        Assert.Equal(["migrator_scan_target MigratorScanTarget", "migrator_scan_owner MigratorScanOwner"], calls);
+    }
+
     /// <summary>
     /// The first half of a run adds everything but foreign keys, from a copy of the model. The model itself is
     /// cached by <see cref="DmTableFactory"/> and shared process-wide, so it must come out untouched.
