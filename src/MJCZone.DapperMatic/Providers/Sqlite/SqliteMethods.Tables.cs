@@ -48,11 +48,7 @@ public partial class SqliteMethods
         var tables = new List<DmTable>();
         foreach (var result in results)
         {
-            var table = SqliteSqlParser.ParseCreateTableStatement(result.table_sql, ProviderTypeMap);
-            if (table == null)
-            {
-                continue;
-            }
+            var table = SqliteSqlParser.ParseCreateTableStatement(result.table_sql, GetDotnetTypeOfStoredColumn);
 
             foreach (var column in table.Columns)
             {
@@ -140,30 +136,28 @@ public partial class SqliteMethods
 
         (_, tableName, _) = NormalizeNames(schemaName, tableName);
 
-        // in SQLite, you could either delete all the records and reset the index (this could take a while if it's a big table)
-        // - DELETE FROM table_name;
-        // - DELETE FROM sqlite_sequence WHERE name = 'table_name';
-
-        // or just drop the table (this is faster) and recreate it
-        var createTableSql = await ExecuteScalarAsync<string>(
+        // Deleting all rows can take a while and fires triggers, so the table is dropped and created again. SQLite drops
+        // its indexes and triggers with it, so they are created again too.
+        return await InTransactionAsync(
                 db,
-                "select sql FROM sqlite_master WHERE type = 'table' AND name = @tableName",
-                new { tableName },
-                tx: tx,
+                tx,
+                async own =>
+                {
+                    var statements = await GetTableStatementsAsync(db, tableName, own, cancellationToken)
+                        .ConfigureAwait(false);
+                    await DropTableIfExistsAsync(db, schemaName, tableName, own, cancellationToken)
+                        .ConfigureAwait(false);
+                    foreach (var (_, sql) in statements)
+                    {
+                        await ExecuteAsync(db, sql, tx: own, cancellationToken: cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+
+                    return true;
+                },
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
-
-        if (string.IsNullOrWhiteSpace(createTableSql))
-        {
-            return false;
-        }
-
-        await DropTableIfExistsAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
-
-        await ExecuteAsync(db, createTableSql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        return true;
     }
 
     /// <summary>
@@ -200,6 +194,7 @@ public partial class SqliteMethods
                                 pragma_index_list(m.name) AS il,
                                 pragma_index_xinfo(il.name) AS ii
                             WHERE m.type='table'
+                                and ii.key = 1
                                 and ii.name IS NOT NULL
                                 AND il.origin = 'c'
                                 {(
@@ -257,18 +252,20 @@ public partial class SqliteMethods
     /// <param name="schemaName">The schema name.</param>
     /// <param name="tableName">The table name.</param>
     /// <param name="validateTable">The validate table function.</param>
-    /// <param name="updateTable">The update table function.</param>
+    /// <param name="change">Changes the definition of the table.</param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="newIndexes">The indexes to create after the change, besides those of the existing table.</param>
     /// <returns>True if the table was altered, otherwise false.</returns>
     private async Task<bool> AlterTableUsingRecreateTableStrategyAsync(
         IDbConnection db,
         string? schemaName,
         string tableName,
         Func<DmTable, bool>? validateTable,
-        Func<DmTable, DmTable> updateTable,
+        Action<DmTable, SqliteTableDefinition> change,
         IDbTransaction? tx,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        List<DmIndex>? newIndexes = null
     )
     {
         var table = await GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
@@ -283,38 +280,63 @@ public partial class SqliteMethods
             return false;
         }
 
-        // create a temporary table with the updated schema
-        var tmpTable = new DmTable(
-            table.SchemaName,
-            table.TableName,
-            [.. table.Columns],
-            table.PrimaryKeyConstraint,
-            [.. table.CheckConstraints],
-            [.. table.DefaultConstraints],
-            [.. table.UniqueConstraints],
-            [.. table.ForeignKeyConstraints],
-            [.. table.Indexes]
-        );
-        var newTable = updateTable(tmpTable);
+        var statements = await GetTableStatementsAsync(db, table.TableName, tx, cancellationToken)
+            .ConfigureAwait(false);
+        var existing = SqliteTableDefinition.Parse(statements[0].Sql);
+        if (existing.IsVirtual)
+        {
+            throw new NotSupportedException($"DapperMatic cannot change the SQLite virtual table '{tableName}'.");
+        }
 
-        await AlterTableUsingRecreateTableStrategyAsync(db, table, newTable, tx, cancellationToken)
+        var updated = SqliteTableDefinition.Parse(statements[0].Sql);
+        change(table, updated);
+
+        await AlterTableUsingRecreateTableStrategyAsync(db, existing, updated, newIndexes, tx, cancellationToken)
             .ConfigureAwait(false);
 
         return true;
     }
 
     /// <summary>
+    /// Gets the statements that created a table, its indexes and its triggers, in this order.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="tx">The transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The type of each object, as SQLite calls it, and its statement.</returns>
+    private async Task<List<(string Type, string Sql)>> GetTableStatementsAsync(
+        IDbConnection db,
+        string tableName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var (sql, parameters) = SqlGetTableStatements(tableName);
+        return await QueryAsync<(string Type, string Sql)>(
+                db,
+                sql,
+                parameters,
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Alters the table using recreate table strategy asynchronously.
     /// </summary>
     /// <param name="db">The database connection.</param>
-    /// <param name="existingTable">The existing table.</param>
-    /// <param name="updatedTable">The updated table.</param>
+    /// <param name="existingTable">The definition of the existing table.</param>
+    /// <param name="updatedTable">The changed definition.</param>
+    /// <param name="newIndexes">The indexes to create after the change, besides those of the existing table.</param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     private async Task AlterTableUsingRecreateTableStrategyAsync(
         IDbConnection db,
-        DmTable existingTable,
-        DmTable updatedTable,
+        SqliteTableDefinition existingTable,
+        SqliteTableDefinition updatedTable,
+        List<DmIndex>? newIndexes,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     )
@@ -336,16 +358,6 @@ public partial class SqliteMethods
                 db.Open();
             }
         }
-
-        // get the create index sql statements for the existing table
-        // var createIndexStatements = await GetCreateIndexSqlStatementsForTable(
-        //         db,
-        //         schemaName,
-        //         tableName,
-        //         tx,
-        //         cancellationToken
-        //     )
-        //     .ConfigureAwait(false);
 
         // Remember the connection's setting so it is restored as it was, rather than forced on.
         var foreignKeysWereOn =
@@ -426,24 +438,34 @@ public partial class SqliteMethods
 
         try
         {
-            // SQLite deletes a table's triggers with the table, so they are created again once it is rebuilt.
-            var triggers = await QueryAsync<string>(
-                    db,
-                    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = @tableName COLLATE NOCASE ORDER BY rowid",
-                    new { tableName },
-                    tx: innerTx,
-                    cancellationToken: cancellationToken
-                )
+            // SQLite deletes a table's indexes and triggers with the table, so they are created again once it is rebuilt.
+            var statements = await GetTableStatementsAsync(db, tableName, innerTx, cancellationToken)
                 .ConfigureAwait(false);
+            var indexes = statements.Where(o => o.Type == "index").Select(o => o.Sql).ToList();
+            var triggers = statements.Where(o => o.Type == "trigger").Select(o => o.Sql).ToList();
 
             // SQLite creates a trigger that uses a missing column without complaint, and then every write that fires
             // it fails. A trigger that did not work before the change is not this change's doing.
             var checkTriggers =
                 triggers.Count > 0
-                && existingTable.Columns.Any(c =>
-                    !updatedTable.Columns.Any(u => u.ColumnName.Equals(c.ColumnName, StringComparison.OrdinalIgnoreCase))
-                )
-                && await FindTriggerErrorAsync(db, existingTable, innerTx, cancellationToken).ConfigureAwait(false) is null;
+                && existingTable.ColumnNames.Except(updatedTable.ColumnNames, StringComparer.OrdinalIgnoreCase).Any()
+                && await FindTriggerErrorAsync(db, existingTable, innerTx, cancellationToken).ConfigureAwait(false)
+                    is null;
+
+            // SQLite forgets this with the table, and would give the number of a deleted row to a new one
+            long? lastAutoIncrement = null;
+            if (existingTable.HasAutoIncrement && updatedTable.HasAutoIncrement)
+            {
+                var (sql, parameters) = SqlGetLastAutoIncrement(tableName);
+                lastAutoIncrement = await ExecuteScalarAsync<long?>(
+                        db,
+                        sql,
+                        parameters,
+                        tx: innerTx,
+                        cancellationToken: cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
 
             // create a temporary table from the existing table's data
             await ExecuteAsync(
@@ -458,66 +480,76 @@ public partial class SqliteMethods
             await ExecuteAsync(db, SqlDropStoredTable(tableName), tx: innerTx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
 
-            var created = await CreateTableIfNotExistsAsync(db, updatedTable, innerTx, cancellationToken)
+            await ExecuteAsync(db, updatedTable.ToSql(), tx: innerTx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
 
-            if (created)
+            // copy the rows of the columns that exist in both tables; SQLite computes the generated columns
+            var columnNamesInBothTables = existingTable
+                .ColumnNames.Intersect(updatedTable.WritableColumnNames, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (columnNamesInBothTables.Length > 0)
             {
-                // populate the new table with the data from the old table
-                var previousColumnNames = existingTable.Columns.Select(c => c.ColumnName);
-
-                // make sure to only copy columns that exist in both tables
-                var columnNamesInBothTables = previousColumnNames
-                    .Where(c =>
-                        updatedTable.Columns.Any(x => x.ColumnName.Equals(c, StringComparison.OrdinalIgnoreCase))
+                await ExecuteAsync(
+                        db,
+                        SqlCopyRows(tempTableName, tableName, columnNamesInBothTables),
+                        tx: innerTx,
+                        cancellationToken: cancellationToken
                     )
-                    .ToArray();
-
-                if (columnNamesInBothTables.Length > 0)
-                {
-                    await ExecuteAsync(
-                            db,
-                            SqlCopyRows(tempTableName, updatedTable.TableName, columnNamesInBothTables),
-                            tx: innerTx,
-                            cancellationToken: cancellationToken
-                        )
-                        .ConfigureAwait(false);
-                }
-
-                // after the rows are copied back, so that copying them does not fire the triggers
-                foreach (var trigger in triggers)
-                {
-                    await ExecuteAsync(db, trigger, tx: innerTx, cancellationToken: cancellationToken).ConfigureAwait(false);
-                }
-
-                if (
-                    checkTriggers
-                    && await FindTriggerErrorAsync(db, updatedTable, innerTx, cancellationToken).ConfigureAwait(false)
-                        is { } triggerError
-                )
-                {
-                    throw new InvalidOperationException(
-                        $"Cannot change table '{tableName}', because one of its triggers would stop working: {triggerError.Message} "
-                            + "Drop or change the trigger first.",
-                        triggerError
-                    );
-                }
-
-                // drop the temp table
-                await ExecuteAsync(db, SqlDropStoredTable(tempTableName), tx: innerTx, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
+            }
 
-                // commit the transaction only if we created it
-                if (shouldCommit)
+            if (lastAutoIncrement is { } last)
+            {
+                var (sql, parameters) = SqlSetLastAutoIncrement(tableName, last);
+                await ExecuteAsync(db, sql, parameters, tx: innerTx, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            foreach (var index in indexes)
+            {
+                await ExecuteAsync(db, index, tx: innerTx, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var index in newIndexes ?? [])
+            {
+                await CreateIndexIfNotExistsAsync(db, index, innerTx, cancellationToken).ConfigureAwait(false);
+            }
+
+            // after the rows are copied back, so that copying them does not fire the triggers
+            foreach (var trigger in triggers)
+            {
+                await ExecuteAsync(db, trigger, tx: innerTx, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (
+                checkTriggers
+                && await FindTriggerErrorAsync(db, updatedTable, innerTx, cancellationToken).ConfigureAwait(false)
+                    is { } triggerError
+            )
+            {
+                throw new InvalidOperationException(
+                    $"Cannot change table '{tableName}', because one of its triggers would stop working: {triggerError.Message} "
+                        + "Drop or change the trigger first.",
+                    triggerError
+                );
+            }
+
+            // drop the temp table
+            await ExecuteAsync(db, SqlDropStoredTable(tempTableName), tx: innerTx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+
+            // commit the transaction only if we created it
+            if (shouldCommit)
+            {
+                if (innerTx is DbTransaction dbTransaction)
                 {
-                    if (innerTx is DbTransaction dbTransaction)
-                    {
-                        await dbTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        innerTx.Commit();
-                    }
+                    await dbTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    innerTx.Commit();
                 }
             }
 
@@ -533,7 +565,12 @@ public partial class SqliteMethods
             {
                 try
                 {
-                    await ExecuteAsync(db, "ROLLBACK TO dm_rebuild; RELEASE dm_rebuild", tx: innerTx, cancellationToken: CancellationToken.None)
+                    await ExecuteAsync(
+                            db,
+                            "ROLLBACK TO dm_rebuild; RELEASE dm_rebuild",
+                            tx: innerTx,
+                            cancellationToken: CancellationToken.None
+                        )
                         .ConfigureAwait(false);
                 }
                 catch (DbException)
@@ -587,29 +624,22 @@ public partial class SqliteMethods
     /// Finds out whether any trigger on a table fails to compile, without running it.
     /// </summary>
     /// <param name="db">The database connection.</param>
-    /// <param name="table">The table.</param>
+    /// <param name="table">The definition of the table.</param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>SQLite's error, or null when every trigger compiles.</returns>
-    /// <remarks>EXPLAIN compiles a statement together with the triggers it fires, and changes nothing.</remarks>
     private async Task<DbException?> FindTriggerErrorAsync(
         IDbConnection db,
-        DmTable table,
+        SqliteTableDefinition table,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     )
     {
-        var name = GetQuotedIdentifier(table.TableName);
-        var assignments = string.Join(
-            ", ",
-            table.Columns.Select(c => $"{GetQuotedIdentifier(c.ColumnName)} = {GetQuotedIdentifier(c.ColumnName)}")
-        );
-
         try
         {
-            foreach (var statement in new[] { $"INSERT INTO {name} DEFAULT VALUES", $"UPDATE {name} SET {assignments}", $"DELETE FROM {name}" })
+            foreach (var statement in SqlCompileTriggers(table.TableName, table.WritableColumnNames))
             {
-                await ExecuteAsync(db, $"EXPLAIN {statement}", tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await ExecuteAsync(db, statement, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
             return null;

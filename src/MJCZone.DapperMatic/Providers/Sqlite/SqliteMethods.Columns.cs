@@ -33,6 +33,9 @@ public partial class SqliteMethods
 
         var (_, tableName, columnName) = NormalizeNames(column.SchemaName, column.TableName, column.ColumnName);
 
+        var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
+        var newIndexes = new List<DmIndex>();
+
         return await AlterTableUsingRecreateTableStrategyAsync(
                 db,
                 DefaultSchema,
@@ -41,13 +44,18 @@ public partial class SqliteMethods
                 {
                     return table.Columns.All(x => !x.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
                 },
-                table =>
+                (table, definition) =>
                 {
-                    table.Columns.Add(column);
-                    return table;
+                    var constraints = new DmTable(null, tableName)
+                    {
+                        PrimaryKeyConstraint = table.PrimaryKeyConstraint,
+                    };
+                    definition.AddColumn(SqlInlineColumnDefinition(table, column, constraints, dbVersion));
+                    newIndexes.AddRange(constraints.Indexes);
                 },
                 tx: tx,
-                cancellationToken: cancellationToken
+                cancellationToken: cancellationToken,
+                newIndexes: newIndexes
             )
             .ConfigureAwait(false);
     }
@@ -79,11 +87,7 @@ public partial class SqliteMethods
                 {
                     return table.Columns.Any(x => x.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
                 },
-                table =>
-                {
-                    table.Columns.RemoveAll(c => c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
-                    return table;
-                },
+                (_, definition) => definition.DropColumn(columnName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -124,16 +128,20 @@ public partial class SqliteMethods
                 schemaName,
                 tableName,
                 table => table.Columns.Any(c => c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase)),
-                table =>
+                (table, definition) =>
                 {
                     // The table was read from the database for this call, so its columns are this call's own
                     // and can be changed in place.
                     var column = table.Columns.First(c =>
                         c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase)
                     );
-                    column.SetProviderDataType(DbProviderType.Sqlite, sqlType.Trim());
                     column.IsNullable = isNullable;
-                    return table;
+                    definition.AlterColumn(
+                        columnName,
+                        sqlType.Trim(),
+                        isNullable,
+                        SqlInlineColumnNullable(column, sqlType).Trim()
+                    );
                 },
                 tx: tx,
                 cancellationToken: cancellationToken

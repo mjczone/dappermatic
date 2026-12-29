@@ -66,23 +66,23 @@ public partial class SqliteMethods
                         !x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
                     );
                 },
-                table =>
-                {
-                    table.ForeignKeyConstraints.Add(
-                        new DmForeignKeyConstraint(
-                            schemaName,
-                            tableName,
-                            constraintName,
-                            sourceColumns,
-                            referencedTableName,
-                            referencedColumns,
-                            onDelete,
-                            onUpdate,
-                            referencedSchemaName
+                (table, definition) =>
+                    definition.AddConstraint(
+                        SqlInlineForeignKeyTableConstraint(
+                            table,
+                            new DmForeignKeyConstraint(
+                                schemaName,
+                                tableName,
+                                constraintName,
+                                sourceColumns,
+                                referencedTableName,
+                                referencedColumns,
+                                onDelete,
+                                onUpdate,
+                                referencedSchemaName
+                            )
                         )
-                    );
-                    return table;
-                },
+                    ),
                 tx,
                 cancellationToken
             )
@@ -111,38 +111,7 @@ public partial class SqliteMethods
                         x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
                     );
                 },
-                table =>
-                {
-                    var foreignKey = table.ForeignKeyConstraints.FirstOrDefault(x =>
-                        x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
-                    );
-                    if (foreignKey is not null)
-                    {
-                        // remove the foreign key from the related column
-                        foreach (var column in foreignKey.SourceColumns)
-                        {
-                            var sc = table.Columns.FirstOrDefault(x =>
-                                x.ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase)
-                            );
-                            // ReSharper disable once InvertIf
-                            if (sc is not null)
-                            {
-                                sc.IsForeignKey = false;
-                                sc.ReferencedSchemaName = null;
-                                sc.ReferencedTableName = null;
-                                sc.ReferencedColumnName = null;
-                                sc.OnDelete = null;
-                                sc.OnUpdate = null;
-                            }
-                        }
-
-                        table.ForeignKeyConstraints.Remove(foreignKey);
-                    }
-                    table.ForeignKeyConstraints.RemoveAll(x =>
-                        x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
-                    );
-                    return table;
-                },
+                (_, definition) => definition.DropConstraint(SqliteClauseType.ForeignKey, constraintName),
                 tx,
                 cancellationToken
             )

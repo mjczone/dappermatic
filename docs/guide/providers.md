@@ -140,16 +140,17 @@ await connection.CreateTableIfNotExistsAsync(table);
 
 **How DapperMatic Handles SQLite Limitations:**
 
-SQLite's `ALTER TABLE` statement has significant restrictions - it cannot modify existing columns, drop columns, or change column types. DapperMatic automatically works around these limitations using a sophisticated "table recreation strategy":
+SQLite's `ALTER TABLE` can make only a few changes. For the others, DapperMatic recreates the table:
 
-1. **Automatic Detection**: When a column operation would fail in SQLite, DapperMatic detects this and switches to recreation mode
-2. **Data Preservation**: Creates a temporary table with existing data before making schema changes
-3. **Schema Recreation**: Drops and recreates the table with the new schema structure
-4. **Intelligent Data Migration**: Copies compatible data from the temporary table to the new table
-5. **Transaction Safety**: The entire process runs within a transaction for atomicity
-6. **Foreign Key Handling**: Turns off foreign key enforcement while it recreates the table, and then restores your setting
+1. It copies the rows to a temporary table.
+2. It drops the table and creates it again with the change.
+3. It copies the rows back, and creates the indexes and triggers again.
 
-This means operations like `DropColumnIfExistsAsync()`, `CreateColumnIfNotExistsAsync()`, and constraint modifications work seamlessly in SQLite, just like other providers - you don't need to worry about SQLite's native limitations.
+This happens in one transaction. DapperMatic turns off foreign keys during this work, and then restores your setting.
+
+DapperMatic changes only the part of the `CREATE TABLE` statement that you ask it to change. Everything else stays, such as generated columns, collations, `STRICT` and `WITHOUT ROWID`.
+
+You cannot drop a column that an index, a constraint of the table or a generated column uses. Drop that first. DapperMatic cannot recreate a virtual table, and throws a `NotSupportedException`.
 
 ::: warning Recreating a referenced table inside a transaction
 DapperMatic throws an `InvalidOperationException` if all of these are true:

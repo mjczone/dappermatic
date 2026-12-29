@@ -68,6 +68,28 @@ public partial class SqliteMethods
     }
 
     /// <summary>
+    /// Generates an SQL statement to get the statements that created a table, its indexes and its triggers, in this order.
+    /// </summary>
+    /// <param name="tableName">The table name.</param>
+    /// <returns>The SQL statement and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetTableStatements(string tableName)
+    {
+        const string sql = """
+            SELECT type, sql
+            FROM sqlite_master
+            WHERE
+                tbl_name = @tableName COLLATE NOCASE
+                AND type IN ('table', 'index', 'trigger')
+                AND sql IS NOT NULL
+            ORDER BY
+                CASE type WHEN 'table' THEN 1 WHEN 'index' THEN 2 ELSE 3 END,
+                rowid
+            """;
+
+        return (sql, new { tableName });
+    }
+
+    /// <summary>
     /// Generates an SQL statement to copy a table and its rows to a new temporary table.
     /// </summary>
     /// <param name="tableName">The table name.</param>
@@ -75,7 +97,7 @@ public partial class SqliteMethods
     /// <returns>The SQL statement.</returns>
     protected virtual string SqlCopyToTemporaryTable(string tableName, string temporaryTableName)
     {
-        return $"CREATE TEMP TABLE {GetQuotedIdentifier(temporaryTableName)} AS SELECT * FROM {GetQuotedIdentifier(tableName)}";
+        return $"CREATE TEMP TABLE {QuoteStoredName(temporaryTableName)} AS SELECT * FROM {QuoteStoredName(tableName)}";
     }
 
     /// <summary>
@@ -87,8 +109,34 @@ public partial class SqliteMethods
     /// <returns>The SQL statement.</returns>
     protected virtual string SqlCopyRows(string fromTableName, string toTableName, IEnumerable<string> columnNames)
     {
-        var columns = string.Join(", ", columnNames.Select(GetQuotedIdentifier));
-        return $"INSERT INTO {QuoteName(toTableName)} ({columns}) SELECT {columns} FROM {GetQuotedIdentifier(fromTableName)}";
+        var columns = string.Join(", ", columnNames.Select(QuoteStoredName));
+        return $"INSERT INTO {QuoteStoredName(toTableName)} ({columns}) SELECT {columns} FROM {QuoteStoredName(fromTableName)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to get the last number that an AUTOINCREMENT column gave.
+    /// </summary>
+    /// <param name="tableName">The table name.</param>
+    /// <returns>The SQL statement and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetLastAutoIncrement(string tableName)
+    {
+        return ("SELECT seq FROM sqlite_sequence WHERE name = @tableName COLLATE NOCASE", new { tableName });
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to set the last number that an AUTOINCREMENT column gave.
+    /// </summary>
+    /// <param name="tableName">The table name, exactly as the database has it.</param>
+    /// <param name="last">The number.</param>
+    /// <returns>The SQL statement and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlSetLastAutoIncrement(string tableName, long last)
+    {
+        const string sql = """
+            DELETE FROM sqlite_sequence WHERE name = @tableName;
+            INSERT INTO sqlite_sequence (name, seq) VALUES (@tableName, @last);
+            """;
+
+        return (sql, new { tableName, last });
     }
 
     /// <summary>
@@ -98,7 +146,26 @@ public partial class SqliteMethods
     /// <returns>The SQL statement.</returns>
     protected virtual string SqlDropStoredTable(string tableName)
     {
-        return $"DROP TABLE {GetQuotedIdentifier(tableName)}";
+        return $"DROP TABLE {QuoteStoredName(tableName)}";
+    }
+
+    /// <summary>
+    /// Generates the SQL statements that compile every trigger of a table, and change nothing.
+    /// </summary>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnNames">The columns that can be written.</param>
+    /// <returns>The SQL statements.</returns>
+    /// <remarks>EXPLAIN compiles a statement together with the triggers it fires.</remarks>
+    protected virtual string[] SqlCompileTriggers(string tableName, IEnumerable<string> columnNames)
+    {
+        var name = QuoteStoredName(tableName);
+        var assignments = string.Join(", ", columnNames.Select(c => $"{QuoteStoredName(c)} = {QuoteStoredName(c)}"));
+        return
+        [
+            $"EXPLAIN INSERT INTO {name} DEFAULT VALUES",
+            $"EXPLAIN UPDATE {name} SET {assignments}",
+            $"EXPLAIN DELETE FROM {name}",
+        ];
     }
 
     #endregion // Table Strings
@@ -124,12 +191,10 @@ public partial class SqliteMethods
 
         defaultExpression = defaultExpression.Trim();
 
-        // SQLite requires parentheses around function calls in DEFAULT clauses
+        // SQLite requires parentheses around everything in a DEFAULT clause but a single value or a number with a sign
+        var tokens = SqliteToken.Split(defaultExpression);
         var addParentheses =
-            (defaultExpression.Contains(' ', StringComparison.OrdinalIgnoreCase) || IsFunctionCall(defaultExpression))
-            && !(defaultExpression.StartsWith('(') && defaultExpression.EndsWith(')'))
-            && !(defaultExpression.StartsWith('"') && defaultExpression.EndsWith('"'))
-            && !(defaultExpression.StartsWith('\'') && defaultExpression.EndsWith('\''));
+            tokens.Count > 2 || (tokens.Count == 2 && !(tokens[0].Text is "-" or "+" && !tokens[1].IsGroup));
 
         return $"DEFAULT {(addParentheses ? $"({defaultExpression})" : defaultExpression)}";
     }
@@ -145,6 +210,33 @@ public partial class SqliteMethods
     #endregion // Foreign Key Constraint Strings
 
     #region Index Strings
+
+    /// <summary>
+    /// Generates an SQL statement to create an index again under another name. Everything else in its statement stays, also what a
+    /// <see cref="DmIndex"/> cannot express.
+    /// </summary>
+    /// <param name="createIndexSql">The statement that created the index, as SQLite stores it.</param>
+    /// <param name="newIndexName">The new name.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlCreateRenamedIndex(string createIndexSql, string newIndexName)
+    {
+        var tokens = SqliteToken.Split(createIndexSql);
+        var name = tokens[tokens.FindIndex(t => t.Is("INDEX")) + 1];
+        return $"{createIndexSql[..name.Start]}{QuoteName(newIndexName)}{createIndexSql[name.End..]}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to get the statement that created an index.
+    /// </summary>
+    /// <param name="indexName">The index name.</param>
+    /// <returns>The SQL statement and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetIndexStatement(string indexName)
+    {
+        return (
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = @indexName COLLATE NOCASE",
+            new { indexName }
+        );
+    }
 
     /// <inheritdoc/>
     protected override string SqlDropIndex(string? schemaName, string tableName, string indexName)
