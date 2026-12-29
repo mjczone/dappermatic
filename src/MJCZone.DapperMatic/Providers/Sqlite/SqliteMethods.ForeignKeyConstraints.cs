@@ -16,6 +16,7 @@ public partial class SqliteMethods
         DmOrderedColumn[] referencedColumns,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
         DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
+        string? referencedSchemaName = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -76,7 +77,8 @@ public partial class SqliteMethods
                             referencedTableName,
                             referencedColumns,
                             onDelete,
-                            onUpdate
+                            onUpdate,
+                            referencedSchemaName
                         )
                     );
                     return table;
@@ -126,6 +128,7 @@ public partial class SqliteMethods
                             if (sc is not null)
                             {
                                 sc.IsForeignKey = false;
+                                sc.ReferencedSchemaName = null;
                                 sc.ReferencedTableName = null;
                                 sc.ReferencedColumnName = null;
                                 sc.OnDelete = null;

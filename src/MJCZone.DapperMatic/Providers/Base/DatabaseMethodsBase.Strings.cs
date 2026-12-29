@@ -318,7 +318,7 @@ public abstract partial class DatabaseMethodsBase
                 NormalizeName(column.ReferencedColumnName)
             );
             var fkInlineSql = SqlInlineForeignKeyColumnConstraint(
-                schemaName,
+                column.ReferencedSchemaName ?? schemaName,
                 fkConstraintName,
                 column.ReferencedTableName,
                 new DmOrderedColumn(column.ReferencedColumnName),
@@ -343,7 +343,8 @@ public abstract partial class DatabaseMethodsBase
                         column.ReferencedTableName,
                         [new DmOrderedColumn(column.ReferencedColumnName)],
                         column.OnDelete ?? DmForeignKeyAction.NoAction,
-                        column.OnUpdate ?? DmForeignKeyAction.NoAction
+                        column.OnUpdate ?? DmForeignKeyAction.NoAction,
+                        column.ReferencedSchemaName
                     )
                 );
             }
@@ -601,7 +602,7 @@ public abstract partial class DatabaseMethodsBase
     /// <summary>
     /// Generates a string representing a FOREIGN KEY constraint clause.
     /// </summary>
-    /// <param name="schemaName">The name of the schema containing the referenced table, if not in the same schema as the current table.</param>
+    /// <param name="schemaName">The name of the schema containing the referenced table.</param>
     /// <param name="constraintName">The desired name for the FOREIGN KEY constraint. If null, no constraint name will be included.</param>
     /// <param name="referencedTableName">The name of the referenced (parent) table.</param>
     /// <param name="referencedColumn">The DmOrderedColumn object representing the referenced column in the parent table.</param>
@@ -722,7 +723,7 @@ public abstract partial class DatabaseMethodsBase
                 fk.SourceColumns.Select(c => QuoteName(c.ColumnName))
             )})
                                 REFERENCES {GetSchemaQualifiedIdentifierName(
-                table.SchemaName,
+                fk.ReferencedSchemaName ?? table.SchemaName,
                 fk.ReferencedTableName
             )} ({string.Join(", ", fk.ReferencedColumns.Select(c => QuoteName(c.ColumnName)))})
                                     ON DELETE {fk.OnDelete.ToSql()}
@@ -949,6 +950,7 @@ public abstract partial class DatabaseMethodsBase
     /// </param>
     /// <param name="onDelete">The action to take when a referenced row is deleted. Can be one of the DmForeignKeyAction enum values: Cascade, SetNull, NoAction, or SetDefault.</param>
     /// <param name="onUpdate">The action to take when a referenced row is updated. Can be one of the DmForeignKeyAction enum values: Cascade, SetNull, NoAction, or SetDefault.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <returns>A SQL statement that adds a new foreign key constraint with the given name, columns, referencing table, and actions to the specified table in its schema.</returns>
     protected virtual string SqlAlterTableAddForeignKeyConstraint(
         string? schemaName,
@@ -958,11 +960,15 @@ public abstract partial class DatabaseMethodsBase
         string referencedTableName,
         DmOrderedColumn[] referencedColumns,
         DmForeignKeyAction onDelete,
-        DmForeignKeyAction onUpdate
+        DmForeignKeyAction onUpdate,
+        string? referencedSchemaName = null
     )
     {
         var schemaQualifiedTableName = GetSchemaQualifiedIdentifierName(schemaName, tableName);
-        var schemaQualifiedReferencedTableName = GetSchemaQualifiedIdentifierName(schemaName, referencedTableName);
+        var schemaQualifiedReferencedTableName = GetSchemaQualifiedIdentifierName(
+            referencedSchemaName ?? schemaName,
+            referencedTableName
+        );
         var columnNames = columns.Select(c => QuoteName(c.ColumnName));
         var referencedColumnNames = referencedColumns.Select(c => QuoteName(c.ColumnName));
 

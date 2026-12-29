@@ -79,7 +79,15 @@ internal static class RenameHistory
                             .ToList()
                         : [];
 
-                entries.Add(new RenameHistoryEntry(supersedes, at, renames));
+                var droppedNames =
+                    element.TryGetProperty("dropped", out var d) && d.ValueKind == JsonValueKind.Array
+                        ? d.EnumerateArray()
+                            .Where(x => x.ValueKind == JsonValueKind.String)
+                            .Select(x => x.GetString()!)
+                            .ToList()
+                        : null;
+
+                entries.Add(new RenameHistoryEntry(supersedes, at, renames, droppedNames));
             }
         }
         catch (JsonException)
@@ -129,6 +137,17 @@ internal static class RenameHistory
                 }
 
                 writer.WriteEndArray();
+                if (entry.DroppedNames is not null)
+                {
+                    writer.WriteStartArray("dropped");
+                    foreach (var name in entry.DroppedNames)
+                    {
+                        writer.WriteStringValue(name);
+                    }
+
+                    writer.WriteEndArray();
+                }
+
                 writer.WriteEndObject();
             }
 

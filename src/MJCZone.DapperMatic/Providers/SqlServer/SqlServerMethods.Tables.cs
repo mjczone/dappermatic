@@ -228,6 +228,7 @@ public partial class SqlServerMethods
                     t.schema_name,
                     t.table_name,
                     t.constraint_name,
+                    t.referenced_schema_name,
                     t.referenced_table_name,
                     t.update_rule,
                     t.delete_rule,
@@ -242,7 +243,8 @@ public partial class SqlServerMethods
                         gb.Key.referenced_table_name,
                         gb.Select(c => new DmOrderedColumn(c.referenced_column_name)).ToArray(),
                         gb.Key.delete_rule.ToForeignKeyAction(),
-                        gb.Key.update_rule.ToForeignKeyAction()
+                        gb.Key.update_rule.ToForeignKeyAction(),
+                        OtherSchemaOrNull(gb.Key.schema_name, gb.Key.referenced_schema_name)
                     );
                 })
                 .ToArray();
@@ -501,7 +503,8 @@ public partial class SqlServerMethods
                             !string.IsNullOrWhiteSpace(c.ColumnName)
                             && c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
-                        ?.Expression
+                        ?.Expression,
+                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName
                 );
 
                 // Apply standardized auto-increment detection

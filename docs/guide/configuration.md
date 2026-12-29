@@ -197,7 +197,7 @@ DapperMatic extension methods take an optional transaction and cancellation toke
 
 ### Command timeouts
 
-Statements use the connection's own command timeout. Most drivers let the connection string set it, for example
+DapperMatic uses the command timeout of your connection. You can usually set it in the connection string. For example, use
 `Command Timeout=120` with Microsoft.Data.SqlClient and Npgsql.
 
 ### Transaction Support

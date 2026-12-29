@@ -41,7 +41,7 @@ if (exists)
     var fk = await connection.GetForeignKeyConstraintAsync("sales", "orders", fkName);
     if (fk != null)
     {
-        Console.WriteLine($"References: {fk.SchemaName}.{fk.ReferencedTableName}");
+        Console.WriteLine($"References: {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}");
     }
 }
 else
@@ -85,7 +85,7 @@ if (hasFK)
     var fk = await connection.GetForeignKeyConstraintOnColumnAsync("sales", "orders", "customer_id");
     if (fk != null)
     {
-        Console.WriteLine($"FK '{fk.ConstraintName}' references {fk.SchemaName}.{fk.ReferencedTableName}");
+        Console.WriteLine($"FK '{fk.ConstraintName}' references {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}");
     }
 }
 else
@@ -152,7 +152,7 @@ bool created = await connection.CreateForeignKeyConstraintIfNotExistsAsync(
     onUpdate: DmForeignKeyAction.NoAction
 );
 
-// Multi-column foreign key with cross-schema reference
+// Multi-column foreign key to a table in another schema
 bool created = await connection.CreateForeignKeyConstraintIfNotExistsAsync(
     "sales",
     "order_items",
@@ -170,6 +170,7 @@ bool created = await connection.CreateForeignKeyConstraintIfNotExistsAsync(
     },
     onDelete: DmForeignKeyAction.Restrict,
     onUpdate: DmForeignKeyAction.Cascade,
+    referencedSchemaName: "inventory",
     tx: transaction,
     cancellationToken: cancellationToken
 );
@@ -196,6 +197,7 @@ bool created = await connection.CreateForeignKeyConstraintIfNotExistsAsync(
 - `referencedColumns` - Array of DmOrderedColumn in the referenced table
 - `onDelete` (optional) - Action when referenced row is deleted (default: NoAction)
 - `onUpdate` (optional) - Action when referenced row is updated (default: NoAction)
+- `referencedSchemaName` (optional) - Schema of the referenced table (default: the source table's schema)
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
@@ -248,7 +250,7 @@ if (fkName != null)
     var fk = await connection.GetForeignKeyConstraintAsync("sales", "orders", fkName);
     if (fk != null)
     {
-        Console.WriteLine($"References: {fk.SchemaName}.{fk.ReferencedTableName}");
+        Console.WriteLine($"References: {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}");
     }
 }
 else
@@ -278,7 +280,7 @@ foreach (var fk in foreignKeys)
 {
     Console.WriteLine($"Foreign Key: {fk.ConstraintName}");
     Console.WriteLine($"  Source columns: {string.Join(", ", fk.SourceColumns.Select(c => c.ColumnName))}");
-    Console.WriteLine($"  References: {fk.SchemaName}.{fk.ReferencedTableName}");
+    Console.WriteLine($"  References: {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}");
     Console.WriteLine($"  Referenced columns: {string.Join(", ", fk.ReferencedColumns.Select(c => c.ColumnName))}");
     Console.WriteLine($"  On Delete: {fk.OnDelete}");
     Console.WriteLine($"  On Update: {fk.OnUpdate}");
@@ -314,13 +316,13 @@ if (fk != null)
     Console.WriteLine($"Foreign Key '{fk.ConstraintName}' details:");
     Console.WriteLine($"  Source Table: {fk.SchemaName}.{fk.TableName}");
     Console.WriteLine($"  Source Columns: {string.Join(", ", fk.SourceColumns.Select(c => c.ColumnName))}");
-    Console.WriteLine($"  Referenced Table: {fk.SchemaName}.{fk.ReferencedTableName}");
+    Console.WriteLine($"  Referenced Table: {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}");
     Console.WriteLine($"  Referenced Columns: {string.Join(", ", fk.ReferencedColumns.Select(c => c.ColumnName))}");
     Console.WriteLine($"  Delete Action: {fk.OnDelete}");
     Console.WriteLine($"  Update Action: {fk.OnUpdate}");
     
     // Check if it's a self-referencing foreign key
-    if (fk.TableName == fk.ReferencedTableName)
+    if (fk.ReferencedSchemaName is null && fk.TableName == fk.ReferencedTableName)
     {
         Console.WriteLine("  This is a self-referencing foreign key");
     }
@@ -357,7 +359,7 @@ DmForeignKeyConstraint? fk = await connection.GetForeignKeyConstraintOnColumnAsy
 if (fk != null)
 {
     Console.WriteLine($"Foreign key on 'customer_id': {fk.ConstraintName}");
-    Console.WriteLine($"References: {fk.SchemaName}.{fk.ReferencedTableName}.{string.Join(", ", fk.ReferencedColumns.Select(c => c.ColumnName))}");
+    Console.WriteLine($"References: {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}.{string.Join(", ", fk.ReferencedColumns.Select(c => c.ColumnName))}");
     
     // Check cascade behavior
     if (fk.OnDelete == DmForeignKeyAction.Cascade)
@@ -388,7 +390,7 @@ else
 
 ### RenameForeignKeyConstraintIfExistsAsync
 
-Rename an existing foreign key. The rows in the table and what the foreign key does are unchanged.
+Rename an existing foreign key. This changes only the name.
 
 ```csharp
 bool renamed = await connection.RenameForeignKeyConstraintIfExistsAsync(
@@ -407,14 +409,14 @@ bool renamed = await connection.RenameForeignKeyConstraintIfExistsAsync<Order>(
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
-**Returns:** `bool` - `true` if it was renamed, `false` if it doesn't exist or the new name is already taken
+**Returns:** `bool` - `true` if DapperMatic renamed the foreign key, `false` if it does not exist or if the new name already exists
 
-| Provider | How it is renamed |
-|----------|-------------------|
+| Provider | How DapperMatic renames it |
+|----------|----------------------------|
 | SQL Server | `sp_rename` |
 | PostgreSQL | `ALTER TABLE ... RENAME CONSTRAINT` |
-| MySQL / MariaDB | Neither can rename a foreign key, so it is dropped and added back with the same definition, in one `ALTER TABLE` statement. Adding it back checks every existing row, which takes time on a large table |
-| SQLite | Constraints are part of the table definition, so the table is [recreated](../providers#sqlite) with the new name |
+| MySQL / MariaDB | DapperMatic drops the foreign key and adds it again with the new name, in one `ALTER TABLE` statement. The server then checks every row, which can take a long time on a large table |
+| SQLite | DapperMatic [recreates the table](../providers#sqlite) with the new name |
 
 ## Foreign Key Deletion
 
@@ -607,7 +609,7 @@ public async Task AnalyzeForeignKeyIntegrityAsync(IDbConnection connection, stri
                 foreignKeyActions[deleteAction] = foreignKeyActions.GetValueOrDefault(deleteAction, 0) + 1;
                 
                 // Check for self-referencing foreign keys
-                if (fk.TableName == fk.ReferencedTableName)
+                if (fk.ReferencedSchemaName is null && fk.TableName == fk.ReferencedTableName)
                 {
                     if (!selfReferencingTables.Contains(tableName))
                     {
@@ -617,7 +619,7 @@ public async Task AnalyzeForeignKeyIntegrityAsync(IDbConnection connection, stri
                 
                 Console.WriteLine($"  {tableName}.{fk.ConstraintName}:");
                 Console.WriteLine($"    Columns: {string.Join(", ", fk.SourceColumns.Select(c => c.ColumnName))}");
-                Console.WriteLine($"    References: {fk.SchemaName}.{fk.ReferencedTableName}({string.Join(", ", fk.ReferencedColumns.Select(c => c.ColumnName))})");
+                Console.WriteLine($"    References: {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}({string.Join(", ", fk.ReferencedColumns.Select(c => c.ColumnName))})");
                 Console.WriteLine($"    Delete Action: {fk.OnDelete}");
                 Console.WriteLine($"    Update Action: {fk.OnUpdate}");
             }
@@ -762,11 +764,11 @@ public async Task ValidateForeignKeyConstraintsAsync(IDbConnection connection, s
             {
                 // Check if referenced table exists
                 bool referencedTableExists = await connection.DoesTableExistAsync(
-                    fk.SchemaName, fk.ReferencedTableName);
+                    fk.ReferencedSchemaName ?? fk.SchemaName, fk.ReferencedTableName);
                     
                 if (!referencedTableExists)
                 {
-                    validationErrors.Add($"FK '{fk.ConstraintName}' on {tableName} references non-existent table {fk.SchemaName}.{fk.ReferencedTableName}");
+                    validationErrors.Add($"FK '{fk.ConstraintName}' on {tableName} references non-existent table {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}");
                     continue;
                 }
                 
@@ -774,11 +776,11 @@ public async Task ValidateForeignKeyConstraintsAsync(IDbConnection connection, s
                 foreach (var referencedColumn in fk.ReferencedColumns.Select(c => c.ColumnName))
                 {
                     bool columnExists = await connection.DoesColumnExistAsync(
-                        fk.SchemaName, fk.ReferencedTableName, referencedColumn);
+                        fk.ReferencedSchemaName ?? fk.SchemaName, fk.ReferencedTableName, referencedColumn);
                         
                     if (!columnExists)
                     {
-                        validationErrors.Add($"FK '{fk.ConstraintName}' on {tableName} references non-existent column {referencedColumn} in {fk.SchemaName}.{fk.ReferencedTableName}");
+                        validationErrors.Add($"FK '{fk.ConstraintName}' on {tableName} references non-existent column {referencedColumn} in {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}");
                     }
                 }
                 
@@ -831,12 +833,12 @@ public async Task RepairOrphanedForeignKeysAsync(IDbConnection connection, strin
         {
             // Check if referenced table still exists
             bool referencedTableExists = await connection.DoesTableExistAsync(
-                fk.SchemaName, fk.ReferencedTableName);
+                fk.ReferencedSchemaName ?? fk.SchemaName, fk.ReferencedTableName);
                 
             if (!referencedTableExists)
             {
                 orphanedForeignKeys.Add((tableName, fk.ConstraintName,
-                    $"Referenced table {fk.SchemaName}.{fk.ReferencedTableName} does not exist"));
+                    $"Referenced table {fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName} does not exist"));
             }
         }
     }
@@ -877,4 +879,4 @@ public async Task RepairOrphanedForeignKeysAsync(IDbConnection connection, strin
 }
 ```
 
-Foreign key constraint methods provide essential functionality for maintaining referential integrity and establishing robust data relationships across all supported database providers.
+Foreign key constraint methods provide essential functionality for maintaining referential integrity and establishing robust data relationships across all supported database providers.

@@ -205,7 +205,10 @@ public abstract partial class DatabaseMethodsBase
                             NormalizeName(fkConstraintName),
                             [new DmOrderedColumn(column.ColumnName)],
                             column.ReferencedTableName,
-                            [new DmOrderedColumn(column.ReferencedColumnName)]
+                            [new DmOrderedColumn(column.ReferencedColumnName)],
+                            column.OnDelete ?? DmForeignKeyAction.NoAction,
+                            column.OnUpdate ?? DmForeignKeyAction.NoAction,
+                            column.ReferencedSchemaName
                         )
                     );
                 }

@@ -1,8 +1,7 @@
 using System.Collections;
 using System.Data;
 using System.Globalization;
-using System.Text.RegularExpressions;
-using Dapper;
+using MJCZone.DapperMatic.Providers;
 
 namespace MJCZone.DapperMatic.Security;
 
@@ -22,7 +21,7 @@ namespace MJCZone.DapperMatic.Security;
 /// <c>Pooling=False</c>. Do not use this through PgBouncer in transaction or statement mode, which hands the session, and
 /// so its values, to other clients. A list is set as its values joined by commas.
 /// </remarks>
-public static partial class DmSession
+public static class DmSession
 {
     /// <summary>
     /// Sets values on the connection's session, opening it if it is closed.
@@ -57,46 +56,15 @@ public static partial class DmSession
             db.Open();
         }
 
-        var provider = db.GetDbProviderType();
-        if (provider == DbProviderType.MySql && !IsOn(db.ConnectionString, "AllowUserVariables", otherwise: false))
-        {
-            throw new InvalidOperationException(
-                "MySQL session values are user variables, which both MySQL drivers refuse unless the connection string has AllowUserVariables=True."
-            );
-        }
-
-        if (
-            provider == DbProviderType.MySql
-            && IsMySqlData(db)
-            && IsOn(db.ConnectionString, "Pooling", otherwise: true)
-            && !IsOn(db.ConnectionString, "ConnectionReset", otherwise: false)
-        )
-        {
-            throw new InvalidOperationException(
-                "MySql.Data returns connections to its pool with their session values, for the next request to read: add ConnectionReset=True to the connection string, or Pooling=False."
-            );
-        }
-
-        foreach (var (name, value) in list)
-        {
-            var text = Text(value);
-            var sql = provider switch
-            {
-                DbProviderType.PostgreSql when PostgreSqlName().IsMatch(name) => "SELECT set_config(@name, COALESCE(@value, ''), false)",
-                DbProviderType.PostgreSql => throw new ArgumentException(
-                    $"'{name}' is not a PostgreSQL custom setting: name it with a prefix, as app.tenant_id.",
-                    nameof(values)
-                ),
-                DbProviderType.SqlServer when name.Length is > 0 and <= 128 => "EXEC sp_set_session_context @key = @name, @value = @value, @read_only = 1",
-                DbProviderType.SqlServer => throw new ArgumentException($"'{name}' is not a session context key.", nameof(values)),
-                DbProviderType.MySql when MySqlName().IsMatch(name) => $"SET @{name} = @value",
-                DbProviderType.MySql => throw new ArgumentException($"'{name}' is not a MySQL variable name.", nameof(values)),
-                _ => throw new NotSupportedException($"{provider} has no session values: SQLite has no sessions to keep them in."),
-            };
-
-            await db.ExecuteAsync(new CommandDefinition(sql, new { name, value = text }, tx, cancellationToken: cancellationToken))
-                .ConfigureAwait(false);
-        }
+        await DatabaseMethodsProvider
+            .GetMethods(db)
+            .SetSessionValuesAsync(
+                db,
+                [.. list.Select(v => new KeyValuePair<string, string?>(v.Key, Text(v.Value)))],
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -113,28 +81,4 @@ public static partial class DmSession
             IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString(),
         };
-
-    // From a parameter, because the connection may be wrapped, by a profiler for example.
-    private static bool IsMySqlData(IDbConnection db)
-    {
-        using var command = db.CreateCommand();
-        return command.CreateParameter().GetType().FullName?.StartsWith("MySql.Data.", StringComparison.Ordinal) == true;
-    }
-
-    private static bool IsOn(string connectionString, string option, bool otherwise)
-    {
-        var builder = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
-        var key = builder
-            .Keys.Cast<string>()
-            .FirstOrDefault(k => k.Replace(" ", string.Empty, StringComparison.Ordinal).Equals(option, StringComparison.OrdinalIgnoreCase));
-        return key is null
-            ? otherwise
-            : Convert.ToString(builder[key], CultureInfo.InvariantCulture)?.Trim().ToUpperInvariant() is "TRUE" or "YES" or "1";
-    }
-
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$")]
-    private static partial Regex PostgreSqlName();
-
-    [GeneratedRegex(@"^[A-Za-z0-9_.$]{1,64}$")]
-    private static partial Regex MySqlName();
 }

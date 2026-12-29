@@ -1,6 +1,7 @@
+using System.Data;
 using System.Globalization;
+using MJCZone.DapperMatic.Interfaces;
 using MJCZone.DapperMatic.Models;
-using MJCZone.DapperMatic.Providers.SqlServer;
 
 namespace MJCZone.DapperMatic;
 
@@ -13,16 +14,19 @@ public static partial class DbConnectionExtensions
     /// <summary>
     /// Diffs a model table against the table as it exists in the database.
     /// </summary>
+    /// <param name="db">The database connection.</param>
     /// <param name="expected">The table as the model describes it.</param>
     /// <param name="actual">The table as read back from the database.</param>
     /// <param name="elements">The element kinds to consider.</param>
     /// <param name="applySafeAlterations">Whether to plan safe alterations of existing columns, rather than report them as drift.</param>
     /// <param name="supportsCheckConstraints">Whether the database server can hold check constraints.</param>
-    /// <param name="providerType">The database provider, whose spelling of each column type is restated by an alteration.</param>
+    /// <param name="methods">The database provider, whose spelling of each column type is restated by an alteration.</param>
+    /// <param name="refusals">The changes the database is known to refuse.</param>
     /// <param name="renames">The renames already resolved, which the in-memory <paramref name="actual"/> reflects.</param>
+    /// <param name="drops">The drops already resolved, whose elements are gone from <paramref name="actual"/>.</param>
     /// <param name="drift">Drift already found, added to.</param>
     /// <param name="blocked">Blocked elements already found, added to.</param>
-    /// <param name="doNotAdd">Elements never to plan as missing, because they exist under an ambiguous previous name.</param>
+    /// <param name="doNotAdd">Elements never to plan as missing, because they exist under a previous name that was not renamed.</param>
     /// <returns>The reconciliation plan.</returns>
     /// <remarks>
     /// Drift is reported for every kind of element whatever the filter, which only decides what is planned.
@@ -30,13 +34,16 @@ public static partial class DbConnectionExtensions
     /// <see cref="DmReconcileElements.None"/> reports drift and nothing else.
     /// </remarks>
     private static DmTableReconciliationPlan BuildPlan(
+        IDbConnection db,
         DmTable expected,
         DmTable actual,
         DmReconcileElements elements,
         bool applySafeAlterations,
         bool supportsCheckConstraints,
-        DbProviderType providerType,
+        IDatabaseMethods methods,
+        DmChangeRefusals refusals,
         List<DmSchemaRename> renames,
+        List<DmSchemaDrop> drops,
         List<DmSchemaDrift> drift,
         List<DmSchemaAddition> blocked,
         HashSet<(DmSchemaElementType, string)> doNotAdd
@@ -52,7 +59,9 @@ public static partial class DbConnectionExtensions
             blocked,
             doNotAdd,
             applySafeAlterations,
-            providerType
+            methods,
+            refusals,
+            renames
         );
 
         missingColumns = elements.HasFlag(DmReconcileElements.Columns)
@@ -108,6 +117,7 @@ public static partial class DbConnectionExtensions
         );
 
         var missingForeignKeys = DiffForeignKeyConstraints(
+            db,
             expected,
             actual,
             drift,
@@ -140,6 +150,7 @@ public static partial class DbConnectionExtensions
                 : [],
             Alterations = alterations,
             Renames = renames,
+            Drops = drops,
             Drift = drift,
             Blocked = blocked,
         };
@@ -152,7 +163,9 @@ public static partial class DbConnectionExtensions
         List<DmSchemaAddition> blocked,
         HashSet<(DmSchemaElementType, string)> doNotAdd,
         bool allowSafeAlterations,
-        DbProviderType providerType
+        IDatabaseMethods methods,
+        DmChangeRefusals refusals,
+        List<DmSchemaRename> renames
     )
     {
         var missing = new List<DmColumn>();
@@ -170,12 +183,20 @@ public static partial class DbConnectionExtensions
                 continue;
             }
 
-            if (CompareColumn(expectedColumn, actualColumn, drift, allowSafeAlterations, providerType) is not { } alteration)
+            if (CompareColumn(expectedColumn, actualColumn, drift, allowSafeAlterations, methods) is not { } alteration)
             {
                 continue;
             }
 
-            if (KnownRefusal(actual, alteration, actualColumn, providerType) is { } reason)
+            // The column's name in the database, before any rename this plan makes.
+            var nameInDatabase =
+                renames
+                    .FirstOrDefault(r =>
+                        r.ElementType == DmSchemaElementType.Column && r.NewName.Equals(alteration.ColumnName, NameComparison)
+                    )
+                    ?.OldName ?? alteration.ColumnName;
+
+            if (refusals.ForColumnAlteration(nameInDatabase, alteration) is { } reason)
             {
                 blocked.Add(new DmSchemaAddition(DmSchemaElementType.Column, alteration.ColumnName, reason));
                 continue;
@@ -184,7 +205,7 @@ public static partial class DbConnectionExtensions
             alterations.Add(alteration);
         }
 
-        // A column in the database that the model lacks is reported, never dropped. With exactly one model column
+        // A column in the database that the model lacks is reported, and dropped only when the model declares that. With exactly one model column
         // missing and one database column unaccounted for, of the same type, the likeliest story is a rename the
         // model did not declare. That is worth saying: adding the new column leaves the data behind in the old one.
         var databaseOnly = actual
@@ -200,7 +221,7 @@ public static partial class DbConnectionExtensions
             var description = renamedTo switch
             {
                 not null when doNotAdd.Contains((DmSchemaElementType.Column, renamedTo.ColumnName)) =>
-                    $"Column '{column.ColumnName}' is one of several previous names of '{renamedTo.ColumnName}' found in the database, so none was renamed.",
+                    $"Column '{column.ColumnName}' is a previous name of '{renamedTo.ColumnName}', but it could not be renamed.",
                 not null when missing.Contains(renamedTo) =>
                     $"Column '{column.ColumnName}' is a previous name of '{renamedTo.ColumnName}' and is renamed when columns are reconciled.",
                 not null =>
@@ -243,13 +264,13 @@ public static partial class DbConnectionExtensions
         DmColumn actual,
         List<DmSchemaDrift> drift,
         bool allowSafeAlterations,
-        DbProviderType providerType
+        IDatabaseMethods methods
     )
     {
         // An alteration restates the column's type as the database spells it, changing only the facets that
         // differ, so the base type -- and with it unicode-ness, fixed length, money versus decimal -- can never
         // change by accident. A type the database did not report cannot be restated, so it is only drift.
-        var actualType = actual.GetProviderDataType(providerType);
+        var actualType = actual.GetProviderDataType(methods.ProviderType);
         var canAlter = allowSafeAlterations && !string.IsNullOrWhiteSpace(actualType);
 
         var changes = new List<string>();
@@ -363,9 +384,7 @@ public static partial class DbConnectionExtensions
         {
             sqlType = WithTypeArguments(
                 sqlType,
-                ExceedsSqlServerLength(sqlType, length, providerType)
-                    ? "max"
-                    : length.ToString(CultureInfo.InvariantCulture)
+                methods.GetLengthArgument(sqlType, length)
             );
         }
 
@@ -378,73 +397,6 @@ public static partial class DbConnectionExtensions
         }
 
         return new DmColumnAlteration(expected.ColumnName, sqlType, isNullable, changes);
-    }
-
-    /// <summary>
-    /// Returns the reason a provider is known to refuse an alteration, so it can be blocked in the plan instead
-    /// of attempted.
-    /// </summary>
-    /// <param name="table">The table as it exists in the database.</param>
-    /// <param name="alteration">The planned alteration.</param>
-    /// <param name="actual">The column as it exists in the database.</param>
-    /// <param name="providerType">The database provider.</param>
-    /// <returns>The reason, or null when nothing is known to stand in the way.</returns>
-    /// <remarks>
-    /// Most refusals are caught when the alteration is attempted and reported as blocked then. SQL Server is the
-    /// exception: its refusal of ALTER COLUMN ends the caller's transaction, so there is nothing to recover to,
-    /// and the cases it is known to refuse have to be recognised beforehand. Probed against SQL Server 2017,
-    /// 2019 and 2022: changing a decimal's precision is refused while any index covers the column, and allowing
-    /// nulls is accepted on indexed and foreign key columns alike. Resizing a primary or foreign key column is
-    /// blocked because SQL Server's documentation lists those columns among the ones ALTER COLUMN refuses; that
-    /// case has not been probed.
-    /// </remarks>
-    private static string? KnownRefusal(
-        DmTable table,
-        DmColumnAlteration alteration,
-        DmColumn actual,
-        DbProviderType providerType
-    )
-    {
-        if (providerType != DbProviderType.SqlServer)
-        {
-            return null;
-        }
-
-        var actualType = actual.GetProviderDataType(providerType) ?? string.Empty;
-        var changesSize = !alteration.SqlType.Equals(actualType, StringComparison.OrdinalIgnoreCase);
-        if (!changesSize)
-        {
-            return null;
-        }
-
-        bool Covers(IEnumerable<DmOrderedColumn> columns) =>
-            columns.Any(c => c.ColumnName.Equals(alteration.ColumnName, NameComparison));
-
-        if (
-            (table.PrimaryKeyConstraint is { } pk && Covers(pk.Columns))
-            || table.ForeignKeyConstraints.Any(fk => Covers(fk.SourceColumns))
-        )
-        {
-            return "SQL Server cannot resize a column in a primary or foreign key";
-        }
-
-        if (
-            IsExactNumericType(actualType)
-            && (table.Indexes.Any(ix => Covers(ix.Columns)) || table.UniqueConstraints.Any(uc => Covers(uc.Columns)))
-        )
-        {
-            return "SQL Server cannot change the precision of a column an index covers";
-        }
-
-        if (
-            alteration.SqlType.Contains("(max)", StringComparison.OrdinalIgnoreCase)
-            && (table.Indexes.Any(ix => Covers(ix.Columns)) || table.UniqueConstraints.Any(uc => Covers(uc.Columns)))
-        )
-        {
-            return "SQL Server cannot index a column this long, and an index covers it";
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -461,18 +413,6 @@ public static partial class DbConnectionExtensions
                 or "nvarchar"
                 or "varbinary"
                 or "character varying";
-
-    /// <summary>
-    /// Returns whether a length is beyond what SQL Server lets the type state, so that only <c>max</c> holds it.
-    /// </summary>
-    private static bool ExceedsSqlServerLength(string sqlType, int length, DbProviderType providerType) =>
-        providerType == DbProviderType.SqlServer
-        && length
-            > (
-                sqlType.StartsWith("nvarchar", StringComparison.OrdinalIgnoreCase)
-                    ? SqlServerTypeMapping.MaxUnicodeLength
-                    : SqlServerTypeMapping.MaxNonUnicodeLength
-            );
 
     /// <summary>
     /// Returns whether a column type is an exact numeric type with a stated precision.
@@ -797,6 +737,7 @@ public static partial class DbConnectionExtensions
     }
 
     private static List<DmForeignKeyConstraint> DiffForeignKeyConstraints(
+        IDbConnection db,
         DmTable expected,
         DmTable actual,
         List<DmSchemaDrift> drift,
@@ -805,6 +746,8 @@ public static partial class DbConnectionExtensions
     )
     {
         var missing = new List<DmForeignKeyConstraint>();
+        bool References(DmForeignKeyConstraint model, DmForeignKeyConstraint existing) =>
+            ReferencesTable(db, actual.SchemaName, existing, model.ReferencedSchemaName ?? expected.SchemaName, model.ReferencedTableName);
 
         foreach (var expectedFk in expected.ForeignKeyConstraints)
         {
@@ -816,7 +759,7 @@ public static partial class DbConnectionExtensions
             {
                 if (
                     !SameColumnSet(expectedFk.SourceColumns, byName.SourceColumns)
-                    || !expectedFk.ReferencedTableName.Equals(byName.ReferencedTableName, NameComparison)
+                    || !References(expectedFk, byName)
                     || !SameColumnSet(expectedFk.ReferencedColumns, byName.ReferencedColumns)
                 )
                 {
@@ -824,8 +767,8 @@ public static partial class DbConnectionExtensions
                         new DmSchemaDrift(
                             DmSchemaElementType.ForeignKeyConstraint,
                             expectedFk.ConstraintName,
-                            $"{DescribeColumns(expectedFk.SourceColumns)} -> {expectedFk.ReferencedTableName}({DescribeColumns(expectedFk.ReferencedColumns)})",
-                            $"{DescribeColumns(byName.SourceColumns)} -> {byName.ReferencedTableName}({DescribeColumns(byName.ReferencedColumns)})",
+                            $"{DescribeColumns(expectedFk.SourceColumns)} -> {DescribeReferencedTable(expectedFk)}({DescribeColumns(expectedFk.ReferencedColumns)})",
+                            $"{DescribeColumns(byName.SourceColumns)} -> {DescribeReferencedTable(byName)}({DescribeColumns(byName.ReferencedColumns)})",
                             $"Foreign key '{expectedFk.ConstraintName}' references differ."
                         )
                     );
@@ -851,7 +794,7 @@ public static partial class DbConnectionExtensions
 
             var byDefinition = actual.ForeignKeyConstraints.FirstOrDefault(f =>
                 SameColumnSet(expectedFk.SourceColumns, f.SourceColumns)
-                && expectedFk.ReferencedTableName.Equals(f.ReferencedTableName, NameComparison)
+                && References(expectedFk, f)
                 && SameColumnSet(expectedFk.ReferencedColumns, f.ReferencedColumns)
             );
 
@@ -972,6 +915,11 @@ public static partial class DbConnectionExtensions
         }
 
         return true;
+    }
+
+    private static string DescribeReferencedTable(DmForeignKeyConstraint fk)
+    {
+        return string.IsNullOrEmpty(fk.ReferencedSchemaName) ? fk.ReferencedTableName : $"{fk.ReferencedSchemaName}.{fk.ReferencedTableName}";
     }
 
     private static string DescribeColumns(IEnumerable<DmOrderedColumn> columns)

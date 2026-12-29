@@ -441,7 +441,7 @@ public async Task<Dictionary<string, List<string>>> AnalyzeTableDependenciesAsyn
 
         foreach (var fk in table.ForeignKeyConstraints)
         {
-            var referencedTable = $"{fk.SchemaName}.{fk.ReferencedTableName}";
+            var referencedTable = $"{fk.ReferencedSchemaName ?? fk.SchemaName}.{fk.ReferencedTableName}";
             referencedTables.Add(referencedTable);
         }
 

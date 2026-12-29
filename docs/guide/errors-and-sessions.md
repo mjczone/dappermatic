@@ -1,10 +1,13 @@
 # Errors and Sessions
 
-Two helpers do the same thing on every provider: one tells you what kind of error a database reported, the other sets values on a connection for the database's own row-level security.
+This page describes two helpers that work the same way on different databases:
+
+- `DmDatabaseErrors` identifies the kind of error that a database returned.
+- `DmSession` sets values on a connection, which row-level security policies can read.
 
 ## Classifying Database Errors
 
-Each driver has its own exception type and error numbers. `DmDatabaseErrors` turns them into one enum, from the error codes rather than the messages:
+Each database driver has its own exception type and error codes. `DmDatabaseErrors.Classify` converts them to one enum:
 
 ```csharp
 using MJCZone.DapperMatic;
@@ -15,17 +18,17 @@ try
 }
 catch (Exception ex) when (DmDatabaseErrors.Classify(ex) == DmDatabaseErrorKind.UniqueViolation)
 {
-    // The address is taken
+    // The email address already exists
 }
 ```
 
-An exception that wraps the database's error is classified by the error it wraps. A .NET `TimeoutException` is a `Timeout`, wherever it comes from. Any other error that is not a database's, or is not recognized, is `Unknown`.
+`Classify` also looks inside wrapped exceptions. It returns `Timeout` for a .NET `TimeoutException`, and `Unknown` for an error that it does not recognize.
 
-`DmDatabaseErrors.IsTransient(ex)` is true for a deadlock, a timeout or a failed connection, where running the operation again may work.
+To find out whether you can try an operation again, call `DmDatabaseErrors.IsTransient(ex)`. It returns `true` for a deadlock, a timeout or a failed connection.
 
 ## Session Values for Row-Level Security
 
-`DmSession.SetAsync` sets values on a connection's session, which row-level security policies in the database can read. [Row-Level Security](./row-level-security) has policies to start from, for each database.
+`DmSession.SetAsync` sets values on an open connection. Your row-level security policies can then read them, for example to find the current tenant. See [Row-Level Security](./row-level-security) for example policies.
 
 ```csharp
 using MJCZone.DapperMatic.Security;
@@ -33,23 +36,29 @@ using MJCZone.DapperMatic.Security;
 await DmSession.SetAsync(connection, new Dictionary<string, object?> { ["app.tenant_id"] = tenantId });
 ```
 
-| Provider | Name | Read in the database as |
-|----------|------|-------------------------|
-| PostgreSQL | Dotted, such as `app.tenant_id` | `NULLIF(current_setting('app.tenant_id', true), '')` |
-| SQL Server | Any, up to 128 characters | `SESSION_CONTEXT(N'tenant_id')`; it cannot be changed again in the same session |
-| MySQL, MariaDB | A variable name, such as `tenant_id` | `@tenant_id`; needs `AllowUserVariables=True` in the connection string, and with MySql.Data `ConnectionReset=True` too |
+| Database | Name | How to read the value in SQL |
+|----------|------|------------------------------|
+| PostgreSQL | Must contain a dot, such as `app.tenant_id` | `NULLIF(current_setting('app.tenant_id', true), '')` |
+| SQL Server | Any name up to 128 characters | `SESSION_CONTEXT(N'tenant_id')` |
+| MySQL, MariaDB | A variable name, such as `tenant_id` | `@tenant_id` |
 | SQLite | Not supported | |
 
-A list is set as its values joined by commas. The values last as long as the session, and drivers clear them when the connection goes back to the pool, unless that reset is turned off in the connection string.
+If a value is a list, `SetAsync` joins the items with commas.
 
-::: warning On PostgreSQL, keep the NULLIF
-Once a pooled connection has been reset, a setting it had is an empty string instead of NULL, and `''::uuid` or `''::int` is an error. Without `NULLIF`, a policy fails on a reused connection that was given no value; with it, the policy matches no row.
+On SQL Server, you cannot change a value after you set it. You can set it again after the connection returns to the pool.
+
+On MySQL and MariaDB, add `AllowUserVariables=True` to the connection string. With the MySql.Data driver, also add `ConnectionReset=True`.
+
+The values stay on the connection until you close it. The driver then clears them, unless your connection string turns off connection reset.
+
+::: warning PostgreSQL: use NULLIF
+After a pooled connection is reset, PostgreSQL returns an empty string instead of `NULL` for a value that you have not set again. An expression such as `''::uuid` then causes an error. `NULLIF` converts the empty string to `NULL`, so the policy matches no rows.
 :::
 
-::: danger Do not use DmSession through PgBouncer in transaction mode
-The values belong to the server connection, which PgBouncer in transaction or statement mode hands to another client after each transaction or statement. That client could read this one's tenant. Connect directly, use session mode, or [set the values for one transaction](./row-level-security#things-to-watch-for-on-postgresql).
+::: danger Do not use DmSession with PgBouncer in transaction mode
+In transaction or statement mode, PgBouncer shares one database connection between clients. Another client could read data with your tenant's values. Connect directly, use session mode, or [set the values for one transaction](./row-level-security#things-to-watch-for-on-postgresql).
 :::
 
 ::: warning MySql.Data does not reset pooled connections by default
-The next request to use the connection would read the previous one's values, such as another tenant's id. `SetAsync` therefore throws with that driver unless the connection string has `ConnectionReset=True` or `Pooling=False`. MySqlConnector resets connections by default.
+Without a reset, the next request on the same connection can read the previous request's values, such as another tenant's ID. To prevent this, `SetAsync` throws an exception with this driver unless the connection string contains `ConnectionReset=True` or `Pooling=False`. The MySqlConnector driver resets connections by default.
 :::

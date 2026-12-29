@@ -303,6 +303,13 @@ public static class DmTableFactory
         _customMappingAction = null;
     }
 
+    // Null when both tables are in the same schema, so that the foreign key follows a table that is copied to another one.
+    // An empty string is the default schema, which a referenced model without a schema of its own is in.
+    private static string? GetReferencedSchemaName(string? schemaName, string? referencedSchemaName) =>
+        string.Equals(schemaName ?? string.Empty, referencedSchemaName ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : referencedSchemaName ?? string.Empty;
+
     /// <summary>
     /// Generates a DmTable instance for the given type, including all column mappings and constraints.
     /// </summary>
@@ -409,7 +416,8 @@ public static class DmTableFactory
                     : columnAttribute.CheckExpression,
                 defaultExpression: string.IsNullOrWhiteSpace(columnAttribute?.DefaultExpression)
                     ? null
-                    : columnAttribute.DefaultExpression
+                    : columnAttribute.DefaultExpression,
+                referencedSchemaName: columnAttribute?.IsForeignKey == true ? columnAttribute.ReferencedSchemaName : null
             );
             column.PreviousNames = [.. columnAttribute?.PreviousNames ?? []];
             columns.Add(column);
@@ -575,6 +583,7 @@ public static class DmTableFactory
             var columnForeignKeyConstraintAttribute = property.GetCustomAttribute<DmForeignKeyConstraintAttribute>();
             if (columnForeignKeyConstraintAttribute != null)
             {
+                var referencedSchemaName = columnForeignKeyConstraintAttribute.ReferencedSchemaName;
                 var referencedTableName = columnForeignKeyConstraintAttribute.ReferencedTableName;
                 if (
                     string.IsNullOrWhiteSpace(referencedTableName)
@@ -587,6 +596,7 @@ public static class DmTableFactory
                         ignoreCache: true
                     );
                     referencedTableName = referencedTypeInfo.tableName;
+                    referencedSchemaName ??= GetReferencedSchemaName(schemaName, referencedTypeInfo.schemaName);
                 }
                 var referencedColumnNames = columnForeignKeyConstraintAttribute.ReferencedColumnNames;
                 var onDelete = columnForeignKeyConstraintAttribute.OnDelete;
@@ -614,12 +624,14 @@ public static class DmTableFactory
                         referencedTableName,
                         [new(referencedColumnNames[0])],
                         onDelete,
-                        onUpdate
+                        onUpdate,
+                        referencedSchemaName
                     );
                     foreignKeyConstraint.PreviousNames = [.. columnForeignKeyConstraintAttribute.PreviousNames ?? []];
                     foreignKeyConstraints.Add(foreignKeyConstraint);
 
                     column.IsForeignKey = true;
+                    column.ReferencedSchemaName = referencedSchemaName;
                     column.ReferencedTableName = referencedTableName;
                     column.ReferencedColumnName = referencedColumnNames[0];
                     column.OnDelete = onDelete;
@@ -811,12 +823,14 @@ public static class DmTableFactory
         var cfkas = type.GetCustomAttributes<DmForeignKeyConstraintAttribute>();
         foreach (var cfk in cfkas)
         {
+            var referencedSchemaName = cfk.ReferencedSchemaName;
             var referencedTableName = cfk.ReferencedTableName;
             if (string.IsNullOrWhiteSpace(referencedTableName) && cfk.ReferencedType != null)
             {
                 // Populate the referenced table name from the referenced type
                 var referencedTypeInfo = GetTableName(cfk.ReferencedType, ignoreCache: true);
                 referencedTableName = referencedTypeInfo.tableName;
+                referencedSchemaName ??= GetReferencedSchemaName(schemaName, referencedTypeInfo.schemaName);
             }
 
             if (
@@ -848,7 +862,8 @@ public static class DmTableFactory
                 referencedTableName,
                 [.. cfk.ReferencedColumnNames.Select(c => new DmOrderedColumn(c))],
                 cfk.OnDelete,
-                cfk.OnUpdate
+                cfk.OnUpdate,
+                referencedSchemaName
             );
             foreignKeyConstraint.PreviousNames = [.. cfk.PreviousNames ?? []];
 
@@ -861,6 +876,7 @@ public static class DmTableFactory
                 if (column != null)
                 {
                     column.IsForeignKey = true;
+                    column.ReferencedSchemaName = referencedSchemaName;
                     column.ReferencedTableName = referencedTableName;
                     column.ReferencedColumnName = cfk.ReferencedColumnNames[i];
                     column.OnDelete = cfk.OnDelete;
@@ -881,6 +897,9 @@ public static class DmTableFactory
             [.. indexes]
         );
         table.PreviousNames = [.. type.GetCustomAttribute<DmTableAttribute>()?.PreviousNames ?? []];
+        table.DroppedColumns = [.. type.GetCustomAttributes<DmDroppedColumnsAttribute>().SelectMany(a => a.ColumnNames)];
+        table.DroppedConstraints = [.. type.GetCustomAttributes<DmDroppedConstraintsAttribute>().SelectMany(a => a.ConstraintNames)];
+        table.DroppedIndexes = [.. type.GetCustomAttributes<DmDroppedIndexesAttribute>().SelectMany(a => a.IndexNames)];
         return table;
     }
 }

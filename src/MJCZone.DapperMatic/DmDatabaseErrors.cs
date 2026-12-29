@@ -1,6 +1,5 @@
 using System.Data.Common;
-using System.Globalization;
-using System.Reflection;
+using MJCZone.DapperMatic.Providers;
 
 namespace MJCZone.DapperMatic;
 
@@ -68,7 +67,7 @@ public static class DmDatabaseErrors
 
             if (inner is DbException error)
             {
-                return ClassifyDbException(error);
+                return DatabaseMethodsProvider.ClassifyError(error) ?? FromSqlState(error.SqlState);
             }
         }
 
@@ -83,89 +82,30 @@ public static class DmDatabaseErrors
     public static bool IsTransient(Exception? exception) =>
         Classify(exception) is DmDatabaseErrorKind.Deadlock or DmDatabaseErrorKind.Timeout or DmDatabaseErrorKind.ConnectionFailed;
 
-    private static DmDatabaseErrorKind ClassifyDbException(DbException error)
+    /// <summary>
+    /// Tells whether an error, or any error it wraps, is a deadlock.
+    /// </summary>
+    /// <param name="exception">The error.</param>
+    /// <returns>True for a deadlock, which running the transaction again may get past.</returns>
+    internal static bool IsDeadlock(Exception exception)
     {
-        var type = error.GetType().FullName ?? string.Empty;
-        if (type.StartsWith("Microsoft.Data.SqlClient", StringComparison.Ordinal) || type.StartsWith("System.Data.SqlClient", StringComparison.Ordinal))
+        for (var inner = exception; inner is not null; inner = inner.InnerException)
         {
-            return Number(error) switch
+            if (inner is DbException && Classify(inner) == DmDatabaseErrorKind.Deadlock)
             {
-                2627 or 2601 => DmDatabaseErrorKind.UniqueViolation,
-                547 => error.Message.Contains("CHECK constraint", StringComparison.OrdinalIgnoreCase)
-                    ? DmDatabaseErrorKind.CheckViolation
-                    : DmDatabaseErrorKind.ForeignKeyViolation,
-                515 => DmDatabaseErrorKind.NotNullViolation,
-                8152 or 2628 or 8115 or 220 => DmDatabaseErrorKind.ValueOutOfRange,
-                245 or 8114 or 241 or 242 or 295 or 8169 => DmDatabaseErrorKind.InvalidValue,
-                1205 => DmDatabaseErrorKind.Deadlock,
-                -2 or 1222 => DmDatabaseErrorKind.Timeout,
-                229 or 230 or 262 or 300 => DmDatabaseErrorKind.PermissionDenied,
-                208 or 207 or 2812 or 4902 => DmDatabaseErrorKind.ObjectNotFound,
-                4060 or 18456 or 53 or 40 or 10054 or 10060 or 233 or 40613 => DmDatabaseErrorKind.ConnectionFailed,
-                _ => DmDatabaseErrorKind.Unknown,
-            };
+                return true;
+            }
         }
 
-        if (type.Contains("Sqlite", StringComparison.OrdinalIgnoreCase))
-        {
-            // Extended result codes where the driver gives them (Microsoft.Data.Sqlite), else the primary code.
-            var extended = Int(error, "SqliteExtendedErrorCode") ?? Int(error, "ErrorCode");
-            var primary = Int(error, "SqliteErrorCode") ?? Int(error, "ResultCode") ?? extended & 0xFF;
-            return extended switch
-            {
-                2067 or 1555 => DmDatabaseErrorKind.UniqueViolation,
-                787 => DmDatabaseErrorKind.ForeignKeyViolation,
-                1299 => DmDatabaseErrorKind.NotNullViolation,
-                275 => DmDatabaseErrorKind.CheckViolation,
-                _ => primary switch
-                {
-                    // SQLITE_CONSTRAINT without its extended code (System.Data.SQLite by default): the message says which.
-                    19 => error.Message switch
-                    {
-                        var m when m.Contains("UNIQUE constraint", StringComparison.OrdinalIgnoreCase) => DmDatabaseErrorKind.UniqueViolation,
-                        var m when m.Contains("FOREIGN KEY constraint", StringComparison.OrdinalIgnoreCase) => DmDatabaseErrorKind.ForeignKeyViolation,
-                        var m when m.Contains("NOT NULL constraint", StringComparison.OrdinalIgnoreCase) => DmDatabaseErrorKind.NotNullViolation,
-                        var m when m.Contains("CHECK constraint", StringComparison.OrdinalIgnoreCase) => DmDatabaseErrorKind.CheckViolation,
-                        _ => DmDatabaseErrorKind.Unknown,
-                    },
-                    5 or 6 => DmDatabaseErrorKind.Timeout, // SQLITE_BUSY, SQLITE_LOCKED
-                    3 => DmDatabaseErrorKind.PermissionDenied, // SQLITE_PERM
-                    14 => DmDatabaseErrorKind.ConnectionFailed, // SQLITE_CANTOPEN
-                    18 or 25 => DmDatabaseErrorKind.ValueOutOfRange, // SQLITE_TOOBIG, SQLITE_RANGE
-                    20 => DmDatabaseErrorKind.InvalidValue, // SQLITE_MISMATCH
-                    1 when error.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase)
-                        || error.Message.Contains("no such column", StringComparison.OrdinalIgnoreCase) => DmDatabaseErrorKind.ObjectNotFound,
-                    _ => DmDatabaseErrorKind.Unknown,
-                },
-            };
-        }
-
-        if (type.StartsWith("MySql", StringComparison.Ordinal))
-        {
-            // MySqlConnector's ErrorCode is an enum of the server's numbers; MySql.Data's Number is the number.
-            var number = Int(error, "ErrorCode") is { } code && code > 0 && code < 100_000 ? code : Number(error);
-            return number switch
-            {
-                1062 or 1586 => DmDatabaseErrorKind.UniqueViolation,
-                1451 or 1452 or 1216 or 1217 => DmDatabaseErrorKind.ForeignKeyViolation,
-                1048 or 1364 => DmDatabaseErrorKind.NotNullViolation,
-                3819 or 4025 => DmDatabaseErrorKind.CheckViolation,
-                1406 or 1264 or 1690 => DmDatabaseErrorKind.ValueOutOfRange,
-                1366 or 1292 or 1265 or 1411 => DmDatabaseErrorKind.InvalidValue,
-                1213 => DmDatabaseErrorKind.Deadlock,
-                1205 or 3024 => DmDatabaseErrorKind.Timeout,
-                1044 or 1045 or 1142 or 1143 or 1227 => DmDatabaseErrorKind.PermissionDenied,
-                1146 or 1054 or 1049 or 1305 => DmDatabaseErrorKind.ObjectNotFound,
-                1040 or 1042 or 1043 or 2002 or 2003 or 2006 or 2013 => DmDatabaseErrorKind.ConnectionFailed,
-                _ => FromSqlState(error.SqlState),
-            };
-        }
-
-        // PostgreSQL (Npgsql) and any driver that reports a standard SQLSTATE.
-        return FromSqlState(error.SqlState);
+        return false;
     }
 
-    private static DmDatabaseErrorKind FromSqlState(string? sqlState) =>
+    /// <summary>
+    /// Classifies a SQLSTATE, which PostgreSQL and any driver of a standard database reports.
+    /// </summary>
+    /// <param name="sqlState">The SQLSTATE, or null.</param>
+    /// <returns>The kind of error.</returns>
+    internal static DmDatabaseErrorKind FromSqlState(string? sqlState) =>
         sqlState switch
         {
             null => DmDatabaseErrorKind.Unknown,
@@ -184,26 +124,4 @@ public static class DmDatabaseErrors
                 || sqlState == "57P03" => DmDatabaseErrorKind.ConnectionFailed,
             _ => DmDatabaseErrorKind.Unknown,
         };
-
-    private static int? Number(DbException error) => Int(error, "Number");
-
-    // The most derived property of the name: MySqlConnector hides DbException's int ErrorCode with an enum, which a
-    // search of the whole hierarchy would find twice.
-    private static int? Int(DbException error, string property)
-    {
-        for (var type = error.GetType(); type is not null; type = type.BaseType)
-        {
-            if (type.GetProperty(property, BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly) is { } found)
-            {
-                return found.GetValue(error) switch
-                {
-                    int i => i,
-                    Enum e => Convert.ToInt32(e, CultureInfo.InvariantCulture),
-                    _ => null,
-                };
-            }
-        }
-
-        return null;
-    }
 }

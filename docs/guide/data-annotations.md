@@ -496,19 +496,18 @@ public class Product
 - `isPrimaryKey` - Whether column is part of primary key
 - `isAutoIncrement` - Whether column auto-increments
 - `isUnique` - Whether column has unique constraint
-- `isUnicode` - `false` makes a text column `varchar` rather than `nvarchar` on SQL Server. Leave it out for the provider's default
+- `isUnicode` - Set to `false` to create `varchar` instead of `nvarchar` on SQL Server. If you omit it, the database's default applies
 - `isIndexed` - Whether to create an index
 - `checkExpression` - Check constraint expression
 - `defaultExpression` - Default value expression
 - `isForeignKey` - Whether column is a foreign key
 - `referencedTableName` - Referenced table for foreign keys
+- `referencedSchemaName` - Schema of the referenced table. Omit it if it is the table's own schema
 - `referencedColumnName` - Referenced column for foreign keys
 - `onDelete` / `onUpdate` - Foreign key actions
 
 ::: warning `isNullable` defaults to `false`
-Once you put a `[DmColumn]` attribute on a property, nullability comes from the attribute, **not**
-from the .NET type - and `isNullable` defaults to `false`. A nullable property therefore becomes a
-`NOT NULL` column unless you say otherwise:
+If a property has a `[DmColumn]` attribute, DapperMatic ignores the .NET type's nullability. It uses `isNullable` from the attribute, which defaults to `false`. To allow nulls, set `isNullable: true`:
 
 ```csharp
 public string? Description { get; set; }                        // nullable column
@@ -520,7 +519,7 @@ public string? Description { get; set; }                        // NOT NULL - th
 public string? Description { get; set; }                        // nullable, as intended
 ```
 
-Nullability is only inferred from the .NET type when a property has no `[DmColumn]` attribute at all.
+If a property has no `[DmColumn]` attribute, DapperMatic uses the .NET type's nullability.
 :::
 
 ### Provider-Specific Data Types
@@ -549,41 +548,29 @@ public class Document
 
 #### Type names without a provider prefix
 
-If your application only ever targets one database, you can skip the `{provider:...}` wrapper and
-give a plain type name:
+If your application uses only one database, you can write the type name without a provider:
 
 ```csharp
 public class Document
 {
-    // Applies to any provider that recognises "jsonb" -- in practice, PostgreSQL.
+    // PostgreSQL uses jsonb. Other databases do not have this type and ignore it.
     [DmColumn("metadata", providerDataType: "jsonb")]
     public Dictionary<string, string> Metadata { get; set; } = new();
 }
 ```
 
-A bare type name means **"use this type on any provider that recognises it"**. Providers that do
-not know the type fall back to inferring one from the .NET type, so a bare name never produces
-invalid DDL on a provider it was not written for. For example, `providerDataType: "nvarchar"`
-yields `nvarchar` on SQL Server and SQLite, but an inferred `character varying` on PostgreSQL,
-which has no `nvarchar` type.
+Every database that has this type uses it. Any other database uses the default type for the .NET property. For example, `providerDataType: "nvarchar"` creates an `nvarchar` column on SQL Server and SQLite, and a `character varying` column on PostgreSQL.
 
-Two rules keep this from misfiring:
+Follow these rules:
 
-- **It must be the only entry.** An unprefixed fragment sitting alongside prefixed entries -- as in
-  `"{mysql:int,jsonb,sqlserver:int}"` -- is treated as a malformed fragment and ignored, because it
-  is far more likely to be a typo than an intentional default.
-- **Inline parameters must be numeric.** `"varchar(100)"` and `"decimal(10,2)"` are honoured, but
-  `"nvarchar(max)"` is not, because `max` is SQL Server syntax that other providers reject even
-  though they recognise `nvarchar`. Supply provider-specific parameter syntax through the explicit
-  `{provider:type}` form, or use the `length`, `precision` and `scale` parameters instead.
+- **Specify only one type name.** DapperMatic ignores a name without a provider if you combine it with others, as in `"{mysql:int,jsonb,sqlserver:int}"`.
+- **Use only numbers in parentheses.** `"varchar(100)"` and `"decimal(10,2)"` work, but `"nvarchar(max)"` does not. Use `"{sqlserver:nvarchar(max)}"` instead.
 
-Prefer the explicit `{provider:type}` form for models that genuinely run against more than one
-database -- it is the only way to guarantee a particular type on a particular provider, and it is
-never second-guessed against the provider's type registry.
+If your models run on more than one database, use the `{provider:type}` form. It guarantees the type on each database.
 
-Note that a malformed entry such as `{postgresql=jsonb}` (using `=` instead of `:`) parses as a
-single bare type name that no provider recognises, so it is silently inferred rather than reported
-as an error.
+::: warning DapperMatic does not report spelling mistakes
+If you write `{postgresql=jsonb}` instead of `{postgresql:jsonb}`, DapperMatic does not recognize the type. It uses the default type and does not show an error.
+:::
 
 ### DmIgnoreAttribute
 
@@ -628,9 +615,8 @@ public class UserRole
     public int RoleId { get; set; }
 }
 
-// Naming a primary key that is declared on the columns themselves.
-// Supplying only a constraint name at the class level names whichever
-// primary key the column attributes already describe.
+// The column attribute declares the primary key.
+// The class attribute only gives it a name.
 [DmPrimaryKeyConstraint(constraintName: "PK_Accounts")]
 public class Account
 {
@@ -640,9 +626,7 @@ public class Account
 ```
 
 ::: warning MySQL and MariaDB ignore primary key constraint names
-MySQL and MariaDB always name the primary key `PRIMARY` and discard any name you supply - this is a
-server limitation, not a DapperMatic one. Your name is honoured on SQL Server, PostgreSQL and SQLite;
-on MySQL and MariaDB, reading the table back reports a generated `pk_{table}_{columns}` name instead.
+MySQL and MariaDB always name the primary key `PRIMARY`. When DapperMatic reads the table, it returns a generated name in the form `pk_{table}_{columns}`. The other databases keep the name that you choose.
 :::
 
 ### DmForeignKeyConstraintAttribute
@@ -671,7 +655,27 @@ public class Product
 {
     public int CategoryId { get; set; }
 }
+
+// Foreign key to a table in another schema
+[DmTable("crm", "customers")]
+public class Customer
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public int Id { get; set; }
+}
+
+[DmTable("sales", "orders")]
+public class Order
+{
+    [DmColumn("customer_id")]
+    [DmForeignKeyConstraint(referencedType: typeof(Customer), referencedColumnNames: new[] { "id" })]
+    public int CustomerId { get; set; } // references crm.customers
+}
 ```
+
+**The referenced schema:**
+- If you use `referencedType`, DapperMatic uses the schema of that model. If that model has no schema, DapperMatic uses the database's default schema.
+- If you use `referencedTableName`, DapperMatic uses the schema of the table that has the foreign key. To use another schema, set `referencedSchemaName`.
 
 **Foreign Key Actions:**
 - `NoAction` - No action (default)
@@ -701,9 +705,7 @@ public class User
 }
 ```
 
-A unique constraint does **not** make its columns `NOT NULL`. A nullable column stays nullable when it
-takes part in one, matching SQL semantics - PostgreSQL, MySQL and SQLite permit many NULLs in a unique
-column, and SQL Server permits one:
+A unique constraint does **not** make its columns `NOT NULL`. A nullable column in a unique constraint stays nullable. SQL Server allows one null in a unique column. The other databases allow many:
 
 ```csharp
 [DmUniqueConstraint(new[] { "phone_number" }, "UQ_Users_Phone")]
@@ -821,7 +823,9 @@ public class TenantUser
 
 ## Renaming with PreviousNames
 
-Every annotation that names something has a `PreviousNames` property: `DmTable`, `DmColumn`, `DmIndex`, `DmUniqueConstraint`, `DmCheckConstraint` and `DmForeignKeyConstraint`. List the names the element has had, most recent first, and [reconciliation](./extension-methods/reconciliation-methods#renames) renames it in the database instead of creating a new, empty one beside it.
+To rename a table, column, index or constraint, change its name in the attribute and add the old name to `PreviousNames`. [Reconciliation](./extension-methods/reconciliation-methods#renames) and the [migrator](./migrations#renaming-tables-and-columns) then rename the existing element and keep its data. Without `PreviousNames`, they create a new, empty element.
+
+These attributes have the property: `DmTable`, `DmColumn`, `DmIndex`, `DmUniqueConstraint`, `DmCheckConstraint` and `DmForeignKeyConstraint`.
 
 ```csharp
 [DmTable("app", "customers", PreviousNames = new[] { "users" })]
@@ -836,9 +840,30 @@ public class Customer
 }
 ```
 
-You don't need to list the generated names of indexes and constraints, such as `ix_users_email` or `ck_users_age`. Reconciliation works those out from the table's and the columns' previous names.
+If an element had several names, list all of them.
 
-Previous names cost nothing to keep, because they are only looked at when the current name is missing. The models have the same property (`DmTable.PreviousNames`, `DmColumn.PreviousNames` and so on) for tables described in code.
+You do not need to list names that DapperMatic generated, such as `ix_users_email` or `ck_users_age`. Reconciliation finds those itself.
+
+You can leave the previous names in your model after the rename. They have no effect when the current name exists.
+
+If you build your models in code, use the same property on the model classes, such as `DmTable.PreviousNames` and `DmColumn.PreviousNames`.
+
+## Dropping with DmDropped Attributes
+
+Use these attributes to drop elements that a table no longer has. Put them on the class, and use the names in the database:
+
+```csharp
+[DmTable("app", "customers")]
+[DmDroppedColumns("fax", "legacy_code")]
+[DmDroppedConstraints("ck_customers_age")]
+[DmDroppedIndexes("ix_customers_city")]
+public class Customer
+{
+    // ...
+}
+```
+
+The attributes do nothing on their own. The [migrator](./migrations#dropping-columns-constraints-indexes-and-tables) drops these elements when it runs, and `ReconcileTableAsync` drops them if you set `applyDrops`.
 
 ## Complete Example
 

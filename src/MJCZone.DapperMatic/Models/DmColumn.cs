@@ -44,6 +44,7 @@ public class DmColumn
     /// <param name="defaultExpressionFunc">The default expression function for provider-specific defaults.</param>
     /// <param name="checkExpression">The check expression.</param>
     /// <param name="checkExpressionFunc">The check expression function for provider-specific checks.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     [SetsRequiredMembers]
     public DmColumn(
         string columnName,
@@ -66,7 +67,8 @@ public class DmColumn
         string? defaultExpression = null,
         Func<DbProviderType, string>? defaultExpressionFunc = null,
         string? checkExpression = null,
-        Func<DbProviderType, string>? checkExpressionFunc = null
+        Func<DbProviderType, string>? checkExpressionFunc = null,
+        string? referencedSchemaName = null
     )
         : this(
             null,
@@ -91,7 +93,8 @@ public class DmColumn
             defaultExpression,
             defaultExpressionFunc,
             checkExpression,
-            checkExpressionFunc
+            checkExpressionFunc,
+            referencedSchemaName
         ) { }
 
     /// <summary>
@@ -120,6 +123,7 @@ public class DmColumn
     /// <param name="defaultExpressionFunc">The default expression function for provider-specific defaults.</param>
     /// <param name="checkExpression">The check expression.</param>
     /// <param name="checkExpressionFunc">The check expression function for provider-specific checks.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     [SetsRequiredMembers]
     public DmColumn(
         string? schemaName,
@@ -144,7 +148,8 @@ public class DmColumn
         string? defaultExpression = null,
         Func<DbProviderType, string>? defaultExpressionFunc = null,
         string? checkExpression = null,
-        Func<DbProviderType, string>? checkExpressionFunc = null
+        Func<DbProviderType, string>? checkExpressionFunc = null,
+        string? referencedSchemaName = null
     )
     {
         SchemaName = schemaName;
@@ -162,6 +167,7 @@ public class DmColumn
         IsUnicode = isUnicode;
         IsIndexed = isIndexed;
         IsForeignKey = isForeignKey;
+        ReferencedSchemaName = referencedSchemaName;
         ReferencedTableName = referencedTableName;
         ReferencedColumnName = referencedColumnName;
         OnDelete = onDelete;
@@ -349,6 +355,16 @@ public class DmColumn
     /// Gets or sets a value indicating whether the column is a foreign key.
     /// </summary>
     public bool IsForeignKey { get; set; }
+
+    /// <summary>
+    /// Gets or sets the schema of the referenced table.
+    /// </summary>
+    /// <remarks>
+    /// Null means the table's own schema, and an empty string the database's default schema. Databases without schemas
+    /// ignore it. On MySQL and MariaDB, a table read from the database has the name of the other database here when the
+    /// foreign key references a table in one.
+    /// </remarks>
+    public string? ReferencedSchemaName { get; set; }
 
     /// <summary>
     /// Gets or sets the referenced table name.
@@ -543,7 +559,7 @@ public class DmColumn
             + $"{(IsPrimaryKey ? " PRIMARY KEY" : string.Empty)}"
             + $"{(IsUnique ? " UNIQUE" : string.Empty)}"
             + $"{(IsIndexed ? " INDEXED" : string.Empty)}"
-            + $"{(IsForeignKey ? $" FOREIGN KEY({ReferencedTableName ?? string.Empty}) REFERENCES({ReferencedColumnName ?? string.Empty})" : string.Empty)}"
+            + $"{(IsForeignKey ? $" FOREIGN KEY({(string.IsNullOrEmpty(ReferencedSchemaName) ? string.Empty : $"{ReferencedSchemaName}.")}{ReferencedTableName ?? string.Empty}) REFERENCES({ReferencedColumnName ?? string.Empty})" : string.Empty)}"
             + $"{(IsAutoIncrement ? " AUTOINCREMENT" : string.Empty)}"
             + $"{(!string.IsNullOrWhiteSpace(CheckExpression) ? $" CHECK ({CheckExpression})" : string.Empty)}"
             + $"{(!string.IsNullOrWhiteSpace(DefaultExpression) ? $" DEFAULT {(DefaultExpression.Contains(' ', StringComparison.OrdinalIgnoreCase) ? $"({DefaultExpression})" : DefaultExpression)}" : string.Empty)}";

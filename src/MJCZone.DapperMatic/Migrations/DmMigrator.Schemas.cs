@@ -1,5 +1,6 @@
 using System.Data;
 using System.Reflection;
+using MJCZone.DapperMatic.Migrations.Internal;
 using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Migrations;
@@ -39,6 +40,7 @@ public sealed partial class DmMigrator
     )
     {
         ArgumentNullException.ThrowIfNull(connectionFactory);
+        RefuseHooksForUnregisteredModels();
         ArgumentNullException.ThrowIfNull(schemas);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxParallelism, 1);
         List<string> listed = [.. schemas.Distinct(StringComparer.OrdinalIgnoreCase)];
@@ -47,30 +49,40 @@ public sealed partial class DmMigrator
             throw new ArgumentException("A schema's name is empty.", nameof(schemas));
         }
 
+        string defaultSchema;
         using (var probe = connectionFactory())
         {
             if (!probe.SupportsSchemas())
             {
                 throw new NotSupportedException($"{probe.GetDbProviderType()} has no schemas to migrate: use MigrateAsync.");
             }
+
+            defaultSchema = TableStateLedger.GetTableKey(probe, null, "t").Split('.')[0];
         }
 
         var sharedTables = new HashSet<DmTable>(DmSchemaLayout.SharedModels.Select(DmTableFactory.GetTable), ReferenceEqualityComparer.Instance);
         var shared = _tables.Where(t => sharedTables.Contains(t) || sharedTables.Any(s => Same(s.TableName, t.TableName))).ToList();
         var perSchema = _tables.Except(shared).ToList();
-        RefuseForeignKeysToShared(perSchema, shared);
+        List<DmTable> allShared = [.. shared.Union(sharedTables)];
 
         var sharedSchema = DmSchemaLayout.SharedSchemaName;
+        if (_drops.FirstOrDefault(d => d.SchemaName is not null && !listed.Append(sharedSchema).Any(s => Same(s, d.SchemaName))) is { TableName: not null } stray)
+        {
+            throw new InvalidOperationException(
+                $"Table '{stray.TableName}' is declared as dropped from schema '{stray.SchemaName}', which is not being migrated."
+            );
+        }
+
         var sharedListed = sharedSchema is not null && listed.Contains(sharedSchema, StringComparer.OrdinalIgnoreCase);
         var outcomes = new List<DmSchemaMigrationOutcome>();
-        if (shared.Count > 0 || sharedListed)
+        if (shared.Count > 0 || sharedListed || _drops.Any(d => sharedSchema is not null && Same(d.SchemaName, sharedSchema)))
         {
-            List<DmTable> tables =
+            List<(DmTable Copy, DmTable Model)> tables =
             [
-                .. shared.Select(t => sharedSchema is null ? t : InSchema(t, sharedSchema)),
-                .. sharedListed ? perSchema.Select(t => InSchema(t, sharedSchema!)) : [],
+                .. shared.Select(t => (sharedSchema is null ? t : InSchema(t, sharedSchema, SchemaOf), t)),
+                .. sharedListed ? perSchema.Select(t => (InSchema(t, sharedSchema!, SchemaOf), t)) : [],
             ];
-            outcomes.Add(await RunAsync(sharedSchema ?? Options.SchemaName, tables, isShared: true, cancellationToken).ConfigureAwait(false));
+            outcomes.Add(await RunSchemaAsync(sharedSchema ?? Options.SchemaName, tables, isShared: true, cancellationToken).ConfigureAwait(false));
         }
 
         var others = listed.Where(s => !sharedListed || !Same(s, sharedSchema!)).ToList();
@@ -80,25 +92,49 @@ public sealed partial class DmMigrator
                 Enumerable.Range(0, others.Count),
                 new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken },
                 async (i, token) =>
-                    results[i] = await RunAsync(others[i], [.. perSchema.Select(t => InSchema(t, others[i]))], isShared: false, token)
+                    results[i] = await RunSchemaAsync(others[i], [.. perSchema.Select(t => (InSchema(t, others[i], SchemaOf), t))], isShared: false, token)
                         .ConfigureAwait(false)
             )
             .ConfigureAwait(false);
         outcomes.AddRange(results);
         return new DmSchemaMigrationResult { Schemas = outcomes };
 
-        async Task<DmSchemaMigrationOutcome> RunAsync(string? schema, List<DmTable> tables, bool isShared, CancellationToken token)
+        // The schema of a table that a foreign key of a model copied into a schema references, or null for that same schema.
+        string? SchemaOf(string schema, string? referencedSchema, string? referencedTable)
+        {
+            string OrDefault(string? name) => string.IsNullOrWhiteSpace(name) ? defaultSchema : name;
+            bool Is(DmTable t) =>
+                Same(t.TableName, referencedTable) && (referencedSchema is null || Same(OrDefault(t.SchemaName), OrDefault(referencedSchema)));
+
+            var found =
+                allShared.FirstOrDefault(Is) is { } target ? sharedSchema ?? target.SchemaName ?? string.Empty
+                : perSchema.Any(Is) ? null
+                : referencedSchema;
+            return Same(found, schema) ? null : found;
+        }
+
+        async Task<DmSchemaMigrationOutcome> RunSchemaAsync(string? schema, List<(DmTable Copy, DmTable Model)> tables, bool isShared, CancellationToken token)
         {
             try
             {
                 using var db = connectionFactory();
-                var migrator = new DmMigrator(Options.ForSchema(schema));
-                foreach (var table in tables)
+                var migrator = new DmMigrator(Options.ForSchema(schema)) { _runsAtOnce = maxParallelism };
+                migrator._hooks.AddRange(_hooks);
+
+                // A drop that names no schema is for the listed schemas; the shared one may hold the table now.
+                var isListed = schema is not null && listed.Contains(schema, StringComparer.OrdinalIgnoreCase);
+                migrator._drops.AddRange(
+                    _drops
+                        .Where(d => d.SchemaName is null ? isListed && !(isShared && shared.Any(t => Same(t.TableName, d.TableName))) : Same(d.SchemaName, schema))
+                        .Select(d => (schema, d.TableName))
+                );
+                foreach (var (copy, model) in tables)
                 {
-                    migrator.AddTable(table);
+                    var origin = _origins[model];
+                    migrator.Register(copy, origin.ModelType, origin.Source);
                 }
 
-                var result = await migrator.MigrateAsync(db, force, token).ConfigureAwait(false);
+                var result = await migrator.RunAsync(db, force, token).ConfigureAwait(false);
                 return new DmSchemaMigrationOutcome { SchemaName = schema, IsShared = isShared, Result = result };
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -110,26 +146,8 @@ public sealed partial class DmMigrator
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    // A foreign key names its table without a schema, so in a tenant's schema one to a shared table would point at a
-    // table of the tenant's own, which does not exist.
-    private static void RefuseForeignKeysToShared(List<DmTable> perSchema, List<DmTable> shared)
-    {
-        foreach (var table in perSchema)
-        {
-            var referenced = table.ForeignKeyConstraints.Select(fk => fk.ReferencedTableName)
-                .Concat(table.Columns.Where(c => c.IsForeignKey).Select(c => c.ReferencedTableName));
-            if (referenced.FirstOrDefault(name => shared.Any(s => Same(s.TableName, name))) is { } name)
-            {
-                throw new InvalidOperationException(
-                    $"{table.TableName} is migrated into every schema and has a foreign key to {name}, which is shared: a "
-                        + "foreign key across schemas is not supported. Drop the foreign key (keep the column), or share the table."
-                );
-            }
-        }
-    }
-
     // A copy of a model in another schema, its parts too; the model is cached by DmTableFactory and left as it is.
-    private static DmTable InSchema(DmTable table, string schemaName)
+    private static DmTable InSchema(DmTable table, string schemaName, Func<string, string?, string?, string?> schemaOf)
     {
         T Copy<T>(T item)
             where T : class => (T)ShallowCopy.Invoke(item, null)!;
@@ -144,12 +162,26 @@ public sealed partial class DmMigrator
 
         var copy = Copy(table);
         copy.SchemaName = schemaName;
-        copy.Columns = [.. table.Columns.Select(c => InIt(c.Copy(), x => x.SchemaName = schemaName))];
+        copy.Columns = [.. table.Columns.Select(c => InIt(
+                c.Copy(),
+                x =>
+                {
+                    x.SchemaName = schemaName;
+                    x.ReferencedSchemaName = c.IsForeignKey ? schemaOf(schemaName, c.ReferencedSchemaName, c.ReferencedTableName) : null;
+                }
+            ))];
         copy.PrimaryKeyConstraint = table.PrimaryKeyConstraint is { } key ? InIt(key, x => x.SchemaName = schemaName) : null;
         copy.CheckConstraints = [.. table.CheckConstraints.Select(c => InIt(c, x => x.SchemaName = schemaName))];
         copy.DefaultConstraints = [.. table.DefaultConstraints.Select(c => InIt(c, x => x.SchemaName = schemaName))];
         copy.UniqueConstraints = [.. table.UniqueConstraints.Select(c => InIt(c, x => x.SchemaName = schemaName))];
-        copy.ForeignKeyConstraints = [.. table.ForeignKeyConstraints.Select(c => InIt(c, x => x.SchemaName = schemaName))];
+        copy.ForeignKeyConstraints = [.. table.ForeignKeyConstraints.Select(c => InIt(
+                c,
+                x =>
+                {
+                    x.SchemaName = schemaName;
+                    x.ReferencedSchemaName = schemaOf(schemaName, c.ReferencedSchemaName, c.ReferencedTableName);
+                }
+            ))];
         copy.Indexes = [.. table.Indexes.Select(c => InIt(c, x => x.SchemaName = schemaName))];
         return copy;
     }

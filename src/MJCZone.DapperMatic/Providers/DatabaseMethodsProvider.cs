@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data;
+using System.Data.Common;
 using MJCZone.DapperMatic.Interfaces;
 
 namespace MJCZone.DapperMatic.Providers;
@@ -18,6 +19,9 @@ public static class DatabaseMethodsProvider
     };
 
     private static readonly ConcurrentDictionary<string, IDatabaseMethodsFactory> CustomFactories = new();
+
+    // The factories above can be replaced, by ones that may not know their drivers' errors.
+    private static readonly IDatabaseMethodsFactory[] BuiltInFactories = [.. NativeFactories.Values];
 
     /// <summary>
     /// Registers a custom database methods factory.
@@ -71,4 +75,16 @@ public static class DatabaseMethodsProvider
 
         throw new NotSupportedException($"No factory found for connection type {db.GetType().FullName}");
     }
+
+    /// <summary>
+    /// Classifies an error with the provider whose driver threw it.
+    /// </summary>
+    /// <param name="error">The error.</param>
+    /// <returns>The kind of error, or null when no provider recognizes the driver.</returns>
+    internal static DmDatabaseErrorKind? ClassifyError(DbException error) =>
+        CustomFactories
+            .Values.Concat(NativeFactories.Values)
+            .Concat(BuiltInFactories)
+            .Select(factory => factory.ClassifyError(error))
+            .FirstOrDefault(kind => kind is not null);
 }

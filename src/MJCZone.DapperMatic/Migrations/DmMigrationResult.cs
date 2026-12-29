@@ -22,6 +22,11 @@ public sealed class DmMigrationResult
     public IReadOnlyList<DmTableMigrationResult> Tables { get; init; } = [];
 
     /// <summary>
+    /// Gets what the run did with each table declared as dropped. Tables that an earlier run dropped are left out.
+    /// </summary>
+    public IReadOnlyList<DmTableDropResult> TableDrops { get; init; } = [];
+
+    /// <summary>
     /// Gets the tables that were reconciled and recorded.
     /// </summary>
     public IReadOnlyList<DmTableMigrationResult> Reconciled =>
@@ -42,5 +47,6 @@ public sealed class DmMigrationResult
     /// <summary>
     /// Gets a value indicating whether nothing was left pending.
     /// </summary>
-    public bool IsComplete => Tables.All(t => t.Outcome != DmTableMigrationOutcome.Pending);
+    public bool IsComplete =>
+        Tables.All(t => t.Outcome != DmTableMigrationOutcome.Pending) && TableDrops.All(d => d.Blocked is null);
 }

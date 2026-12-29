@@ -35,6 +35,7 @@ public interface IDatabaseForeignKeyConstraintMethods
     /// <param name="referencedColumns">The referenced columns.</param>
     /// <param name="onDelete">The action on delete.</param>
     /// <param name="onUpdate">The action on update.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the constraint was created, otherwise false.</returns>
@@ -48,6 +49,7 @@ public interface IDatabaseForeignKeyConstraintMethods
         DmOrderedColumn[] referencedColumns,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
         DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
+        string? referencedSchemaName = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );

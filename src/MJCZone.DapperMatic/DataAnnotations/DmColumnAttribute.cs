@@ -37,6 +37,7 @@ public sealed class DmColumnAttribute : Attribute
     /// <param name="referencedColumnName">The referenced column name if this column is a foreign key.</param>
     /// <param name="onDelete">The action to take when a referenced row is deleted.</param>
     /// <param name="onUpdate">The action to take when a referenced row is updated.</param>
+    /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     public DmColumnAttribute(
         string? columnName = null,
         string? providerDataType = null,
@@ -55,7 +56,8 @@ public sealed class DmColumnAttribute : Attribute
         string? referencedTableName = null,
         string? referencedColumnName = null,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
-        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction
+        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
+        string? referencedSchemaName = null
     )
     {
         ColumnName = columnName;
@@ -77,6 +79,7 @@ public sealed class DmColumnAttribute : Attribute
         };
         IsIndexed = isIndexed;
         IsForeignKey = isForeignKey;
+        ReferencedSchemaName = referencedSchemaName;
         ReferencedTableName = referencedTableName;
         ReferencedColumnName = referencedColumnName;
         OnDelete = onDelete;
@@ -153,6 +156,11 @@ public sealed class DmColumnAttribute : Attribute
     /// Gets a value indicating whether the column is a foreign key.
     /// </summary>
     public bool IsForeignKey { get; }
+
+    /// <summary>
+    /// Gets the schema of the referenced table, or null when it is not stated.
+    /// </summary>
+    public string? ReferencedSchemaName { get; }
 
     /// <summary>
     /// Gets the referenced table name for the foreign key.

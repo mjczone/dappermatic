@@ -94,6 +94,7 @@ public partial class PostgreSqlMethods
                                 else 'OTHER'
                             end as constraint_type,
                             pg_catalog.pg_get_constraintdef(r.oid, true) as constraint_definition,
+                            referenced_schemas.nspname as referenced_schema_name,
                             referenced_tables.relname as referenced_table_name,
                             array_to_string(r.conkey, ',') as column_ordinals_csv,
                             array_to_string(r.confkey, ',') as referenced_column_ordinals_csv,
@@ -118,6 +119,7 @@ public partial class PostgreSqlMethods
                             join pg_class as tables on r.conrelid = tables.oid
                             left outer join pg_class as indexes on r.conindid = indexes.oid
                             left outer join pg_class as referenced_tables on r.confrelid = referenced_tables.oid
+                            left outer join pg_catalog.pg_namespace as referenced_schemas on referenced_tables.relnamespace = referenced_schemas.oid
                         where
                             schemas.nspname not like 'pg_%'
                             and schemas.nspname != 'information_schema'
@@ -137,6 +139,7 @@ public partial class PostgreSqlMethods
             /* CHECK, UNIQUE, FOREIGN KEY, PRIMARY KEY */
             string constraint_type,
             string constraint_definition,
+            string referenced_schema_name,
             string referenced_table_name,
             string column_ordinals_csv,
             string referenced_column_ordinals_csv,
@@ -147,6 +150,12 @@ public partial class PostgreSqlMethods
         var referencedTableNames = constraintResults
             .Where(c => c.constraint_type == "FOREIGN KEY")
             .Select(c => c.referenced_table_name.ToLowerInvariant())
+            .Distinct()
+            .ToArray();
+        // A foreign key can reference a table in another schema.
+        var referencedSchemaNames = constraintResults
+            .Where(c => c.constraint_type == "FOREIGN KEY")
+            .Select(c => c.referenced_schema_name.ToLowerInvariant())
             .Distinct()
             .ToArray();
         var referencedColumnsSql = """
@@ -161,7 +170,7 @@ public partial class PostgreSqlMethods
                             JOIN pg_catalog.pg_namespace AS schemas ON tables.relnamespace = schemas.oid
                         where
                             schemas.nspname not like 'pg_%' and schemas.nspname != 'information_schema' and columns.attnum > 0 and not columns.attisdropped
-                            AND lower(schemas.nspname) = @schemaName
+                            AND lower(schemas.nspname) = ANY (@referencedSchemaNames)
                             AND lower(tables.relname) = ANY (@referencedTableNames)
                         order by schema_name, table_name, column_ordinal;
 
@@ -172,7 +181,7 @@ public partial class PostgreSqlMethods
                 : await QueryAsync<(string schema_name, string table_name, string column_name, int column_ordinal)>(
                         db,
                         referencedColumnsSql,
-                        new { schemaName, referencedTableNames },
+                        new { referencedSchemaNames, referencedTableNames },
                         tx: tx,
                         cancellationToken: cancellationToken
                     )
@@ -211,7 +220,8 @@ public partial class PostgreSqlMethods
                             return new DmOrderedColumn(
                                 referencedColumnsResults
                                     .First(c =>
-                                        c.table_name.Equals(
+                                        c.schema_name.Equals(row.referenced_schema_name, StringComparison.OrdinalIgnoreCase)
+                                        && c.table_name.Equals(
                                             row.referenced_table_name,
                                             StringComparison.OrdinalIgnoreCase
                                         )
@@ -229,7 +239,8 @@ public partial class PostgreSqlMethods
                         row.referenced_table_name,
                         referencedColumns,
                         row.delete_rule.ToForeignKeyAction(),
-                        row.update_rule.ToForeignKeyAction()
+                        row.update_rule.ToForeignKeyAction(),
+                        OtherSchemaOrNull(row.schema_name, row.referenced_schema_name)
                     );
                 })
                 .ToArray();
@@ -412,7 +423,8 @@ public partial class PostgreSqlMethods
                             !string.IsNullOrWhiteSpace(c.ColumnName)
                             && c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
-                        ?.Expression
+                        ?.Expression,
+                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName
                 );
 
                 // Apply standardized auto-increment detection

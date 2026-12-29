@@ -147,12 +147,27 @@ SQLite's `ALTER TABLE` statement has significant restrictions - it cannot modify
 3. **Schema Recreation**: Drops and recreates the table with the new schema structure
 4. **Intelligent Data Migration**: Copies compatible data from the temporary table to the new table
 5. **Transaction Safety**: The entire process runs within a transaction for atomicity
-6. **Foreign Key Handling**: Temporarily disables foreign key enforcement during recreation, then restores the connection's original setting
+6. **Foreign Key Handling**: Turns off foreign key enforcement while it recreates the table, and then restores your setting
 
 This means operations like `DropColumnIfExistsAsync()`, `CreateColumnIfNotExistsAsync()`, and constraint modifications work seamlessly in SQLite, just like other providers - you don't need to worry about SQLite's native limitations.
 
 ::: warning Recreating a referenced table inside a transaction
-SQLite cannot switch foreign key enforcement off once a transaction has begun. If you pass a transaction and foreign keys are on, dropping the old table would fire the foreign keys of every other table that references it: `ON DELETE CASCADE` rows would be deleted and `NO ACTION` rows would block the drop. DapperMatic therefore refuses with an `InvalidOperationException` instead of recreating a table that other tables reference. Either make the change without a transaction, or run `PRAGMA foreign_keys = 0` before beginning the transaction. Tables that nothing else references are unaffected.
+DapperMatic throws an `InvalidOperationException` if all of these are true:
+
+- You pass a transaction.
+- Foreign keys are on.
+- Another table references the table that you want to change.
+
+SQLite cannot turn off foreign keys inside a transaction. If DapperMatic dropped the old table with foreign keys on, SQLite could delete rows from the other table.
+
+To make the change, use one of these solutions:
+
+- Do not pass a transaction.
+- Run `PRAGMA foreign_keys = 0` before you start the transaction.
+:::
+
+::: info Triggers
+SQLite deletes a table's triggers when DapperMatic drops the old table. DapperMatic creates them again on the new table. If you drop a column that a trigger uses, DapperMatic throws an exception and changes nothing. Drop or change the trigger first.
 :::
 
 ## Custom Providers
@@ -533,16 +548,16 @@ These mappings are verified by automated tests. For the most up-to-date and deta
 | `int`     | `INT(10)`     | `INT(10)`    | `INT4`     | `INT`      | PostgreSQL: INTEGER alias |
 | `uint`    | `BIGINT`      | `INT UNSIGNED` | `INT8`   | `INTEGER`  | |
 | `long`    | `BIGINT(19)`  | `BIGINT(19)` | `INT8`     | `BIGINT`   | PostgreSQL: BIGINT alias |
-| `ulong`   | `DECIMAL(20,0)` | `BIGINT UNSIGNED` | `NUMERIC(20,0)` | `BIGINT` | SQLite holds values up to `long.MaxValue` as integers |
-| `Int128`, `UInt128` | `VARCHAR(40)` | `VARCHAR(40)` | `VARCHAR(40)` | `VARCHAR(40)` | Stored as their digits |
-| `BigInteger` | `VARCHAR(MAX)` | `TEXT` | `TEXT` | `TEXT` | Stored as its digits |
+| `ulong`   | `DECIMAL(20,0)` | `BIGINT UNSIGNED` | `NUMERIC(20,0)` | `BIGINT` | SQLite stores values up to `long.MaxValue` as integers |
+| `Int128`, `UInt128` | `VARCHAR(40)` | `VARCHAR(40)` | `VARCHAR(40)` | `VARCHAR(40)` | Stored as text |
+| `BigInteger` | `VARCHAR(MAX)` | `TEXT` | `TEXT` | `TEXT` | Stored as text |
 
 ::: info Integer Type Notes
 - **PostgreSQL Internal Names**: `INT2`, `INT4`, `INT8` are internal PostgreSQL type names (aliases for `SMALLINT`, `INTEGER`, `BIGINT`)
 - **Display Width**: MySQL 8.0.19+ deprecated display widths except for `TINYINT(1)` (boolean). Older versions may show different widths.
-- **SQLite Type Affinity**: SQLite maps all integer types to INTEGER storage class but preserves type names for compatibility. System.Data.SQLite reads a column as the type its declared name suggests, so each .NET type is declared wide enough for its whole range.
-- **Unsigned types**: Only MySQL and MariaDB have them. Elsewhere each unsigned type gets the next larger signed type, so every value fits.
-- **Integers beyond 64 bits** are stored as text: every driver reads `DECIMAL` and `NUMERIC` columns into `System.Decimal`, which overflows past 28 digits.
+- **SQLite Type Affinity**: SQLite maps all integer types to INTEGER storage class but preserves type names for compatibility. System.Data.SQLite uses the declared type name to choose a .NET type, so DapperMatic declares a type that is large enough for every value.
+- **Unsigned types**: Only MySQL and MariaDB have unsigned types. On other databases, DapperMatic uses a larger signed type.
+- **Integers larger than 64 bits**: DapperMatic stores them as text, because they can be too large for a .NET `decimal`.
 :::
 
 ### Floating Point Types
@@ -555,7 +570,7 @@ These mappings are verified by automated tests. For the most up-to-date and deta
 
 ::: info Floating Point Notes
 - **PostgreSQL Internal Names**: `FLOAT4`, `FLOAT8` are internal names for `REAL` and `DOUBLE PRECISION`
-- **MySQL**: `FLOAT` is single precision, and `REAL` means `DOUBLE`. Before 0.2, `double` was mapped to `FLOAT`, which kept only about 7 significant digits; tables created then still have it.
+- **MySQL**: `FLOAT` has single precision. DapperMatic versions before 0.2 created `FLOAT` columns for `double`, which keep only about 7 significant digits. Upgrading does not change those columns.
 :::
 
 ### Decimal Types
@@ -616,8 +631,10 @@ public decimal Price { get; set; }
 | `string`  | `NCHAR(234)` | `CHAR(234)` | `BPCHAR(234)` | `NCHAR(234)` | Yes  | 234    | Yes           | Fixed-length NCHAR |
 
 ::: info String Type Notes
-- **SQL Server**: text is `NVARCHAR` unless the column says `isUnicode: false`, because `VARCHAR` stores every character outside its code page as `?`, without an error. `NVARCHAR` can state up to 4,000 characters and `VARCHAR` up to 8,000; a longer `length` becomes `MAX`. `NVARCHAR` takes two bytes a character, and an index key can hold 1,700 bytes (900 for a clustered key).
-- **MySQL / MariaDB**: tables are created as `utf8mb4`. The MySql.Data driver uses the server's own character set unless the connection string has `CharSet=utf8mb4`, and where that is `latin1`, as on MySQL 5.7, other characters are sent as `?`.
+- **SQL Server**: DapperMatic creates `NVARCHAR` columns. To create `VARCHAR` instead, set `isUnicode: false`. `VARCHAR` replaces characters that are not in its code page with `?`, and does not report an error.
+- **SQL Server lengths**: The maximum length is 4,000 for `NVARCHAR` and 8,000 for `VARCHAR`. If you specify a greater length, DapperMatic uses `MAX`.
+- **SQL Server indexes**: An index key can contain up to 1,700 bytes, or 900 bytes in a clustered index. `NVARCHAR` uses two bytes for each character.
+- **MySQL / MariaDB**: DapperMatic creates tables with the `utf8mb4` character set. If you use the MySql.Data driver, add `CharSet=utf8mb4` to the connection string. Otherwise, the driver uses the server's character set and can replace characters with `?`.
 :::
 
 ::: tip String Type Configuration
@@ -660,7 +677,7 @@ public string AsciiOnly { get; set; }
 | `TimeOnly`       | `TIME`           | `TIME`      | `TIME`       | `TIME`     | .NET 6+ |
 
 ::: info Date & Time Notes
-- **SQL Server**: `DATETIME2` keeps 100 nanoseconds; `precision` sets fewer digits, as in `[DmColumn(precision: 3)]`. Dapper sends dates as `DATETIME`, which is coarser, unless `DapperMaticTypeMapping.Initialize()` was called: see [Dates on SQL Server](./dml-query-support#dates-on-sql-server).
+- **SQL Server**: `DATETIME2` stores times to 100 nanoseconds. To store fewer digits, set `precision`, as in `[DmColumn(precision: 3)]`. Call `DapperMaticTypeMapping.Initialize()` so that Dapper also sends `DATETIME2`. See [Dates on SQL Server](./dml-query-support#dates-on-sql-server).
 - **PostgreSQL**: `TIMESTAMPTZ` = timestamp with time zone, `INTERVAL` for time spans/durations
 - **MySQL**: DateTime precision defaults can vary by version. Modern MySQL supports fractional seconds.
 - **SQLite**: Stores date/time as TEXT, INTEGER, or REAL. DapperMatic uses TEXT format for compatibility.
@@ -755,8 +772,8 @@ All collection types are serialized as JSON:
 | `IDictionary<string, string>`     | `VARCHAR(MAX)` | `JSON` | `JSONB`    | `TEXT` | JSON object |
 
 ::: info Collection Type Notes
-- All collections are serialized as JSON for storage. A collection of simple values, such as `List<string>`, is written as JSON only with `StoreSimpleCollectionsAsJson` or `RegisterJsonTypes`; see [DML Query Support](./dml-query-support#collections-and-in-lists).
-- **PostgreSQL**: Before 0.2, `Dictionary<string, string>` was mapped to `HSTORE`. Existing `hstore` columns can still be read; Npgsql returns them as dictionaries.
+- DapperMatic creates JSON columns for all collections. To write a collection of simple values, such as `List<string>`, you must first turn on JSON storage. See [Collections and IN Lists](./dml-query-support#collections-and-in-lists).
+- **PostgreSQL**: DapperMatic versions before 0.2 created `HSTORE` columns for `Dictionary<string, string>`. You can still read those columns.
 - **PostgreSQL JSONB**: Binary JSON format for other collections (faster indexing than JSON)
 - **MariaDB 10.x**: `JSON` is actually `LONGTEXT` with JSON validation
 - Generic types work the same: `List<T>`, `Dictionary<K,V>`, etc.

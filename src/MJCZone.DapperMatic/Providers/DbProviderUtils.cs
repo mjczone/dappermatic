@@ -1,3 +1,6 @@
+using System.Data.Common;
+using System.Globalization;
+using System.Reflection;
 using System.Text.RegularExpressions;
 
 namespace MJCZone.DapperMatic.Providers;
@@ -118,5 +121,33 @@ public static partial class DbProviderUtils
         return Version.TryParse(version, out var vs)
             ? vs
             : throw new ArgumentException($"Could not extract version from: {versionString}", nameof(versionString));
+    }
+
+    /// <summary>
+    /// Reads a number from a property that only the driver's own error type has.
+    /// </summary>
+    /// <param name="error">The error.</param>
+    /// <param name="property">The property's name.</param>
+    /// <returns>The number, or null when the error has no such property.</returns>
+    /// <remarks>
+    /// Takes the most derived property of the name: MySqlConnector hides DbException's int ErrorCode with an enum, which
+    /// a search of the whole hierarchy would find twice.
+    /// </remarks>
+    internal static int? GetErrorNumber(DbException error, string property)
+    {
+        for (var type = error.GetType(); type is not null; type = type.BaseType)
+        {
+            if (type.GetProperty(property, BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly) is { } found)
+            {
+                return found.GetValue(error) switch
+                {
+                    int i => i,
+                    Enum e => Convert.ToInt32(e, CultureInfo.InvariantCulture),
+                    _ => null,
+                };
+            }
+        }
+
+        return null;
     }
 }

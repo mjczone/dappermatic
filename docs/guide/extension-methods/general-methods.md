@@ -16,12 +16,11 @@ General methods provide core utility functionality for database connections, inc
 
 ## Connection Testing
 
-DapperMatic has no connection test of its own. Open the connection, or call `GetDatabaseVersionAsync`, which throws
-when the database cannot be reached:
+To test a connection, call `GetDatabaseVersionAsync`. It throws an exception if it cannot connect to the database:
 
 ```csharp
 using var connection = new SqlConnection(connectionString);
-var version = await connection.GetDatabaseVersionAsync(); // throws if the database cannot be reached
+var version = await connection.GetDatabaseVersionAsync();
 ```
 
 ## Database Version Information
@@ -290,4 +289,4 @@ catch (InvalidOperationException ex)
 }
 ```
 
-General methods provide the foundation for all other DapperMatic operations, enabling robust connection management and cross-provider compatibility.
+General methods provide the foundation for all other DapperMatic operations, enabling robust connection management and cross-provider compatibility.

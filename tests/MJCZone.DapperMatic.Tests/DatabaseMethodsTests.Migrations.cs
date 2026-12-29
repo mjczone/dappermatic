@@ -3,6 +3,7 @@ using Dapper;
 using MJCZone.DapperMatic.Migrations;
 using MJCZone.DapperMatic.Migrations.Internal;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers;
 
 namespace MJCZone.DapperMatic.Tests;
 
@@ -363,15 +364,9 @@ public abstract partial class DatabaseMethodsTests
 
         await ResetMigrationTablesAsync(db, "mg_ledger_timeout", "mg_timeout");
         using var holder = await OpenAnotherConnectionAsync();
-        using var holderTx = holder.GetDbProviderType() == DbProviderType.MySql ? null : holder.BeginTransaction();
-        var release = await MigrationLock.AcquireAsync(
-            holder,
-            holderTx,
-            MigrationLock.GetName("mg-timeout-lock"),
-            TimeSpan.FromSeconds(5),
-            () => { },
-            CancellationToken.None
-        );
+        var holding = DatabaseMethodsProvider.GetMethods(holder).CreateMigrationScope(holder);
+        await holding.BeginAsync(TimeSpan.FromSeconds(5));
+        await holding.TakeLockAsync(MigrationLock.GetName("mg-timeout-lock"), TimeSpan.FromSeconds(5), () => { });
 
         var events = new List<DmMigrationEvent>();
         var options = new DmMigrationOptions
@@ -387,12 +382,7 @@ public abstract partial class DatabaseMethodsTests
         Assert.Contains(events, e => e.Kind == DmMigrationEventKind.WaitingForLock);
 
         // Nothing was done: the ledger the run would have created was rolled back, or never created.
-        if (release is not null)
-        {
-            await release();
-        }
-
-        holderTx?.Rollback();
+        await holding.DisposeAsync();
         Assert.False(await db.DoesTableExistAsync(null, "mg_timeout"));
 
         await ResetMigrationTablesAsync(db, "mg_ledger_timeout", "mg_timeout");

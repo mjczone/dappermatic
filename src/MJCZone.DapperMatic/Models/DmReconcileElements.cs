@@ -4,10 +4,9 @@ namespace MJCZone.DapperMatic.Models;
 /// Selects which schema elements a reconciliation considers.
 /// </summary>
 /// <remarks>
-/// Reconciliation is additive: elements present in the model but missing from the database are created,
-/// and nothing is ever dropped. These flags narrow which kinds of element are eligible to be created; they
-/// never enable a destructive operation. Whether existing columns may be altered is a separate choice, made with
-/// the <c>applySafeAlterations</c> parameter of reconciliation.
+/// These flags narrow which kinds of missing element are created. They never enable a destructive operation. Whether
+/// existing columns may be altered, and whether elements the model declares as dropped are dropped, are separate choices,
+/// made with the <c>applySafeAlterations</c> and <c>applyDrops</c> parameters of reconciliation.
 /// </remarks>
 [Flags]
 public enum DmReconcileElements
