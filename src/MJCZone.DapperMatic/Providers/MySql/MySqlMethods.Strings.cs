@@ -1,4 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Security;
 
@@ -531,4 +534,470 @@ public partial class MySqlMethods
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
     }
     #endregion // View Strings
+
+    #region Filtered View Strings
+
+    /// <summary>
+    /// Creates SQL that lists the views of the database.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="viewNameFilter">Optional filter for view names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetFilteredViews(string? schemaName, string? viewNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(viewNameFilter) ? null : ToLikeString(viewNameFilter);
+        var sql = $"""
+            SELECT TABLE_NAME AS view_name, VIEW_DEFINITION AS view_definition, SECURITY_TYPE AS security_type, CHECK_OPTION AS check_option
+            FROM INFORMATION_SCHEMA.VIEWS
+            WHERE TABLE_SCHEMA = DATABASE() AND VIEW_DEFINITION IS NOT NULL
+                {(where is null ? string.Empty : "AND TABLE_NAME LIKE @where")}
+            ORDER BY TABLE_NAME
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that lists the columns of a table or view, without invisible ones.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetViewableColumns(string? schemaName, string tableName)
+    {
+        const string sql = """
+            SELECT COLUMN_NAME
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @tableName AND EXTRA NOT LIKE '%INVISIBLE%'
+            ORDER BY ORDINAL_POSITION
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName) });
+    }
+
+    /// <summary>
+    /// Creates SQL to create or replace a filtered view.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="view">The view.</param>
+    /// <param name="columns">The columns of the table.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateFilteredView(
+        string? schemaName,
+        string tableName,
+        DmMySqlFilteredView view,
+        IEnumerable<string> columns
+    )
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        ValidateFilterCondition(view.Where);
+
+        // The server does not keep the text of the condition, so the view notes it, in a condition that is always true
+        var note = $"'dapper_matic:{Encode(NormalizeName(tableName))}:{Encode(view.Where)}' <> ''";
+        return $"CREATE OR REPLACE SQL SECURITY DEFINER VIEW {GetSchemaQualifiedIdentifierName(schemaName, view.Name)} AS "
+            + $"SELECT {string.Join(", ", columns.Select(QuoteStoredName))} FROM {GetSchemaQualifiedIdentifierName(schemaName, tableName)} "
+            + $"WHERE ({view.Where.Replace("{schema}.", string.Empty, StringComparison.Ordinal)}) AND {note}"
+            + (view.CheckWrites ? " WITH CASCADED CHECK OPTION" : string.Empty);
+    }
+
+    /// <summary>
+    /// Creates SQL to rename a view.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="viewName">The view name.</param>
+    /// <param name="newViewName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameFilteredView(string? schemaName, string viewName, string newViewName) =>
+        $"RENAME TABLE {GetSchemaQualifiedIdentifierName(schemaName, viewName)} TO {GetSchemaQualifiedIdentifierName(schemaName, newViewName)}";
+
+    #endregion // Filtered View Strings
+
+    #region Grant Strings
+
+    /// <summary>
+    /// Creates SQL that lists the permissions on a table or view.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table or view name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetPermissions(string? schemaName, string tableName)
+    {
+        const string sql = """
+            SELECT GRANTEE AS grantee, PRIVILEGE_TYPE AS permission
+            FROM INFORMATION_SCHEMA.TABLE_PRIVILEGES
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @tableName AND PRIVILEGE_TYPE <> 'USAGE'
+            ORDER BY GRANTEE, PRIVILEGE_TYPE
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName) });
+    }
+
+    /// <summary>
+    /// Creates SQL to give a role or user permissions on a table or view.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table or view name.</param>
+    /// <param name="role">The role or user.</param>
+    /// <param name="privileges">The permissions.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlGrant(string? schemaName, string tableName, string role, DmMySqlTablePrivileges privileges) =>
+        $"GRANT {string.Join(", ", GetPrivilegeNames(privileges))} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)} TO {QuoteAccount(role)}";
+
+    /// <summary>
+    /// Creates SQL to take permissions on a table or view away from a role or user.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table or view name.</param>
+    /// <param name="role">The role or user.</param>
+    /// <param name="privileges">The permissions.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRevoke(string? schemaName, string tableName, string role, DmMySqlTablePrivileges privileges) =>
+        $"REVOKE {string.Join(", ", GetPrivilegeNames(privileges))} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)} FROM {QuoteAccount(role)}";
+
+    #endregion // Grant Strings
+
+    #region Role Strings
+
+    /// <summary>
+    /// Creates SQL that lists the roles of the server.
+    /// </summary>
+    /// <param name="isMariaDb">Whether the server is MariaDB.</param>
+    /// <param name="roleNameFilter">Optional filter for role names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetRoles(bool isMariaDb, string? roleNameFilter = null)
+    {
+        // MySQL does not mark a role: it is a user that cannot connect, because it is locked and has no password
+        var isRole = isMariaDb
+            ? "is_role = 'Y'"
+            : "account_locked = 'Y' AND password_expired = 'Y' AND authentication_string = '' AND Host = '%'";
+        var where = string.IsNullOrWhiteSpace(roleNameFilter) ? null : ToLikeString(roleNameFilter);
+        var sql = $"""
+            SELECT User AS role_name
+            FROM mysql.user
+            WHERE {isRole}
+                {(where is null ? string.Empty : "AND User LIKE @where")}
+            ORDER BY User
+            """;
+        return (sql, new { where });
+    }
+
+    /// <summary>
+    /// Creates SQL to create a role.
+    /// </summary>
+    /// <param name="role">The role.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateRole(DmMySqlRole role) => $"CREATE ROLE {QuoteStoredName(role.Name)}";
+
+    /// <summary>
+    /// Creates SQL to rename a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="newRoleName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameRole(string roleName, string newRoleName) =>
+        $"RENAME USER {QuoteStoredName(roleName)} TO {QuoteStoredName(newRoleName)}";
+
+    /// <summary>
+    /// Creates SQL to drop a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropRole(string roleName) => $"DROP ROLE {QuoteStoredName(roleName)}";
+
+    /// <summary>
+    /// Creates SQL that lists the members of a role.
+    /// </summary>
+    /// <param name="isMariaDb">Whether the server is MariaDB.</param>
+    /// <param name="roleName">The name of the role.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetRoleMembers(bool isMariaDb, string roleName)
+    {
+        // A role that is a member of a MariaDB role has no host
+        var sql = isMariaDb
+            ? "SELECT IF(Host = '', User, CONCAT(User, '@', Host)) FROM mysql.roles_mapping WHERE Role = @roleName ORDER BY 1"
+            : "SELECT CONCAT(TO_USER, '@', TO_HOST) FROM mysql.role_edges WHERE FROM_USER = @roleName AND FROM_HOST = '%' ORDER BY 1";
+        return (sql, new { roleName });
+    }
+
+    /// <summary>
+    /// Creates SQL to add a member to a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlAddRoleMember(string roleName, string memberName) =>
+        $"GRANT {QuoteStoredName(roleName)} TO {QuoteAccount(memberName)}";
+
+    /// <summary>
+    /// Creates SQL to remove a member from a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRemoveRoleMember(string roleName, string memberName) =>
+        $"REVOKE {QuoteStoredName(roleName)} FROM {QuoteAccount(memberName)}";
+
+    /// <summary>
+    /// Creates SQL that lists the roles that are active when a user connects, on MySQL with their hosts.
+    /// </summary>
+    /// <param name="isMariaDb">Whether the server is MariaDB.</param>
+    /// <param name="userName">The user.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetDefaultRoles(bool isMariaDb, string userName)
+    {
+        var (name, host) = SplitAccount(userName);
+        var sql = isMariaDb
+            ? "SELECT default_role FROM mysql.user WHERE User = @name AND Host = @host AND default_role <> ''"
+            : "SELECT CONCAT(DEFAULT_ROLE_USER, '@', DEFAULT_ROLE_HOST) FROM mysql.default_roles WHERE USER = @name AND HOST = @host";
+        return (sql, new { name, host = host ?? "%" });
+    }
+
+    /// <summary>
+    /// Creates SQL to set the roles that are active when a user connects.
+    /// </summary>
+    /// <param name="isMariaDb">Whether the server is MariaDB.</param>
+    /// <param name="userName">The user.</param>
+    /// <param name="roleNames">The names of the roles, on MySQL with their hosts. MariaDB allows only one.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlSetDefaultRoles(bool isMariaDb, string userName, IReadOnlyCollection<string> roleNames) =>
+        $"SET DEFAULT ROLE {(roleNames.Count == 0 ? "NONE" : string.Join(", ", roleNames.Select(r => isMariaDb ? QuoteStoredName(r) : QuoteAccount(r))))} "
+        + $"{(isMariaDb ? "FOR" : "TO")} {QuoteAccount(userName)}";
+
+    #endregion // Role Strings
+
+    #region User Strings
+
+    /// <summary>
+    /// Creates SQL that lists the users of the server, without roles and those that the server has itself.
+    /// </summary>
+    /// <param name="isMariaDb">Whether the server is MariaDB.</param>
+    /// <param name="userNameFilter">Optional filter for user names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetUsers(bool isMariaDb, string? userNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(userNameFilter) ? null : ToLikeString(userNameFilter);
+        var filter = where is null ? string.Empty : "AND User LIKE @where";
+        var sql = isMariaDb
+            ? $"""
+                SELECT CONCAT(User, '@', Host) AS user_name, IF(JSON_VALUE(Priv, '$.account_locked') IN ('1', 'true'), 1, 0) AS is_locked
+                FROM mysql.global_priv
+                WHERE User NOT IN ('', 'mariadb.sys', 'PUBLIC') AND COALESCE(JSON_VALUE(Priv, '$.is_role'), '0') NOT IN ('1', 'true')
+                    {filter}
+                ORDER BY User, Host
+                """
+            : $"""
+                SELECT CONCAT(User, '@', Host) AS user_name, IF(account_locked = 'Y', 1, 0) AS is_locked
+                FROM mysql.user
+                WHERE User <> '' AND User NOT LIKE 'mysql.%'
+                    AND NOT (account_locked = 'Y' AND password_expired = 'Y' AND authentication_string = '' AND Host = '%')
+                    {filter}
+                ORDER BY User, Host
+                """;
+        return (sql, new { where });
+    }
+
+    /// <summary>
+    /// Creates SQL to create a user.
+    /// </summary>
+    /// <param name="isMariaDb">Whether the server is MariaDB.</param>
+    /// <param name="user">The user, with a password.</param>
+    /// <returns>SQL statement and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlCreateUser(bool isMariaDb, DmMySqlUser user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return SqlSetUser("CREATE USER", isMariaDb, user);
+    }
+
+    /// <summary>
+    /// Creates SQL to change a user.
+    /// </summary>
+    /// <param name="isMariaDb">Whether the server is MariaDB.</param>
+    /// <param name="user">The user as it should be.</param>
+    /// <returns>SQL statement and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlAlterUser(bool isMariaDb, DmMySqlUser user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return SqlSetUser("ALTER USER", isMariaDb, user);
+    }
+
+    /// <summary>
+    /// Creates SQL to rename a user.
+    /// </summary>
+    /// <param name="userName">The name of the user.</param>
+    /// <param name="newUserName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameUser(string userName, string newUserName) =>
+        $"RENAME USER {QuoteAccount(userName)} TO {QuoteAccount(newUserName)}";
+
+    /// <summary>
+    /// Creates SQL to drop a user.
+    /// </summary>
+    /// <param name="userName">The name of the user.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropUser(string userName) => $"DROP USER {QuoteAccount(userName)}";
+
+    #endregion // User Strings
+
+    #region Function Strings
+
+    /// <summary>
+    /// Creates SQL that lists the functions that only return a session value.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="functionNameFilter">Optional filter for function names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetSessionValueFunctions(
+        string? schemaName,
+        string? functionNameFilter = null
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(functionNameFilter) ? null : ToLikeString(functionNameFilter);
+        var sql = $"""
+            SELECT
+                r.ROUTINE_NAME AS function_name,
+                SUBSTRING_INDEX(r.ROUTINE_DEFINITION, '@', -1) AS session_value_name,
+                IF(r.DATA_TYPE IN ('smallint', 'int', 'bigint'), r.DATA_TYPE, r.DTD_IDENTIFIER) AS sql_type
+            FROM INFORMATION_SCHEMA.ROUTINES r
+            WHERE r.ROUTINE_SCHEMA = DATABASE() AND r.ROUTINE_TYPE = 'FUNCTION'
+                AND r.ROUTINE_DEFINITION REGEXP '^RETURN[[:space:]]+@[A-Za-z0-9_.$]+$'
+                AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.PARAMETERS p
+                    WHERE p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME
+                        AND p.ROUTINE_TYPE = 'FUNCTION' AND p.ORDINAL_POSITION > 0)
+                {(where is null ? string.Empty : "AND r.ROUTINE_NAME LIKE @where")}
+            ORDER BY r.ROUTINE_NAME
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that counts the functions with a name.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlDoesFunctionExist(string? schemaName, string functionName)
+    {
+        const string sql = """
+            SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.ROUTINES
+            WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'FUNCTION' AND ROUTINE_NAME = @functionName
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), functionName = NormalizeName(functionName) });
+    }
+
+    /// <summary>
+    /// Creates SQL to create a function that returns a session value.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <param name="sessionValueName">The name of the session value.</param>
+    /// <param name="sqlType">The MySQL type of the value.</param>
+    /// <param name="usesTableCollation">Whether text has the collation of the tables that DapperMatic creates.</param>
+    /// <returns>SQL statement.</returns>
+    /// <exception cref="ArgumentException">The name is not one that MySQL accepts for a variable.</exception>
+    protected virtual string SqlCreateSessionValueFunction(
+        string? schemaName,
+        string functionName,
+        string sessionValueName,
+        string sqlType,
+        bool usesTableCollation
+    )
+    {
+        if (!SessionValueName().IsMatch(sessionValueName))
+        {
+            throw new ArgumentException($"'{sessionValueName}' is not a MySQL variable name.", nameof(sessionValueName));
+        }
+
+        // With DETERMINISTIC the server calls the function once for a query, and can use an index
+        var collation = usesTableCollation && sqlType.Contains("char", StringComparison.OrdinalIgnoreCase)
+            ? " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            : string.Empty;
+        return $"CREATE FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}() RETURNS {sqlType}{collation}"
+            + $" DETERMINISTIC NO SQL RETURN @{sessionValueName}";
+    }
+
+    /// <summary>
+    /// Creates SQL to drop a function.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropFunction(string? schemaName, string functionName) =>
+        $"DROP FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}";
+
+    #endregion // Function Strings
+
+    private static (string sql, object parameters) SqlSetUser(string command, bool isMariaDb, DmMySqlUser user)
+    {
+        // The drivers write a parameter into the text themselves, and escape it for the mode the server is in. MariaDB writes
+        // the statement to its log with the password, so it gets the hash.
+        var password = user.Password switch
+        {
+            null => string.Empty,
+            _ when isMariaDb => $" IDENTIFIED BY PASSWORD '{HashPassword(user.Password)}'",
+            _ => " IDENTIFIED BY @password",
+        };
+        return (
+            $"{command} {QuoteAccount(user.Name)}{password} ACCOUNT {(user.IsLocked ? "LOCK" : "UNLOCK")}",
+            new { password = isMariaDb ? null : user.Password }
+        );
+    }
+
+    /// <summary>
+    /// Creates the hash that MariaDB stores for a password, as its function PASSWORD does.
+    /// </summary>
+    [SuppressMessage(
+        "Security",
+        "CA5350:Do Not Use Weak Cryptographic Algorithms",
+        Justification = "MariaDB defines the hash."
+    )]
+    private static string HashPassword(string password) =>
+        $"*{Convert.ToHexString(SHA1.HashData(SHA1.HashData(Encoding.UTF8.GetBytes(password))))}";
+
+    private static string QuoteStoredName(string name) => $"`{name.Replace("`", "``", StringComparison.Ordinal)}`";
+
+    // Without a host, the name can be that of a role
+    private static string QuoteAccount(string account)
+    {
+        var (name, host) = SplitAccount(account);
+        return host is null ? QuoteStoredName(name) : $"{QuoteStoredName(name)}@{QuoteStoredName(host)}";
+    }
+
+    private static (string Name, string? Host) SplitAccount(string account)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(account);
+        account = DmMySqlUser.WithoutAnyHost(account.Trim());
+        var at = account.LastIndexOf('@');
+        return at < 1 ? (account, null) : (account[..at], account[(at + 1)..]);
+    }
+
+    /// <summary>
+    /// Refuses a condition that could contain more than a condition.
+    /// </summary>
+    private static void ValidateFilterCondition(string condition)
+    {
+        var quoted = QuotedText().Matches(condition);
+        if (quoted.Any(m => m.Value.Contains('\\', StringComparison.Ordinal)))
+        {
+            // Whether a backslash escapes the next character depends on the mode of the server
+            throw new ArgumentException("Quoted text in the condition of a filtered view cannot have a backslash", nameof(condition));
+        }
+
+        if (quoted.Any(m => m.Value[0] == '`' && m.Value.IndexOfAny(['\'', '"']) >= 0))
+        {
+            throw new ArgumentException("A name in the condition of a filtered view cannot have a quote", nameof(condition));
+        }
+
+        if (QuotedText().Replace(condition, string.Empty).Contains('#', StringComparison.Ordinal))
+        {
+            throw new ArgumentException("The condition of a filtered view cannot have a comment", nameof(condition));
+        }
+
+        // A parenthesis in a name does not count
+        SqlExpressionValidator.ValidatePolicyCondition(
+            QuotedText().Replace(condition, m => m.Value[0] == '`' ? "x" : m.Value),
+            nameof(condition)
+        );
+    }
+
+    [GeneratedRegex("""'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`""")]
+    private static partial Regex QuotedText();
 }

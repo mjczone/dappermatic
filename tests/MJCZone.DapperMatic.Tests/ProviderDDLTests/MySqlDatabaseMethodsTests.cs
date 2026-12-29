@@ -28,7 +28,7 @@ public class MySql_57_DatabaseMethodsTests(MySql_57_DatabaseFixture fixture, ITe
 /// </summary>
 /// <typeparam name="TDatabaseFixture"></typeparam>
 public abstract class MySqlDatabaseMethodsTests<TDatabaseFixture>(TDatabaseFixture fixture, ITestOutputHelper output)
-    : DatabaseMethodsTests(output),
+    : FilteredViewDatabaseMethodsTests(output),
         IClassFixture<TDatabaseFixture>,
         IDisposable
     where TDatabaseFixture : MySqlDatabaseFixture

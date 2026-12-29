@@ -867,7 +867,7 @@ The attributes do nothing on their own. The [migrator](./migrations#dropping-col
 
 ## Attributes for One Database
 
-Some attributes are for one database only. For example, the attributes for PostgreSQL start with `DmPostgreSql`. The other databases ignore them, so you can use the same model everywhere.
+Some attributes are for one database only. For example, the attributes for PostgreSQL start with `DmPostgreSql`, those for SQL Server with `DmSqlServer`, and those for MySQL and MariaDB with `DmMySql`. The other databases ignore them, so you can use the same model everywhere.
 
 | Attribute | Purpose |
 |-----------|---------|
@@ -875,6 +875,12 @@ Some attributes are for one database only. For example, the attributes for Postg
 | `[DmPostgreSqlRowSecurity]` | Row-level security without a policy, or for the owner too |
 | `[DmPostgreSqlGrant]` | Permissions for a role |
 | `[DmPostgreSqlDroppedPolicies]` | Policies to drop |
+| `[DmSqlServerPolicy]` | The security policy of the table |
+| `[DmSqlServerGrant]` | Permissions for a role or user |
+| `[DmSqlServerDroppedPolicies]` | Policies to drop |
+| `[DmMySqlFilteredView]` | A view that shows some of the rows, in place of a policy |
+| `[DmMySqlGrant]` | Permissions for a role or user, on the table or on a view |
+| `[DmMySqlDroppedFilteredViews]` | Filtered views to drop |
 
 See [Row-Level Security](./row-level-security#policies-on-your-models) for examples.
 

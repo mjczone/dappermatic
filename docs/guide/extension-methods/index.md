@@ -68,6 +68,14 @@ Update an existing table to match its model. Reconciliation adds missing columns
 
 Manage what only PostgreSQL has: policies, grants, roles, session value functions and security-invoker views.
 
+### [SQL Server Methods](./sql-server-methods)
+
+Manage what only SQL Server has: security policies, permissions, roles, logins and users.
+
+### [MySQL Methods](./mysql-methods)
+
+Manage what only MySQL and MariaDB have: filtered views, permissions, session value functions, roles and users.
+
 ## Common Usage Patterns
 
 ### Basic Connection Usage

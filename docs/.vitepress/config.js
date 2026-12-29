@@ -62,6 +62,8 @@ export default defineConfig({
                     { text: "View Methods", link: "/guide/extension-methods/view-methods" },
                     { text: "Reconciliation Methods", link: "/guide/extension-methods/reconciliation-methods" },
                     { text: "PostgreSQL Methods", link: "/guide/extension-methods/postgresql-methods" },
+                    { text: "SQL Server Methods", link: "/guide/extension-methods/sql-server-methods" },
+                    { text: "MySQL Methods", link: "/guide/extension-methods/mysql-methods" },
                   ],
                 },
                 {

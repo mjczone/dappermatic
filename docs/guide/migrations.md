@@ -24,7 +24,7 @@ The migrator compares each model with its table and makes these changes:
 - It renames tables, columns, indexes and constraints when the model [declares the old name](#renaming-tables-and-columns).
 - It makes [safe changes to existing columns](#changing-existing-columns), such as increasing a length.
 - It drops what you [declare as dropped](#dropping-columns-constraints-indexes-and-tables).
-- On PostgreSQL, it creates and updates the [policies and permissions on your models](./row-level-security#policies-on-your-models).
+- It creates and updates the [row-level security policies and permissions on your models](./row-level-security#policies-on-models). On MySQL and MariaDB, filtered views take the place of policies.
 
 It does not do the following:
 
@@ -204,7 +204,7 @@ If something still uses a column or table, the migrator does not drop it. It rep
 |----------|-------------------|
 | All | A foreign key in another table. |
 | PostgreSQL | A view, or another object that depends on the column or table. |
-| SQL Server | For a column, everything in [Changing a column](#changing-a-column), and statistics that you created. For a table, a security policy, or a view or function created `WITH SCHEMABINDING`. |
+| SQL Server | For a column, everything in [Changing a column](#changing-a-column), and statistics that you created. For a table, a security policy that protects other tables too, or a view or function created `WITH SCHEMABINDING`. |
 | MySQL, MariaDB | Nothing else. A view that uses the column or table fails when you query it. |
 | SQLite | For a column, a trigger on the same table that uses it. Views, and triggers on other tables, fail when you use them. |
 
@@ -278,7 +278,7 @@ To treat a blocked change as an error, set `ThrowOnBlocked` to `true`. The migra
 
 There is one exception. If the database server does not support a feature at all, the table does not become `Pending`. For example, MySQL versions before 8.0.16 do not support check constraints. The migrator still lists the constraint in `Blocked`, with `Unsupported` set to `true`.
 
-A PostgreSQL policy or permission that cannot be applied is always an error. The run stops and PostgreSQL rolls it back, because a table without its policy could show rows to the wrong users.
+A policy, filtered view or permission that cannot be applied is always an error. The run stops, and PostgreSQL and SQL Server roll it back, because a table without its policy could show rows to the wrong users.
 
 ### Previewing a run
 
@@ -325,7 +325,7 @@ DapperMatic does not know which views, triggers, functions and procedures use yo
 | Database | What happens |
 |----------|--------------|
 | PostgreSQL | The database refuses to change the type of a column that is used by a view, a materialized view, a row-level security policy, or a trigger declared with `UPDATE OF` that column. The table becomes `Pending`. A policy that is [on the model](./row-level-security#policies-on-your-models) does not block the change. |
-| SQL Server | The database refuses to change a column that is used by a computed column, a security policy, the filter of an index, or a view or function created `WITH SCHEMABINDING`. The table becomes `Pending`. Other views keep the old column length until you run `sp_refreshview`. |
+| SQL Server | The database refuses to change a column that is used by a computed column, a security policy, the filter of an index, or a view or function created `WITH SCHEMABINDING`. The table becomes `Pending`. A policy in your models does not block the change: the migrator drops it and creates it again. Other views keep the old column length until you run `sp_refreshview`. |
 | MySQL, MariaDB | Views, triggers and procedures do not block the change. |
 | SQLite | Views and triggers do not block the change. |
 
@@ -338,7 +338,7 @@ If the migrator's user is a member of `db_owner`, you do not need to do anything
 | Database | What happens |
 |----------|--------------|
 | PostgreSQL | Views, policies and trigger definitions follow the new name. Function and procedure bodies do not, and fail when you call them. |
-| SQL Server | Views, triggers, functions and procedures keep the old name, and fail when you use them. If a computed column, a security policy, the filter of an index, or an object created `WITH SCHEMABINDING` uses the column, the database refuses the rename and the table becomes `Pending`. |
+| SQL Server | Views, triggers, functions and procedures keep the old name, and fail when you use them. If a computed column, a security policy, the filter of an index, or an object created `WITH SCHEMABINDING` uses the column, the database refuses the rename and the table becomes `Pending`. A policy in your models does not block the rename. |
 | MySQL, MariaDB | Views, triggers and procedures keep the old name, and fail when you use them. |
 | SQLite | Views and triggers follow the new name. A view column without an alias also gets the new name, so queries that read `email` from the view fail. |
 
@@ -540,9 +540,11 @@ A tenant's table can have a foreign key to a shared table. You do not need to na
 | Option | Default | Description |
 |--------|---------|-------------|
 | `ApplySafeAlterations` | `true` | Change existing columns when no data can be lost. |
+| `ApplyDrops` | `true` | Drop what you declare as dropped. |
 | `ThrowOnBlocked` | `false` | Throw an exception if any table is `Pending` after the run. |
 | `AppliedBy` | `null` | A name to save with each updated table, such as the machine name. |
 | `Log` | `null` | A callback that receives a message for each step. |
+| `LogIgnoredProviderElements` | `true` | Name the attributes for other databases in the log messages. |
 | `SchemaName` | The database's default schema | The schema that contains the ledger. |
 | `TableStateTableName` | `dm_table_state` | The name of the ledger table. |
 | `CreateLedgerIfMissing` | `true` | Create the ledger if it does not exist. If `false`, a missing ledger is an error. |
