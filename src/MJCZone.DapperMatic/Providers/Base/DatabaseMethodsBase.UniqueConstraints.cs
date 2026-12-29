@@ -114,6 +114,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("At least one column must be specified.", nameof(columns));
         }
 
+        RequireSupportedNames(schemaName, tableName, "unique constraint", constraintName, columns.Select(c => c.ColumnName));
+
         if (
             await DoesUniqueConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
                 .ConfigureAwait(false)
@@ -381,6 +383,8 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("unique constraint", newConstraintName, tableName);
+
         if (
             !await DoesUniqueConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
                 .ConfigureAwait(false)

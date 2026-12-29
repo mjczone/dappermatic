@@ -37,6 +37,8 @@ public partial class SqliteMethods
             throw new ArgumentException("Expression is required.", nameof(expression));
         }
 
+        RequireSupportedNames(schemaName, tableName, "default constraint", constraintName, [columnName]);
+
         (_, tableName, constraintName) = NormalizeNames(schemaName, tableName, constraintName);
 
         return await AlterTableUsingRecreateTableStrategyAsync(

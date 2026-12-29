@@ -157,6 +157,8 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(newFunctionName);
+        RequireSupportedName("function", newFunctionName);
+
         if (!await DoesSessionValueFunctionExistAsync(db, schemaName, functionName, tx, cancellationToken).ConfigureAwait(false))
         {
             return false;

@@ -15,6 +15,9 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(definition);
+        RequireSupportedName("schema", schemaName);
+        RequireSupportedName("view", viewName);
+
         if (await DoesViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
         {
             return false;
@@ -139,6 +142,8 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(newViewName);
+        RequireSupportedName("view", newViewName);
+
         if (!await DoesViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
         {
             return false;

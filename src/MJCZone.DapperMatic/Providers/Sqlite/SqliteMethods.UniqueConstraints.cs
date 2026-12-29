@@ -31,6 +31,8 @@ public partial class SqliteMethods
             throw new ArgumentException("At least one column must be specified.", nameof(columns));
         }
 
+        RequireSupportedNames(schemaName, tableName, "unique constraint", constraintName, columns.Select(c => c.ColumnName));
+
         if (
             await DoesUniqueConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
                 .ConfigureAwait(false)

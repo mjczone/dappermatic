@@ -452,10 +452,15 @@ public partial class PostgreSqlMethods
     /// <param name="tableName">Table name.</param>
     /// <param name="policy">The policy.</param>
     /// <returns>SQL statement.</returns>
-    protected virtual string SqlCreatePolicy(string? schemaName, string tableName, DmPostgreSqlPolicy policy) =>
-        $"CREATE POLICY {QuoteName(policy.Name)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
-        + $" AS {(policy.IsRestrictive ? "RESTRICTIVE" : "PERMISSIVE")} FOR {policy.Command.ToString().ToUpperInvariant()}"
-        + SqlPolicyBody(schemaName, policy);
+    protected virtual string SqlCreatePolicy(string? schemaName, string tableName, DmPostgreSqlPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        RequireSupportedName("policy", policy.Name, tableName);
+
+        return $"CREATE POLICY {QuoteName(policy.Name)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+            + $" AS {(policy.IsRestrictive ? "RESTRICTIVE" : "PERMISSIVE")} FOR {policy.Command.ToString().ToUpperInvariant()}"
+            + SqlPolicyBody(schemaName, policy);
+    }
 
     /// <summary>
     /// Creates SQL that changes the roles and conditions of a policy.
@@ -1024,6 +1029,8 @@ public partial class PostgreSqlMethods
         string sqlType
     )
     {
+        RequireSupportedName("function", functionName);
+
         if (!SessionValueName().IsMatch(sessionValueName))
         {
             throw new ArgumentException(

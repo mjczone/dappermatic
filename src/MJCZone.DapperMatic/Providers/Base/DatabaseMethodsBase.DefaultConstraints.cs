@@ -117,6 +117,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Expression is required.", nameof(expression));
         }
 
+        RequireSupportedNames(schemaName, tableName, "default constraint", constraintName, [columnName]);
+
         if (
             await DoesDefaultConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
                 .ConfigureAwait(false)

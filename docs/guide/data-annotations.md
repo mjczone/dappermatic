@@ -996,6 +996,8 @@ public class Product
 
 This applies to all class-level attributes that accept `columnNames`: `[DmIndex]`, `[DmPrimaryKeyConstraint]`, `[DmUniqueConstraint]`, `[DmCheckConstraint]`, `[DmDefaultConstraint]`, and `[DmForeignKeyConstraint]`.
 
+Only some characters are allowed in a name. See [Names](/guide/models#names).
+
 ## Best Practices
 
 1. **Use meaningful constraint names** - Include table name and purpose

@@ -654,6 +654,8 @@ public partial class MySqlMethods
     )
     {
         ArgumentNullException.ThrowIfNull(view);
+        RequireSupportedName("view", view.Name, tableName);
+
         ValidateFilterCondition(view.Where);
 
         // The server does not keep the text of the condition, so the view notes it, in a condition that is always true
@@ -980,6 +982,8 @@ public partial class MySqlMethods
         bool usesTableCollation
     )
     {
+        RequireSupportedName("function", functionName);
+
         if (!SessionValueName().IsMatch(sessionValueName))
         {
             throw new ArgumentException(

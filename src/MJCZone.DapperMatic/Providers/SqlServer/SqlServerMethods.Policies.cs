@@ -220,6 +220,8 @@ public partial class SqlServerMethods
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(newPolicyName);
+        RequireSupportedName("policy", newPolicyName, tableName);
+
         if (
             await GetStoredPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken)
                 .ConfigureAwait(false)

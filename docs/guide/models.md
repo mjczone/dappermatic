@@ -17,6 +17,20 @@ DapperMatic uses a model-first approach with `Dm*` prefixed classes to define da
 - [DmUniqueConstraint](#dmuniqueconstraint) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmUniqueConstraint.cs))
 - [DmView](#dmview) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmView.cs))
 
+## Names
+
+The names of tables, columns, indexes, constraints, views and schemas can have the letters a to z, in upper or lower case, digits and underscores. On PostgreSQL, DapperMatic makes them lowercase.
+
+You get an `ArgumentException` when you create or rename something with another character, such as a space, a hyphen or a letter with an accent:
+
+```
+DapperMatic does not support the column name 'size (cm)' on table 'products', because it contains ' ', '(', ')'.
+```
+
+Earlier versions removed these characters without an error, so the column got the name `sizecm`. If your database has such a column, use that name in your model.
+
+A model can describe a **column** that exists with such a name, for example `Order Date` in an older database. Reconciliation and migrations then leave the column as it is. DapperMatic cannot rename or drop it, or add an index or a constraint to it.
+
 ## Core Models
 
 ### DmTable

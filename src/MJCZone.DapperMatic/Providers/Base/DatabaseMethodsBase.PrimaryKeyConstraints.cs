@@ -89,6 +89,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("At least one column must be specified.", nameof(columns));
         }
 
+        RequireSupportedNames(schemaName, tableName, "primary key", constraintName, columns.Select(c => c.ColumnName));
+
         if (
             await DoesPrimaryKeyConstraintExistAsync(db, schemaName, tableName, tx, cancellationToken)
                 .ConfigureAwait(false)

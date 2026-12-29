@@ -132,6 +132,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Expression is required.", nameof(expression));
         }
 
+        RequireSupportedNames(schemaName, tableName, "check constraint", constraintName);
+
         if (!await SupportsCheckConstraintsAsync(db, tx, cancellationToken).ConfigureAwait(false))
         {
             return false;
@@ -450,6 +452,8 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("check constraint", newConstraintName, tableName);
+
         if (
             !await DoesCheckConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
                 .ConfigureAwait(false)

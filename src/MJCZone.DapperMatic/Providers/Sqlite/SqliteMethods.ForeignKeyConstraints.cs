@@ -54,6 +54,9 @@ public partial class SqliteMethods
             );
         }
 
+        RequireSupportedNames(schemaName, tableName, "foreign key", constraintName, sourceColumns.Select(c => c.ColumnName));
+        RequireSupportedNames(referencedSchemaName, referencedTableName, "foreign key", constraintName, referencedColumns.Select(c => c.ColumnName));
+
         (schemaName, tableName, constraintName) = NormalizeNames(schemaName, tableName, constraintName);
 
         return await AlterTableUsingRecreateTableStrategyAsync(

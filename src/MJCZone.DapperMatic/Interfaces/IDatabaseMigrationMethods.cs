@@ -86,6 +86,22 @@ public interface IDatabaseMigrationMethods
     );
 
     /// <summary>
+    /// Throws when DapperMatic cannot create something with a name, because the name has characters that it would remove.
+    /// </summary>
+    /// <param name="kind">What the name is for, such as <c>column</c>.</param>
+    /// <param name="name">The name. Nothing is checked when it is null.</param>
+    /// <param name="tableName">The table that the element is on, or null.</param>
+    /// <exception cref="ArgumentException">Thrown when the name has such a character.</exception>
+    void RequireSupportedName(string kind, string? name, string? tableName = null);
+
+    /// <summary>
+    /// Throws when DapperMatic cannot create a table, or something on it, because of characters in a name.
+    /// </summary>
+    /// <param name="table">The table, with the columns, constraints and indexes to create.</param>
+    /// <exception cref="ArgumentException">Thrown when a name has such a character.</exception>
+    void RequireSupportedNames(DmTable table);
+
+    /// <summary>
     /// Determines whether the database renames an element of this kind in place, without rebuilding the table or
     /// replacing the element.
     /// </summary>

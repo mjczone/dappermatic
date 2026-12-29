@@ -77,6 +77,9 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("View definition is required.", nameof(definition));
         }
 
+        RequireSupportedName("schema", schemaName);
+        RequireSupportedName("view", viewName);
+
         if (await DoesViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
         {
             return false;
@@ -235,6 +238,8 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("view", newViewName);
+
         var view = await GetViewAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
 
         if (view == null || string.IsNullOrWhiteSpace(view.Definition))

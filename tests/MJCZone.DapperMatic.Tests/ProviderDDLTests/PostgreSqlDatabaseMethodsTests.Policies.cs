@@ -440,16 +440,16 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         await db.CreateTableIfNotExistsAsync(Guide("methods"));
         var pg = db.PostgreSql();
 
-        var policy = new DmPostgreSqlPolicy("Org Member", Org);
+        var policy = new DmPostgreSqlPolicy("Org_Member", Org);
         Assert.True(await pg.CreatePolicyIfNotExistsAsync("rls", "methods", policy));
         Assert.False(await pg.CreatePolicyIfNotExistsAsync("rls", "methods", policy));
         Assert.Equal((true, false), await pg.GetRowSecurityAsync("rls", "methods"));
-        Assert.True(await pg.DoesPolicyExistAsync("rls", "methods", "Org Member"));
-        Assert.True(await pg.AlterPolicyIfExistsAsync("rls", "methods", new DmPostgreSqlPolicy("Org Member", null, Org, DmPostgreSqlPolicyCommand.Insert)));
+        Assert.True(await pg.DoesPolicyExistAsync("rls", "methods", "Org_Member"));
+        Assert.True(await pg.AlterPolicyIfExistsAsync("rls", "methods", new DmPostgreSqlPolicy("Org_Member", null, Org, DmPostgreSqlPolicyCommand.Insert)));
         Assert.Equal(DmPostgreSqlPolicyCommand.Insert, Assert.Single(await pg.GetPoliciesAsync("rls", "methods", "org*")).Command);
         Assert.Empty(await pg.GetPoliciesAsync("rls", "methods", "other*"));
-        Assert.True(await pg.RenamePolicyIfExistsAsync("rls", "methods", "Org Member", "renamed"));
-        Assert.False(await pg.RenamePolicyIfExistsAsync("rls", "methods", "Org Member", "renamed"));
+        Assert.True(await pg.RenamePolicyIfExistsAsync("rls", "methods", "Org_Member", "renamed"));
+        Assert.False(await pg.RenamePolicyIfExistsAsync("rls", "methods", "Org_Member", "renamed"));
         Assert.True(await pg.DropPolicyIfExistsAsync("rls", "methods", "renamed"));
         Assert.False(await pg.DropPolicyIfExistsAsync("rls", "methods", "renamed"));
 

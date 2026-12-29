@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using Dapper;
+using MJCZone.DapperMatic.Interfaces;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Providers.Base;
 
@@ -848,6 +849,8 @@ public static partial class DbConnectionExtensions
 
         if (actual is null)
         {
+            Database(db).RequireSupportedNames(expected);
+
             return new DmTableReconciliationPlan
             {
                 SchemaName = table.SchemaName,
@@ -956,7 +959,7 @@ public static partial class DbConnectionExtensions
             || table.CheckConstraints.Count == 0
             || await db.SupportsCheckConstraintsAsync(tx, cancellationToken).ConfigureAwait(false);
 
-        return BuildPlan(
+        var plan = BuildPlan(
             db,
             expected,
             actual,
@@ -976,7 +979,52 @@ public static partial class DbConnectionExtensions
             reducedIndexes,
             replaceIndexes
         );
+
+        RequireSupportedNames(Database(db), plan);
+        return plan;
     }
+
+    /// <summary>
+    /// Throws when a plan would create something, or give it a new name, with characters that DapperMatic does not support.
+    /// </summary>
+    /// <param name="methods">The database provider.</param>
+    /// <param name="plan">The plan.</param>
+    /// <remarks>What exists as declared is not checked, so a model can describe a table that has such names.</remarks>
+    private static void RequireSupportedNames(IDatabaseMethods methods, DmTableReconciliationPlan plan)
+    {
+        foreach (var rename in plan.Renames)
+        {
+            methods.RequireSupportedName(GetKindName(rename.ElementType), rename.NewName, plan.TableName);
+        }
+
+        methods.RequireSupportedNames(
+            new DmTable(
+                plan.SchemaName,
+                plan.TableName,
+                [.. plan.MissingColumns],
+                plan.MissingPrimaryKeyConstraint,
+                [.. plan.MissingCheckConstraints],
+                [.. plan.MissingDefaultConstraints],
+                [.. plan.MissingUniqueConstraints],
+                [.. plan.MissingForeignKeyConstraints],
+                [.. plan.MissingIndexes, .. plan.IndexReplacements.Select(r => r.Index)]
+            )
+        );
+    }
+
+    private static string GetKindName(DmSchemaElementType elementType) =>
+        elementType switch
+        {
+            DmSchemaElementType.Table => "table",
+            DmSchemaElementType.Column => "column",
+            DmSchemaElementType.PrimaryKeyConstraint => "primary key",
+            DmSchemaElementType.UniqueConstraint => "unique constraint",
+            DmSchemaElementType.CheckConstraint => "check constraint",
+            DmSchemaElementType.DefaultConstraint => "default constraint",
+            DmSchemaElementType.Index => "index",
+            DmSchemaElementType.ForeignKeyConstraint => "foreign key",
+            _ => "element",
+        };
 
     /// <summary>
     /// Makes one planned rename.

@@ -511,6 +511,8 @@ public partial class SqlServerMethods
         IEnumerable<(string Kind, string Call)> predicates
     )
     {
+        RequireSupportedName("policy", policy.Name, tableName);
+
         // A kind is written as "BLOCK PREDICATE ... AFTER INSERT"
         var table = GetSchemaQualifiedIdentifierName(schemaName, tableName);
         var adds = predicates.Select(p =>

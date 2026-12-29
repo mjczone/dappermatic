@@ -412,20 +412,20 @@ public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
         var ms = db.SqlServer();
         Assert.True(await ms.DropPolicyIfExistsAsync<PolicyProject>("policy_projects_policy"));
 
-        var policy = new DmSqlServerPolicy("Own Rows", Org, Org);
+        var policy = new DmSqlServerPolicy("Own_Rows", Org, Org);
         Assert.True(await ms.CreatePolicyIfNotExistsAsync<PolicyProject>(policy));
         Assert.False(await ms.CreatePolicyIfNotExistsAsync(typeof(PolicyProject), policy));
-        Assert.False(await ms.CreatePolicyIfNotExistsAsync("rls", "policy_projects", "Own Rows", Org));
-        Assert.True(await ms.DoesPolicyExistAsync<PolicyProject>("Own Rows"));
-        Assert.True(await ms.AlterPolicyIfExistsAsync<PolicyProject>(new DmSqlServerPolicy("Own Rows", Org, blockInsert: Org)));
+        Assert.False(await ms.CreatePolicyIfNotExistsAsync("rls", "policy_projects", "Own_Rows", Org));
+        Assert.True(await ms.DoesPolicyExistAsync<PolicyProject>("Own_Rows"));
+        Assert.True(await ms.AlterPolicyIfExistsAsync<PolicyProject>(new DmSqlServerPolicy("Own_Rows", Org, blockInsert: Org)));
         Assert.False(await ms.AlterPolicyIfExistsAsync<PolicyProject>(new DmSqlServerPolicy("other", Org)));
         Assert.Equal(Org, Assert.Single(await ms.GetPoliciesAsync<PolicyProject>("own*")).BlockInsert);
         Assert.Empty(await ms.GetPoliciesAsync<PolicyProject>("other*"));
-        Assert.True(await ms.SetPolicyEnabledIfExistsAsync<PolicyProject>("Own Rows", isEnabled: false));
+        Assert.True(await ms.SetPolicyEnabledIfExistsAsync<PolicyProject>("Own_Rows", isEnabled: false));
         Assert.False(await ms.SetPolicyEnabledIfExistsAsync<PolicyProject>("other", isEnabled: false));
-        Assert.False((await ms.GetPolicyAsync<PolicyProject>("Own Rows"))!.IsEnabled);
-        Assert.True(await ms.RenamePolicyIfExistsAsync<PolicyProject>("Own Rows", "renamed"));
-        Assert.False(await ms.RenamePolicyIfExistsAsync<PolicyProject>("Own Rows", "renamed"));
+        Assert.False((await ms.GetPolicyAsync<PolicyProject>("Own_Rows"))!.IsEnabled);
+        Assert.True(await ms.RenamePolicyIfExistsAsync<PolicyProject>("Own_Rows", "renamed"));
+        Assert.False(await ms.RenamePolicyIfExistsAsync<PolicyProject>("Own_Rows", "renamed"));
         var renamed = await ms.GetPolicyAsync<PolicyProject>("renamed");
         Assert.Equal((Org, Org, false), (renamed!.Filter, renamed.BlockInsert, renamed.IsEnabled));
         Assert.True(await ms.DropPolicyIfExistsAsync<PolicyProject>("renamed"));

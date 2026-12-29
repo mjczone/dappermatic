@@ -126,6 +126,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Index name is required.", nameof(indexName));
         }
 
+        RequireSupportedNames(schemaName, tableName, "index", indexName);
+
         if (
             await DoesIndexExistAsync(db, schemaName, tableName, indexName, tx, cancellationToken).ConfigureAwait(false)
         )
@@ -156,6 +158,7 @@ public abstract partial class DatabaseMethodsBase
             return false;
         }
 
+        RequireSupportedNames(schemaName, tableName, "index", indexName, GetColumnNames(index));
         await ExecuteAsync(db, SqlCreateIndex(index), tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
@@ -264,6 +267,7 @@ public abstract partial class DatabaseMethodsBase
             return false;
         }
 
+        RequireSupportedNames(schemaName, tableName, "index", indexName, GetColumnNames(index));
         await ReplaceIndexAsync(db, index, tx, cancellationToken).ConfigureAwait(false);
         return true;
     }
@@ -630,6 +634,8 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("index", newIndexName, tableName);
+
         if (
             !await DoesIndexExistAsync(db, schemaName, tableName, indexName, tx, cancellationToken).ConfigureAwait(false)
             || await DoesIndexExistAsync(db, schemaName, tableName, newIndexName, tx, cancellationToken)

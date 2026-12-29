@@ -408,11 +408,6 @@ public abstract partial class DatabaseMethodsTests
         Assert.Empty(again.ReplacedIndexes);
         Assert.Empty(again.Drift);
 
-        // A column with characters of an expression
-        await db.CreateColumnIfNotExistsAsync(null, "ix_odd", "size (cm)", typeof(int), isNullable: true);
-        Assert.True(await db.CreateIndexIfNotExistsAsync(null, "ix_odd", "ix_odd_size", [new("size (cm)")]));
-        Assert.Null((await db.GetIndexAsync(null, "ix_odd", "ix_odd_size"))!.Columns[0].Expression);
-
         // Text that DapperMatic refuses blocks that index, and nothing else
         var refused = Model(
             new DmIndex("ix_odd_refused", [new("resp_code")]) { Condition = "id > 1; DROP TABLE ix_odd" },

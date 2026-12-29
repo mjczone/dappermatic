@@ -28,6 +28,8 @@ public partial class MySqlMethods
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("column", newColumnName, tableName);
+
         // Check if the column exists
         if (
             !await DoesColumnExistAsync(db, schemaName, tableName, columnName, tx, cancellationToken)

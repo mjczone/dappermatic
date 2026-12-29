@@ -191,6 +191,8 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(newPolicyName);
+        RequireSupportedName("policy", newPolicyName, tableName);
+
         if (
             await GetPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
             is not { } stored

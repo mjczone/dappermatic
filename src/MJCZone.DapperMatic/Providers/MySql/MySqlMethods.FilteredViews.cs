@@ -164,6 +164,8 @@ public partial class MySqlMethods
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(newViewName);
+        RequireSupportedName("view", newViewName, tableName);
+
         if (!await DoesFilteredViewExistAsync(db, schemaName, tableName, viewName, tx, cancellationToken).ConfigureAwait(false))
         {
             return false;

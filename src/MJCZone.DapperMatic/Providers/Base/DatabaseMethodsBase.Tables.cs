@@ -131,6 +131,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("At least one column is required.", nameof(table));
         }
 
+        RequireSupportedNames(table.SchemaName, table.TableName);
+
         if (
             await DoesTableExistAsync(db, table.SchemaName, table.TableName, tx, cancellationToken)
                 .ConfigureAwait(false)
@@ -138,6 +140,8 @@ public abstract partial class DatabaseMethodsBase
         {
             return false;
         }
+
+        RequireSupportedNames(table);
 
         var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
 
@@ -575,6 +579,8 @@ public abstract partial class DatabaseMethodsBase
         {
             throw new ArgumentException("New table name is required.", nameof(newTableName));
         }
+
+        RequireSupportedName("table", newTableName);
 
         if (!await DoesTableExistAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false))
         {

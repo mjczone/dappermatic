@@ -31,6 +31,8 @@ public partial class SqliteMethods
             throw new ArgumentException("Column name is required", nameof(column));
         }
 
+        RequireSupportedNames(new DmTable(column.SchemaName, column.TableName, [column]));
+
         var (_, tableName, columnName) = NormalizeNames(column.SchemaName, column.TableName, column.ColumnName);
 
         var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);

@@ -54,6 +54,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Column name is required", nameof(column));
         }
 
+        RequireSupportedNames(new DmTable(column.SchemaName, column.TableName, [column]));
+
         var table = await GetTableAsync(db, column.SchemaName, column.TableName, tx, cancellationToken)
             .ConfigureAwait(false);
 
@@ -442,6 +444,8 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("column", newColumnName, tableName);
+
         if (
             !await DoesColumnExistAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
                 .ConfigureAwait(false)
