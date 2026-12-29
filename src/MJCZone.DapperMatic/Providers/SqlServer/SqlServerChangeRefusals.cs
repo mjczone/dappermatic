@@ -15,6 +15,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
 {
     private readonly ILookup<string, string> _dependentsByColumn;
     private readonly string[] _dependentsOnTable;
+    private readonly string[] _dependentsOnDrop;
     private readonly HashSet<string> _withStatistics;
     private readonly HashSet<string> _inKey;
     private readonly HashSet<string> _inIndex;
@@ -24,12 +25,14 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
     /// Initializes a new instance of the <see cref="SqlServerChangeRefusals"/> class.
     /// </summary>
     /// <param name="table">The table as it exists in the database. Read here only: the caller may rename its parts later.</param>
-    /// <param name="dependents">The objects bound to the table, the column each is bound to, or null for the table itself, and 1 for a
-    /// part of the table, such as a computed column or an index.</param>
+    /// <param name="dependents">The objects bound to the table, the column each is bound to, or null for the table itself, 1 for a
+    /// part of the table, such as a computed column or an index, and the object ID.</param>
+    /// <param name="dependentsOnDrop">Those that are still there when the table is dropped.</param>
     /// <param name="columnsWithStatistics">The columns with statistics created by hand.</param>
     public SqlServerChangeRefusals(
         DmTable table,
-        IReadOnlyList<(string? ColumnName, string Dependent, int IsPartOfTable)> dependents,
+        IReadOnlyList<(string? ColumnName, string Dependent, int IsPartOfTable, int DependentId)> dependents,
+        IReadOnlyList<(string? ColumnName, string Dependent, int IsPartOfTable, int DependentId)> dependentsOnDrop,
         IEnumerable<string> columnsWithStatistics
     )
     {
@@ -40,6 +43,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
 
         // The table's own parts do not stop it from being renamed.
         _dependentsOnTable = [.. dependents.Where(d => d.IsPartOfTable == 0).Select(d => d.Dependent).Distinct()];
+        _dependentsOnDrop = [.. dependentsOnDrop.Where(d => d.IsPartOfTable == 0).Select(d => d.Dependent).Distinct()];
         _withStatistics = columnsWithStatistics.ToHashSet(names);
         _inKey = (table.PrimaryKeyConstraint?.Columns ?? [])
             .Concat(table.ForeignKeyConstraints.SelectMany(fk => fk.SourceColumns))
@@ -109,7 +113,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
         ?? (_withStatistics.Contains(columnName) ? "SQL Server cannot drop a column that has statistics created by hand" : null);
 
     /// <inheritdoc/>
-    public override string? ForTableDrop() => Reason("table", _dependentsOnTable);
+    public override string? ForTableDrop() => Reason("table", _dependentsOnDrop);
 
     private static string? Reason(string what, string[] dependents) =>
         dependents.Length == 0 ? null : $"SQL Server does not allow it while the {what} is used by {string.Join(", ", dependents)}";

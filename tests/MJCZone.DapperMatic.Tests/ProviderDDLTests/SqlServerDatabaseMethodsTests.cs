@@ -35,7 +35,7 @@ public class SqlServer_2017_DatabaseMethodsTests(SqlServer_2017_DatabaseFixture 
 /// Abstract class for Postgres database tests
 /// </summary>
 /// <typeparam name="TDatabaseFixture"></typeparam>
-public abstract class SqlServerDatabaseMethodsests<TDatabaseFixture>(TDatabaseFixture fixture, ITestOutputHelper output)
+public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>(TDatabaseFixture fixture, ITestOutputHelper output)
     : DatabaseMethodsTests(output),
         IClassFixture<TDatabaseFixture>,
         IDisposable

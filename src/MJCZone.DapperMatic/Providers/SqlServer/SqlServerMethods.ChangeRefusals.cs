@@ -21,31 +21,6 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken = default
     )
     {
-        // By default only db_owner may read sys.sql_expression_dependencies. Without the permission these refusals
-        // are not found, and one fails the run with SQL Server's own error.
-        const string dependentsSql = """
-            IF HAS_PERMS_BY_NAME('sys.sql_expression_dependencies', 'OBJECT', 'SELECT') = 1
-                SELECT DISTINCT
-                    COL_NAME(d.referenced_id, d.referenced_minor_id) AS ColumnName,
-                    CASE
-                        WHEN d.referencing_class = 7 THEN 'filtered index ' + i.name
-                        WHEN d.referencing_class = 9 THEN 'filtered statistics ' + s.name
-                        WHEN o.type = 'V' THEN 'view ' + SCHEMA_NAME(o.schema_id) + '.' + o.name
-                        WHEN o.type = 'SP' THEN 'security policy ' + SCHEMA_NAME(o.schema_id) + '.' + o.name
-                        WHEN o.type = 'U' THEN 'computed column ' + COL_NAME(d.referencing_id, d.referencing_minor_id)
-                        ELSE 'function ' + SCHEMA_NAME(o.schema_id) + '.' + o.name
-                    END AS Dependent,
-                    CASE WHEN d.referencing_id = d.referenced_id THEN 1 ELSE 0 END AS IsPartOfTable
-                FROM sys.sql_expression_dependencies d
-                JOIN sys.objects o ON o.object_id = d.referencing_id
-                LEFT JOIN sys.indexes i
-                    ON d.referencing_class = 7 AND i.object_id = d.referencing_id AND i.index_id = d.referencing_minor_id
-                LEFT JOIN sys.stats s
-                    ON d.referencing_class = 9 AND s.object_id = d.referencing_id AND s.stats_id = d.referencing_minor_id
-                WHERE d.referenced_id = OBJECT_ID(@table)
-                  AND d.is_schema_bound_reference = 1
-                  AND o.type NOT IN ('C', 'D')
-            """;
         const string statisticsSql = """
             SELECT DISTINCT COL_NAME(sc.object_id, sc.column_id)
             FROM sys.stats s
@@ -53,24 +28,60 @@ public partial class SqlServerMethods
             WHERE s.object_id = OBJECT_ID(@table) AND s.user_created = 1
             """;
 
-        var parameters = new { table = GetSchemaQualifiedIdentifierName(table.SchemaName, table.TableName) };
-        var dependents = await QueryAsync<(string? ColumnName, string Dependent, int IsPartOfTable)>(
-                db,
-                dependentsSql,
-                parameters,
-                tx: tx,
-                cancellationToken: cancellationToken
-            )
+        var dependents = await GetDependentsAsync(db, table.SchemaName, table.TableName, tx, cancellationToken)
             .ConfigureAwait(false);
         var statistics = await QueryAsync<string>(
                 db,
                 statisticsSql,
+                new { table = GetSchemaQualifiedIdentifierName(table.SchemaName, table.TableName) },
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (dependents.Count == 0)
+        {
+            return new SqlServerChangeRefusals(table, [], [], statistics);
+        }
+
+        // The policies of the models step aside for a change, and those of the table go along with it when it is dropped
+        var released = release is null
+            ? []
+            : (
+                await GetReleasablePoliciesAsync(db, release, table.TableName, tx, cancellationToken).ConfigureAwait(false)
+            )
+                .SelectMany(p => GetObjectIds(p.Stored))
+                .ToHashSet();
+        var stored = await GetStoredPoliciesAsync(db, table.SchemaName, table.TableName, null, tx, cancellationToken)
+            .ConfigureAwait(false);
+        var dropped = stored.Where(p => !p.CoversOtherTables).SelectMany(GetObjectIds).ToHashSet();
+        return new SqlServerChangeRefusals(
+            table,
+            [.. dependents.Where(d => !released.Contains(d.DependentId))],
+            [.. dependents.Where(d => !dropped.Contains(d.DependentId))],
+            statistics
+        );
+    }
+
+    /// <summary>
+    /// Finds what is bound to a table: the column each object uses, or null for the table itself, what it is, 1 for a part of
+    /// the table, such as a computed column or an index, and its object ID.
+    /// </summary>
+    private async Task<List<(string? ColumnName, string Dependent, int IsPartOfTable, int DependentId)>> GetDependentsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var (sql, parameters) = SqlGetDependents(schemaName, tableName);
+        return await QueryAsync<(string? ColumnName, string Dependent, int IsPartOfTable, int DependentId)>(
+                db,
+                sql,
                 parameters,
                 tx: tx,
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
-
-        return new SqlServerChangeRefusals(table, dependents, statistics);
     }
 }
