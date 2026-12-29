@@ -8,10 +8,8 @@ namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 /// <summary>
 /// Testing SqlServer 2025 Linux (CU image)
 /// </summary>
-// public class SqlServer_2025_Ubuntu_DatabaseMethodsTests(
-//     SqlServer_2025_Ubuntu_DatabaseFixture fixture,
-//     ITestOutputHelper output
-// ) : SqlServerDatabaseMethodsests<SqlServer_2025_Ubuntu_DatabaseFixture>(fixture, output) { }
+public class SqlServer_2025_DatabaseMethodsTests(SqlServer_2025_DatabaseFixture fixture, ITestOutputHelper output)
+    : SqlServerDatabaseMethodsests<SqlServer_2025_DatabaseFixture>(fixture, output) { }
 
 /// <summary>
 /// Testing SqlServer 2022 Linux (CU image)

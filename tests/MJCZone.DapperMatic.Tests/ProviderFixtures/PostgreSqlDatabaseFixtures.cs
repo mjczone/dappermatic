@@ -20,6 +20,12 @@ public class PostgreSql_Postgres17_DatabaseFixture : PostgreSqlDatabaseFixture
         : base("postgres:17") { }
 }
 
+public class PostgreSql_Postgres18_DatabaseFixture : PostgreSqlDatabaseFixture
+{
+    public PostgreSql_Postgres18_DatabaseFixture()
+        : base("postgres:18") { }
+}
+
 public class PostgreSql_Postgis15_DatabaseFixture : PostgreSqlDatabaseFixture
 {
     public PostgreSql_Postgis15_DatabaseFixture()
@@ -36,6 +42,12 @@ public class PostgreSql_Postgis17_DatabaseFixture : PostgreSqlDatabaseFixture
 {
     public PostgreSql_Postgis17_DatabaseFixture()
         : base("postgis/postgis:17-3.5") { }
+}
+
+public class PostgreSql_Postgis18_DatabaseFixture : PostgreSqlDatabaseFixture
+{
+    public PostgreSql_Postgis18_DatabaseFixture()
+        : base("postgis/postgis:18-3.6") { }
 }
 
 public abstract class PostgreSqlDatabaseFixture(string imageName) : DatabaseFixtureBase<PostgreSqlContainer>

@@ -58,8 +58,8 @@ dotnet add package MJCZone.DapperMatic
 
 | Provider | Versions Tested | Connection Types |
 |----------|----------|------------------|
-| **SQL Server** | 2017, 2019, 2022 | `Microsoft.Data.SqlClient`, `System.Data.SqlClient` |
-| **PostgreSQL** | 15, 16, 17 | `Npgsql` |
+| **SQL Server** | 2017, 2019, 2022, 2025 | `Microsoft.Data.SqlClient`, `System.Data.SqlClient` |
+| **PostgreSQL** | 15, 16, 17, 18 | `Npgsql` |
 | **MySQL** | 5.7, 8.4, 9.0+ | `MySqlConnector`, `MySQL.Data` |
 | **MariaDB** | 10.11, 11.4, 11.8, 12.0 | `MySqlConnector`, `MySQL.Data` |
 | **SQLite** | 3.x | `Microsoft.Data.Sqlite`, `System.Data.SQLite` |

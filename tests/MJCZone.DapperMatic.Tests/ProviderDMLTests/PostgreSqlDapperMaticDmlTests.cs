@@ -32,6 +32,14 @@ public class PostgreSql_Postgres17_DapperMaticDmlTests(
 ) : PostgreSqlDapperMaticDmlTests<PostgreSql_Postgres17_DatabaseFixture>(fixture, output) { }
 
 /// <summary>
+/// DapperMatic DML type mapping tests for PostgreSQL 18.
+/// </summary>
+public class PostgreSql_Postgres18_DapperMaticDmlTests(
+    PostgreSql_Postgres18_DatabaseFixture fixture,
+    ITestOutputHelper output
+) : PostgreSqlDapperMaticDmlTests<PostgreSql_Postgres18_DatabaseFixture>(fixture, output) { }
+
+/// <summary>
 /// DapperMatic DML type mapping tests for PostgreSQL 17 with PostGIS.
 /// </summary>
 public class PostgreSql_Postgis17_DapperMaticDmlTests(

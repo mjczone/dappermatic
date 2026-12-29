@@ -17,7 +17,7 @@ DapperMatic supports multiple database providers, each with their own connection
 
 ### SQL Server
 
-**Supported Versions:** SQL Server 2017+, 2019, 2022  
+**Supported Versions:** SQL Server 2017, 2019, 2022, 2025  
 **Connection Packages:** `Microsoft.Data.SqlClient` or `System.Data.SqlClient`  
 **Schema Support:** Full schema support with `dbo` as default
 
@@ -78,7 +78,7 @@ await connection.CreateTableIfNotExistsAsync(table);
 
 ### PostgreSQL
 
-**Supported Versions:** PostgreSQL 15+, 16+ (with optional PostGIS extension support)  
+**Supported Versions:** PostgreSQL 15, 16, 17, 18 (with optional PostGIS extension support)  
 **Connection Package:** `Npgsql`  
 **Schema Support:** Full schema support with `public` as default
 

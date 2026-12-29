@@ -7,6 +7,12 @@ using Xunit.Abstractions;
 namespace MJCZone.DapperMatic.Tests.ProviderDMLTests;
 
 /// <summary>
+/// DapperMatic DML type mapping tests for SqlServer 2025.
+/// </summary>
+public class SqlServer_2025_DapperMaticDmlTests(SqlServer_2025_DatabaseFixture fixture, ITestOutputHelper output)
+    : SqlServerDapperMaticDmlTests<SqlServer_2025_DatabaseFixture>(fixture, output) { }
+
+/// <summary>
 /// DapperMatic DML type mapping tests for SqlServer 2022.
 /// </summary>
 public class SqlServer_2022_DapperMaticDmlTests(SqlServer_2022_DatabaseFixture fixture, ITestOutputHelper output)
