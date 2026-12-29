@@ -114,6 +114,48 @@ public class DmMigratorTests
         Assert.Null(RenameHistory.Serialize([]));
     }
 
+    [Fact]
+    public void A_replacement_supersedes_every_model_before_it()
+    {
+        var history = new List<RenameHistoryEntry>();
+        RenameHistory.AddModel(history, "v1");
+        Assert.False(RenameHistory.AddModel(history, "V1"));
+        history.Add(new RenameHistoryEntry("v2", DateTime.UnixEpoch, ["dropped 'a'"], ["a"]));
+        RenameHistory.AddModel(history, "v3");
+
+        // Written and read again, and with times that are out of order: the position decides.
+        history = RenameHistory.Parse(RenameHistory.Serialize(history));
+        Assert.Equal(3, history.Count);
+
+        Assert.NotNull(RenameHistory.FindReplacement(history, "v1", _ => true));
+        Assert.NotNull(RenameHistory.FindReplacement(history, "v2", _ => true));
+        Assert.Null(RenameHistory.FindReplacement(history, "v3", _ => true));
+        Assert.Null(RenameHistory.FindReplacement(history, "unknown", _ => true));
+
+        // Without the dropped name, the model is a later one that no longer declares the drop.
+        Assert.Null(RenameHistory.FindReplacement(history, "v1", _ => false));
+
+        // Recorded again, v2 is current. The drop still replaces v1.
+        RenameHistory.RemoveModel(history, "v2");
+        Assert.Null(RenameHistory.FindReplacement(history, "v2", _ => true));
+        Assert.NotNull(RenameHistory.FindReplacement(history, "v1", _ => true));
+    }
+
+    [Fact]
+    public void Many_ordinary_changes_do_not_push_renames_out_of_the_history()
+    {
+        var history = new List<RenameHistoryEntry> { new("v0", DateTime.UtcNow, ["renamed"]) };
+        for (var i = 1; i <= RenameHistory.MaxModels + 10; i++)
+        {
+            RenameHistory.AddModel(history, $"v{i}");
+        }
+
+        var parsed = RenameHistory.Parse(RenameHistory.Serialize(history));
+        Assert.Equal(RenameHistory.MaxModels + 1, parsed.Count);
+        Assert.Equal("v0", parsed[0].Supersedes);
+        Assert.Equal($"v{RenameHistory.MaxModels + 10}", parsed[^1].Fingerprint);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

@@ -15,10 +15,14 @@ namespace MJCZone.DapperMatic.Migrations.Internal;
 internal static class RenameHistory
 {
     /// <summary>
-    /// How many entries are kept per table. Overlapping deploys involve the two most recent models, so a short
-    /// history is all that is ever consulted; the rest is there for whoever reads the ledger.
+    /// How many renames and drops are kept per table.
     /// </summary>
     public const int MaxEntries = 20;
+
+    /// <summary>
+    /// How many earlier models are kept per table. An instance that is further behind than this is taken for a new model.
+    /// </summary>
+    public const int MaxModels = 50;
 
     private static readonly JsonWriterOptions WriterOptions = new()
     {
@@ -71,6 +75,12 @@ internal static class RenameHistory
                         ? parsed
                         : default;
 
+                if (element.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String)
+                {
+                    entries.Add(RenameHistoryEntry.ForModel(m.GetString()!, at));
+                    continue;
+                }
+
                 var renames =
                     element.TryGetProperty("renames", out var r) && r.ValueKind == JsonValueKind.Array
                         ? r.EnumerateArray()
@@ -99,7 +109,85 @@ internal static class RenameHistory
     }
 
     /// <summary>
-    /// Writes a history for storage, keeping the most recent <see cref="MaxEntries"/> entries.
+    /// Finds the renames or drops that replaced a model: those that name it as the model before them, and those made any
+    /// time after the table had it.
+    /// </summary>
+    /// <param name="entries">The entries, oldest first. Their order decides, not their times, which come from different machines.</param>
+    /// <param name="fingerprint">The model's fingerprint.</param>
+    /// <param name="hasAnyOf">Tells whether the model still has one of the given names.</param>
+    /// <returns>The most recent such entry, or null when nothing replaced the model.</returns>
+    public static RenameHistoryEntry? FindReplacement(
+        IReadOnlyList<RenameHistoryEntry> entries,
+        string fingerprint,
+        Func<IReadOnlyList<string>, bool> hasAnyOf
+    )
+    {
+        RenameHistoryEntry? replacement = null;
+        var known = false;
+        foreach (var entry in entries)
+        {
+            if (entry.Fingerprint is not null)
+            {
+                known |= entry.Fingerprint.Equals(fingerprint, StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            known |= string.Equals(entry.Supersedes, fingerprint, StringComparison.OrdinalIgnoreCase);
+            if (known && (entry.DroppedNames is null || hasAnyOf(entry.DroppedNames)))
+            {
+                replacement = entry;
+            }
+        }
+
+        return replacement;
+    }
+
+    /// <summary>
+    /// Notes that the table has had a model, unless the history already does.
+    /// </summary>
+    /// <param name="entries">The entries, oldest first.</param>
+    /// <param name="fingerprint">The model's fingerprint.</param>
+    /// <returns><c>true</c> if an entry was added.</returns>
+    public static bool AddModel(List<RenameHistoryEntry> entries, string fingerprint)
+    {
+        if (entries.Any(e => IsAbout(e, fingerprint)))
+        {
+            return false;
+        }
+
+        entries.Add(RenameHistoryEntry.ForModel(fingerprint, DateTime.UtcNow));
+        return true;
+    }
+
+    /// <summary>
+    /// Forgets that a model was replaced, because it is the table's current model again.
+    /// </summary>
+    /// <param name="entries">The entries, oldest first.</param>
+    /// <param name="fingerprint">The model's fingerprint.</param>
+    public static void RemoveModel(List<RenameHistoryEntry> entries, string fingerprint)
+    {
+        for (var i = entries.Count - 1; i >= 0; i--)
+        {
+            if (!IsAbout(entries[i], fingerprint))
+            {
+                continue;
+            }
+
+            if (entries[i].Fingerprint is not null)
+            {
+                entries.RemoveAt(i);
+            }
+            else
+            {
+                // Still replaces the models before this one
+                entries[i] = new RenameHistoryEntry(null, entries[i].At, entries[i].Renames, entries[i].DroppedNames);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Writes a history for storage, keeping the most recent <see cref="MaxEntries"/> renames and drops and the most recent
+    /// <see cref="MaxModels"/> models.
     /// </summary>
     /// <param name="entries">The entries, oldest first.</param>
     /// <returns>The JSON, or null when there are no entries.</returns>
@@ -114,9 +202,24 @@ internal static class RenameHistory
         using (var writer = new Utf8JsonWriter(stream, WriterOptions))
         {
             writer.WriteStartArray();
-            foreach (var entry in entries.Skip(Math.Max(0, entries.Count - MaxEntries)))
+            var skipModels = entries.Count(e => e.Fingerprint is not null) - MaxModels;
+            var skipReplacements = entries.Count(e => e.Fingerprint is null) - MaxEntries;
+            foreach (var entry in entries)
             {
+                if (entry.Fingerprint is not null ? skipModels-- > 0 : skipReplacements-- > 0)
+                {
+                    continue;
+                }
+
                 writer.WriteStartObject();
+                if (entry.Fingerprint is not null)
+                {
+                    // Under a name of its own: 0.3.1 takes every "supersedes" for a model that was replaced
+                    writer.WriteString("model", entry.Fingerprint);
+                    writer.WriteString("at", FormatTime(entry.At));
+                    writer.WriteEndObject();
+                    continue;
+                }
                 if (entry.Supersedes is null)
                 {
                     writer.WriteNull("supersedes");
@@ -126,10 +229,7 @@ internal static class RenameHistory
                     writer.WriteString("supersedes", entry.Supersedes);
                 }
 
-                writer.WriteString(
-                    "at",
-                    DateTime.SpecifyKind(entry.At, DateTimeKind.Utc).ToString("O", CultureInfo.InvariantCulture)
-                );
+                writer.WriteString("at", FormatTime(entry.At));
                 writer.WriteStartArray("renames");
                 foreach (var rename in entry.Renames)
                 {
@@ -156,4 +256,10 @@ internal static class RenameHistory
 
         return System.Text.Encoding.UTF8.GetString(stream.ToArray());
     }
+
+    private static string FormatTime(DateTime at) =>
+        DateTime.SpecifyKind(at, DateTimeKind.Utc).ToString("O", CultureInfo.InvariantCulture);
+
+    private static bool IsAbout(RenameHistoryEntry entry, string fingerprint) =>
+        string.Equals(entry.Fingerprint ?? entry.Supersedes, fingerprint, StringComparison.OrdinalIgnoreCase);
 }

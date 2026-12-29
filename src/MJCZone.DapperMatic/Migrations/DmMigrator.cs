@@ -758,6 +758,10 @@ public sealed partial class DmMigrator
             {
                 await RecordAsync(db, tx, ledger, state, rows, cancellationToken).ConfigureAwait(false);
             }
+            else
+            {
+                await NotePendingAsync(db, tx, ledger, state, rows, cancellationToken).ConfigureAwait(false);
+            }
 
             results.Add(
                 new DmTableMigrationResult
@@ -787,8 +791,14 @@ public sealed partial class DmMigrator
         rows.TryGetValue(state.TableKey, out var row);
         var history = RenameHistory.Parse(row?.RenameHistory);
 
+        // Kept even when this change replaced no names: a later rename or drop supersedes every model before it.
+        if (row is not null && row.ModelHash != DroppedMark)
+        {
+            RenameHistory.AddModel(history, row.ModelHash);
+        }
+
         // A forced run can record a model the history says was superseded. Recorded, it no longer is.
-        history.RemoveAll(e => string.Equals(e.Supersedes, state.Fingerprint, StringComparison.OrdinalIgnoreCase));
+        RenameHistory.RemoveModel(history, state.Fingerprint);
 
         var serialized = RenameHistory.Serialize(history);
         await ledger
@@ -806,6 +816,48 @@ public sealed partial class DmMigrator
             .ConfigureAwait(false);
 
         rows[state.TableKey] = new LedgerRow(state.TableKey, state.Fingerprint, serialized);
+    }
+
+    /// <summary>
+    /// Notes the model of a table that is not recorded because something is blocked. The table keeps the model it records,
+    /// so the next run tries again, but a later rename or drop supersedes this model as well.
+    /// </summary>
+    private async Task NotePendingAsync(
+        IDbConnection db,
+        IDbTransaction? tx,
+        TableStateLedger ledger,
+        DmTableState state,
+        Dictionary<string, LedgerRow> rows,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!rows.TryGetValue(state.TableKey, out var row) || row.ModelHash.Equals(state.Fingerprint, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var history = RenameHistory.Parse(row.RenameHistory);
+        if (!RenameHistory.AddModel(history, state.Fingerprint))
+        {
+            return;
+        }
+
+        var serialized = RenameHistory.Serialize(history);
+        await ledger
+            .WriteAsync(
+                db,
+                tx,
+                state.Model.TableName,
+                state.TableKey,
+                row.ModelHash,
+                serialized,
+                exists: true,
+                Options.AppliedBy,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        rows[state.TableKey] = new LedgerRow(state.TableKey, row.ModelHash, serialized);
     }
 
     /// <summary>
@@ -883,7 +935,9 @@ public sealed partial class DmMigrator
         // no model these renames replace under the new name.
         if (row is not null)
         {
+            // A model that was pending is noted already. Its own renames do not supersede it.
             var history = RenameHistory.Parse(row.RenameHistory);
+            RenameHistory.RemoveModel(history, state.Fingerprint);
             history.Add(entry);
             var serialized = RenameHistory.Serialize(history);
             await ledger
@@ -930,12 +984,11 @@ public sealed partial class DmMigrator
             rows.TryGetValue(key, out var row);
             var supersededBy = row is null
                 ? null
-                : RenameHistory
-                    .Parse(row.RenameHistory)
-                    .LastOrDefault(e =>
-                        string.Equals(e.Supersedes, fingerprint, StringComparison.OrdinalIgnoreCase)
-                        && (e.DroppedNames is null || HasAnyOf(table, e.DroppedNames))
-                    );
+                : RenameHistory.FindReplacement(
+                    RenameHistory.Parse(row.RenameHistory),
+                    fingerprint,
+                    names => HasAnyOf(table, names)
+                );
 
             var status =
                 force ? DmTableStatus.Forced

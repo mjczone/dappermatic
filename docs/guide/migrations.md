@@ -137,7 +137,9 @@ This matters when you replace a running application gradually, because the old a
 2. Servers 2 and 3 still run the old version. Their queries use `email`, which no longer exists. **Those queries fail** until you deploy the new version there.
 3. Server 2 restarts before you deploy to it. The old version calls `MigrateAsync`, and its model still contains `email`. The migrator recognizes that this model is out of date. It skips the table and logs a warning.
 
-Without the check in step 3, the old version would add an empty `email` column. The migrator can do this check because it saves each rename, and the fingerprint of the model before the rename, in the ledger. The outcome for a skipped table is `Superseded`.
+Without the check in step 3, the old version would add an empty `email` column. The migrator can do this check because the ledger keeps the fingerprint of every model that the table has had, in order, and each rename. A rename makes all the earlier models out of date, even if an instance is several versions behind. The outcome for a skipped table is `Superseded`.
+
+The ledger keeps the last 50 models of each table. DapperMatic 0.3.1 and earlier saved only the model just before a rename, so the migrator does not recognize older ones from that time.
 
 The check works only if the old version also used the migrator.
 
@@ -257,7 +259,7 @@ Sometimes the database refuses a change. For example, PostgreSQL does not let yo
 2. It makes the other changes to the table.
 3. It gives the table the outcome `Pending`.
 
-The migrator does **not** save the new fingerprint, and it does not store anything about the failure. The ledger still contains the fingerprint from the last complete update, or no row if there was none. The next time you call `MigrateAsync`, the fingerprints still differ, so the migrator checks the table again. This continues until you remove the cause. The migrator does not retry in the background.
+The migrator does **not** save the new fingerprint as the current one, and it does not store anything about the failure. `model_hash` still contains the fingerprint from the last complete update, or no row if there was none. The next time you call `MigrateAsync`, the fingerprints still differ, so the migrator checks the table again. This continues until you remove the cause. The migrator does not retry in the background.
 
 ```csharp
 foreach (var table in result.Pending)
@@ -558,7 +560,7 @@ You do not need to edit the ledger, but you can read it to see when the migrator
 | `schema_name` | The schema name. |
 | `table_name` | The table name. |
 | `model_hash` | The fingerprint of the last model that the migrator applied. |
-| `rename_history` | The renames that the migrator made to this table, as JSON. |
+| `rename_history` | The renames and drops that the migrator made to this table, and the fingerprints of its earlier models, as JSON. |
 | `reconciled_at_utc` | When the migrator last wrote the row, in UTC. |
 | `applied_by` | The value of the `AppliedBy` option. |
 | `library_version` | The DapperMatic version that wrote the row. |
