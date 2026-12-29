@@ -1,5 +1,4 @@
 using System.Data;
-using System.Text.RegularExpressions;
 using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic;
@@ -219,13 +218,17 @@ public static partial class DbConnectionExtensions
             bool Uses(IEnumerable<DmOrderedColumn> ordered) => ordered.Any(c => Same(c.ColumnName, name));
 
             var usingForeignKeys = actual.ForeignKeyConstraints.Where(fk => Uses(fk.SourceColumns)).ToList();
-            var usingIndexes = actual.Indexes.Where(ix => Uses(ix.Columns) && !IsUniqueConstraint(ix)).ToList();
+            var usingIndexes = actual.Indexes.Where(ix => ix.Uses(name) && !IsUniqueConstraint(ix)).ToList();
             var usingUniques = actual.UniqueConstraints.Where(uc => Uses(uc.Columns)).ToList();
             // SQLite does not say which column a check is on, so the expression decides. A check that also uses a column that
             // stays says something about that one too, so dropping it is left to the model.
-            var usingChecks = actual.CheckConstraints.Where(cc => Same(cc.ColumnName, name) || Mentions(cc.Expression, name)).ToList();
+            var usingChecks = actual
+                .CheckConstraints.Where(cc =>
+                    Same(cc.ColumnName, name) || SqlExpressionText.Mentions(cc.Expression, name)
+                )
+                .ToList();
             var sharedCheck = usingChecks.FirstOrDefault(cc =>
-                actual.Columns.Any(c => !columns.Contains(c) && Mentions(cc.Expression, c.ColumnName))
+                actual.Columns.Any(c => !columns.Contains(c) && SqlExpressionText.Mentions(cc.Expression, c.ColumnName))
             );
 
             var reason =
@@ -243,7 +246,7 @@ public static partial class DbConnectionExtensions
             }
 
             actual.ForeignKeyConstraints.RemoveAll(usingForeignKeys.Contains);
-            actual.Indexes.RemoveAll(ix => Uses(ix.Columns));
+            actual.Indexes.RemoveAll(ix => ix.Uses(name));
             actual.UniqueConstraints.RemoveAll(usingUniques.Contains);
             actual.CheckConstraints.RemoveAll(usingChecks.Contains);
             actual.DefaultConstraints.RemoveAll(dc => Same(dc.ColumnName, name));
@@ -257,14 +260,6 @@ public static partial class DbConnectionExtensions
 
         return drops;
     }
-
-    // Text in quotes is a value, and a name after a colon is the type in a cast, such as ::text.
-    private static bool Mentions(string expression, string columnName) =>
-        Regex.IsMatch(
-            Regex.Replace(expression, "'(?:[^']|'')*'", "''"),
-            $@"(?<![\w:]){Regex.Escape(columnName)}(?!\w)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
-        );
 
     /// <summary>
     /// Makes the planned drops. In a transaction, a column is dropped together with what uses it, or not at all. Without

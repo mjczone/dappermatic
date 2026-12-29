@@ -535,8 +535,8 @@ public static class DmTableFactory
             }
 
             // set index if present
-            var columnIndexAttribute = property.GetCustomAttribute<DmIndexAttribute>();
-            if (columnIndexAttribute != null)
+            var columnIndexAttributes = property.GetCustomAttributes<DmIndexAttribute>().ToList();
+            foreach (var columnIndexAttribute in columnIndexAttributes)
             {
                 var index = new DmIndex(
                     schemaName,
@@ -548,15 +548,22 @@ public static class DmTableFactory
                     isUnique: columnIndexAttribute.IsUnique
                 );
                 index.PreviousNames = [.. columnIndexAttribute.PreviousNames ?? []];
+                index.IncludedColumns = [.. columnIndexAttribute.IncludedColumns ?? []];
+                index.Condition = string.IsNullOrWhiteSpace(columnIndexAttribute.Condition)
+                    ? null
+                    : columnIndexAttribute.Condition.Trim();
                 indexes.Add(index);
 
                 column.IsIndexed = true;
-                if (index.IsUnique)
+
+                // With a condition, the column can have the same value twice
+                if (index is { IsUnique: true, Condition: null })
                 {
                     column.IsUnique = true;
                 }
             }
-            else
+
+            if (columnIndexAttributes.Count == 0)
             {
                 var indexAttribute = propertyAttributes.FirstOrDefault(pa =>
                     pa.GetType().FullName == "Microsoft.EntityFrameworkCore.IndexAttribute"
@@ -787,20 +794,23 @@ public static class DmTableFactory
                 continue;
             }
 
+            var keys = DmOrderedColumn.ToIndexKeys(
+                cia.Columns.Select(DmOrderedColumn.Parse),
+                columns.Select(c => c.ColumnName)
+            );
             var indexName = !string.IsNullOrWhiteSpace(cia.IndexName)
                 ? cia.IndexName
-                : DbProviderUtils.GenerateIndexName(tableName, cia.Columns);
+                : DbProviderUtils.GenerateIndexName(
+                    tableName,
+                    [.. keys.Zip(cia.Columns, (key, written) => key.Expression is null ? written : key.NamePart)]
+                );
 
             indexes.Add(
-                new DmIndex(
-                    schemaName,
-                    tableName,
-                    indexName,
-                    [.. cia.Columns.Select(DmOrderedColumn.Parse)],
-                    isUnique: cia.IsUnique
-                )
+                new DmIndex(schemaName, tableName, indexName, [.. keys], isUnique: cia.IsUnique)
                 {
                     PreviousNames = [.. cia.PreviousNames ?? []],
+                    IncludedColumns = [.. cia.IncludedColumns ?? []],
+                    Condition = string.IsNullOrWhiteSpace(cia.Condition) ? null : cia.Condition.Trim(),
                 }
             );
 
@@ -812,7 +822,9 @@ public static class DmTableFactory
                 if (column != null)
                 {
                     column.IsIndexed = true;
-                    if (cia.IsUnique)
+
+                    // With a condition, the column can have the same value twice
+                    if (cia.IsUnique && string.IsNullOrWhiteSpace(cia.Condition))
                     {
                         column.IsUnique = true;
                     }

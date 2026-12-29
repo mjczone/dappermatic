@@ -401,9 +401,10 @@ public abstract partial class DatabaseMethodsBase
                 .ConfigureAwait(false);
         }
 
-        if (column.IsIndexed)
+        // Also those that have the column only in an expression, in their condition or as an included column
+        foreach (var index in table.Indexes.Where(i => i.Uses(column.ColumnName)))
         {
-            await DropIndexesOnColumnIfExistsAsync(db, schemaName, tableName, column.ColumnName, tx, cancellationToken)
+            await DropIndexIfExistsAsync(db, schemaName, tableName, index.IndexName, tx, cancellationToken)
                 .ConfigureAwait(false);
         }
 

@@ -798,7 +798,7 @@ public class User
 }
 ```
 
-This also works with `[DmPrimaryKeyConstraint]` and `[DmUniqueConstraint]`:
+The sort direction also works with `[DmPrimaryKeyConstraint]` and `[DmUniqueConstraint]`:
 
 ```csharp
 // Primary key with descending sort
@@ -820,6 +820,27 @@ public class TenantUser
     public string Email { get; set; }
 }
 ```
+
+#### Expressions, conditions and included columns
+
+```csharp
+[DmTable("app", "users")]
+[DmIndex(
+    columnNames: ["tenant_id", "(lower(email))"],
+    indexName: "ix_users_email",
+    IncludedColumns = ["display_name"],
+    Condition = "deleted_at IS NULL")]
+public class User
+{
+    // ...
+}
+```
+
+- To use an expression as a key, put it in parentheses.
+- `Condition` limits the index to the rows that meet it.
+- `IncludedColumns` are stored in the index, but you cannot search by them.
+
+Not every database supports all of these. See [what each database supports](./extension-methods/index-methods#what-each-database-supports), and what DapperMatic does if it does not.
 
 ## Renaming with PreviousNames
 

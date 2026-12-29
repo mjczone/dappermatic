@@ -118,6 +118,58 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     ) => Task.FromResult(true);
 
     /// <summary>
+    /// Determines whether the database supports a condition on an index, such as <c>WHERE deleted_at IS NULL</c>.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public virtual Task<bool> SupportsIndexConditionsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(true);
+
+    /// <summary>
+    /// Determines whether the database supports an expression as a key of an index, such as <c>lower(email)</c>.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public virtual Task<bool> SupportsIndexExpressionsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(true);
+
+    /// <summary>
+    /// Determines whether the database supports included columns, which an index stores besides its keys.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public virtual Task<bool> SupportsIncludedColumnsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(true);
+
+    /// <summary>
+    /// Determines whether the database supports descending keys in an index. A server without them accepts <c>DESC</c> and ignores it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public virtual Task<bool> SupportsDescendingIndexesAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(true);
+
+    /// <summary>
     /// Determines whether the provider supports ordered keys in constraints.
     /// </summary>
     /// <param name="db">The database connection.</param>
@@ -418,9 +470,7 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// <param name="column">The column.</param>
     /// <returns>The SQL.</returns>
     protected string QuoteOrderedColumn(DmOrderedColumn column) =>
-        column.Order == DmColumnOrder.Descending
-            ? $"{QuoteName(column.ColumnName)} DESC"
-            : QuoteName(column.ColumnName);
+        column.Order == DmColumnOrder.Descending ? $"{QuoteKey(column)} DESC" : QuoteKey(column);
 
     /// <summary>
     /// Gets the quoted compound identifier.
@@ -460,4 +510,7 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// </summary>
     /// <returns>The data type registry.</returns>
     protected abstract IProviderDataTypeRegistry GetDataTypeRegistry();
+
+    private string QuoteKey(DmOrderedColumn column) =>
+        column.Expression is null ? QuoteName(column.ColumnName) : $"({column.Expression})";
 }

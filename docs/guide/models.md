@@ -458,20 +458,29 @@ var compositeIndex = new DmIndex("IX_Orders_Date_Status", new[]
     new DmOrderedColumn("Status", DmColumnOrder.Ascending)
 });
 
-// Filtered index (SQL Server)
-var filteredIndex = new DmIndex("IX_Users_Active", new[] { new DmOrderedColumn("Username") })
+// Unique index with an expression, for the active users only
+var activeIndex = new DmIndex("IX_Users_Active", new[] { DmOrderedColumn.FromExpression("lower(Username)") })
 {
     IsUnique = true,
-    Filter = "IsActive = 1"  // Provider-specific feature
+    Condition = "IsActive = 1"
+};
+
+// Index that also stores a column that you do not search by
+var coveringIndex = new DmIndex("IX_Users_Email_Name", new[] { new DmOrderedColumn("Email") })
+{
+    IncludedColumns = ["DisplayName"]
 };
 ```
 
 **Properties:**
 
 - `IndexName` - Name of the index
-- `Columns` - Columns included in the index
+- `Columns` - The keys of the index: columns or expressions
 - `IsUnique` - Whether the index enforces uniqueness
-- `Filter` - Filter expression (provider-specific)
+- `IncludedColumns` - The columns that the index stores besides its keys
+- `Condition` - The condition that a row must meet to be in the index
+
+Not every database supports expressions, conditions and included columns. See [what each database supports](./extension-methods/index-methods#what-each-database-supports).
 
 ### DmOrderedColumn
 

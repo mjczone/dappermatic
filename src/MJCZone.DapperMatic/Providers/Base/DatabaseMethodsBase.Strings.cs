@@ -1050,25 +1050,39 @@ public abstract partial class DatabaseMethodsBase
     #region Index Strings
 
     /// <summary>
-    /// Generates a SQL statement to create an index on the specified table with the given name, column list, and uniqueness option.
+    /// Generates a SQL statement to create an index.
     /// </summary>
-    /// <param name="schemaName">The name of the schema containing the table. Can be null if not specified, indicating the default schema.</param>
-    /// <param name="tableName">The name of the table to create an index on.</param>
-    /// <param name="indexName">The desired name for the new index.</param>
-    /// <param name="columns">An array of DmOrderedColumn objects representing the columns to include in the index.</param>
-    /// <param name="isUnique">
-    ///     A boolean value indicating whether the created index should be a UNIQUE index. The default is false.
-    /// </param>
-    /// <returns>A SQL statement that creates an index with the given name, column list, and uniqueness option on the specified table in the provided schema.</returns>
-    protected virtual string SqlCreateIndex(
-        string? schemaName,
-        string tableName,
-        string indexName,
-        DmOrderedColumn[] columns,
-        bool isUnique = false
-    )
+    /// <param name="index">The index, which has only what the database supports.</param>
+    /// <returns>A SQL statement that creates the index.</returns>
+    protected virtual string SqlCreateIndex(DmIndex index)
     {
-        return $"CREATE {(isUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteName(indexName)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)} ({string.Join(", ", columns.Select(QuoteOrderedColumn))})";
+        return $"CREATE {(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteName(index.IndexName)}"
+            + $" ON {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)} {SqlIndexDefinition(index)}";
+    }
+
+    /// <summary>
+    /// Refuses an expression of an index that could contain more than an expression.
+    /// </summary>
+    /// <param name="expression">The expression.</param>
+    protected virtual void ValidateIndexExpression(string expression) =>
+        SqlExpressionValidator.ValidateCondition(expression, nameof(expression));
+
+    /// <summary>
+    /// Generates the part of a SQL statement that defines an index: its keys, included columns and condition.
+    /// </summary>
+    /// <param name="index">The index, which has only what the database supports.</param>
+    /// <returns>The part of the statement.</returns>
+    protected virtual string SqlIndexDefinition(DmIndex index)
+    {
+        ValidateIndexExpressions(index);
+
+        var sql = $"({string.Join(", ", index.Columns.Select(QuoteOrderedColumn))})";
+        if (index.IncludedColumns.Count > 0)
+        {
+            sql += $" INCLUDE ({string.Join(", ", index.IncludedColumns.Select(QuoteName))})";
+        }
+
+        return index.Condition is null ? sql : $"{sql} WHERE {index.Condition}";
     }
 
     /// <summary>

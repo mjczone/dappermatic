@@ -16,6 +16,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
     private readonly ILookup<string, string> _dependentsByColumn;
     private readonly string[] _dependentsOnTable;
     private readonly string[] _dependentsOnDrop;
+    private readonly HashSet<string> _filteredIndexes;
     private readonly HashSet<string> _withStatistics;
     private readonly HashSet<string> _inKey;
     private readonly HashSet<string> _inIndex;
@@ -44,6 +45,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
         // The table's own parts do not stop it from being renamed.
         _dependentsOnTable = [.. dependents.Where(d => d.IsPartOfTable == 0).Select(d => d.Dependent).Distinct()];
         _dependentsOnDrop = [.. dependentsOnDrop.Where(d => d.IsPartOfTable == 0).Select(d => d.Dependent).Distinct()];
+        _filteredIndexes = table.Indexes.Select(ix => $"filtered index {ix.IndexName}").ToHashSet(names);
         _withStatistics = columnsWithStatistics.ToHashSet(names);
         _inKey = (table.PrimaryKeyConstraint?.Columns ?? [])
             .Concat(table.ForeignKeyConstraints.SelectMany(fk => fk.SourceColumns))
@@ -53,6 +55,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
             .Indexes.SelectMany(ix => ix.Columns)
             .Concat(table.UniqueConstraints.SelectMany(uc => uc.Columns))
             .Select(c => c.ColumnName)
+            .Concat(table.Indexes.SelectMany(ix => ix.IncludedColumns))
             .ToHashSet(names);
         _types = table.Columns.ToDictionary(
             c => c.ColumnName,
@@ -108,9 +111,14 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
     }
 
     /// <inheritdoc/>
+    /// <remarks>The indexes that use the column are dropped with it.</remarks>
     public override string? ForColumnDrop(string columnName) =>
-        Reason("column", [.. _dependentsByColumn[columnName]])
-        ?? (_withStatistics.Contains(columnName) ? "SQL Server cannot drop a column that has statistics created by hand" : null);
+        Reason("column", [.. _dependentsByColumn[columnName].Where(d => !_filteredIndexes.Contains(d))])
+        ?? (
+            _withStatistics.Contains(columnName)
+                ? "SQL Server cannot drop a column that has statistics created by hand"
+                : null
+        );
 
     /// <inheritdoc/>
     public override string? ForTableDrop() => Reason("table", _dependentsOnDrop);

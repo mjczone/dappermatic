@@ -55,8 +55,8 @@ public partial class MySqlMethods
 
         if (version >= new Version(8, 0, 0))
         {
-            // MySQL refuses to rename a column that a check constraint uses (error 3959), so those checks are
-            // dropped and added back over the new name, in the same ALTER TABLE statement as the rename. MySQL
+            // MySQL refuses to rename a column that a check constraint (error 3959) or an expression of an index
+            // (error 3837) uses, so those are dropped and added back over the new name, in the same ALTER TABLE statement as the rename. MySQL
             // stores check expressions with backquoted column names, so the column is found -- and replaced --
             // as `name`. MariaDB renames such a column itself and rewrites the check, so it needs none of this.
             var versionText =
@@ -70,10 +70,21 @@ public partial class MySqlMethods
                         .Where(c => c.Clause.Contains($"`{columnName}`", StringComparison.OrdinalIgnoreCase))
                         .ToList()
                     : [];
+            var indexes = (
+                await GetIndexesInternalAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false)
+            )
+                .Where(i =>
+                    i.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase)
+                    && i.OtherFeatures is null
+                    && i.Columns.Exists(c =>
+                        c.Expression?.Contains($"`{columnName}`", StringComparison.OrdinalIgnoreCase) == true
+                    )
+                )
+                .ToList();
 
             await ExecuteAsync(
                     db,
-                    SqlRenameColumn(schemaName, tableName, columnName, newColumnName, checks),
+                    SqlRenameColumn(schemaName, tableName, columnName, newColumnName, checks, indexes),
                     tx: tx,
                     cancellationToken: cancellationToken
                 )

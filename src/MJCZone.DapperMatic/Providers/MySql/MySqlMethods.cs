@@ -45,6 +45,42 @@ public partial class MySqlMethods : DatabaseMethodsBase<MySqlProviderTypeMap>, I
             || version >= new Version(8, 0, 16);
     }
 
+    /// <inheritdoc/>
+    public override Task<bool> SupportsIndexConditionsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(false);
+
+    /// <inheritdoc/>
+    public override Task<bool> SupportsIncludedColumnsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(false);
+
+    /// <inheritdoc/>
+    public override async Task<bool> SupportsIndexExpressionsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (isMariaDb, _, version) = await GetServerAsync(db, tx, cancellationToken).ConfigureAwait(false);
+        return !isMariaDb && version >= new Version(8, 0, 13);
+    }
+
+    /// <inheritdoc/>
+    public override async Task<bool> SupportsDescendingIndexesAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (isMariaDb, _, version) = await GetServerAsync(db, tx, cancellationToken).ConfigureAwait(false);
+        return version >= (isMariaDb ? new Version(10, 8) : new Version(8, 0, 1));
+    }
+
     /// <summary>
     /// Checks if the database supports ordered keys in constraints.
     /// </summary>

@@ -276,6 +276,65 @@ public partial class PostgreSqlMethods
     #region Index Strings
 
     /// <summary>
+    /// Creates SQL that reads indexes: one row for each key and each included column.
+    /// </summary>
+    /// <param name="where">Which indexes to read.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlGetIndexes(string where)
+    {
+        return $"""
+
+                            SELECT
+                                schemas.nspname AS schema_name,
+                                tables.relname AS table_name,
+                                indexes.relname AS index_name,
+                                i.indisunique AS is_unique,
+                                c.ordinality <= i.indnkeyatts AS is_key,
+                                a.attname AS column_name,
+                                CASE WHEN c.colnum = 0
+                                    THEN pg_get_indexdef(i.indexrelid, c.ordinality::int, false)
+                                END AS expression,
+                                COALESCE(i.indoption[c.ordinality::int - 1], 0) & 1 = 1 AS is_descending,
+                                pg_get_expr(i.indpred, i.indrelid) AS condition,
+                                -- what DmIndex cannot describe
+                                NULLIF(concat_ws(', ',
+                                    CASE WHEN am.amname <> 'btree' THEN am.amname END,
+                                    CASE WHEN EXISTS (
+                                        SELECT 1 FROM unnest(i.indclass) AS k (opclass)
+                                            JOIN pg_opclass AS o ON o.oid = k.opclass
+                                        WHERE NOT o.opcdefault
+                                    ) THEN 'operator class' END,
+                                    CASE WHEN EXISTS (
+                                        SELECT 1 FROM unnest(i.indoption) AS k (option)
+                                        WHERE am.amname = 'btree' AND k.option IN (1, 2)
+                                    ) THEN 'order of nulls' END,
+                                    CASE WHEN EXISTS (
+                                        SELECT 1 FROM unnest(i.indkey::int2[], i.indcollation::oid[]) AS k (colnum, coll)
+                                            JOIN pg_attribute AS ka ON ka.attrelid = i.indrelid AND ka.attnum = k.colnum
+                                        WHERE k.coll <> 0 AND k.coll <> ka.attcollation
+                                    ) THEN 'collation' END,
+                                    -- PostgreSQL 15 and later
+                                    CASE WHEN (to_jsonb(i) ->> 'indnullsnotdistinct')::boolean THEN 'nulls not distinct' END,
+                                    array_to_string(indexes.reloptions, ', ')
+                                ), '') AS other_features
+                            FROM
+                                pg_index AS i
+                                JOIN pg_class AS tables ON tables.oid = i.indrelid
+                                JOIN pg_namespace AS schemas ON tables.relnamespace = schemas.oid
+                                JOIN pg_class AS indexes ON indexes.oid = i.indexrelid
+                                JOIN pg_am AS am ON am.oid = indexes.relam
+                                CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS c (colnum, ordinality)
+                                LEFT JOIN pg_attribute AS a ON a.attrelid = tables.oid AND a.attnum = c.colnum
+                            WHERE
+                                i.indislive
+                                AND NOT i.indisprimary
+                                AND {where}
+                            ORDER BY schema_name, table_name, index_name, c.ordinality
+
+            """;
+    }
+
+    /// <summary>
     /// Generates SQL to drop an index.
     /// </summary>
     /// <param name="schemaName">Schema name.</param>
@@ -445,13 +504,17 @@ public partial class PostgreSqlMethods
 
     /// <summary>
     /// Creates SQL for a temporary table with the columns of a table, on which PostgreSQL rewrites the conditions of
-    /// declared policies the way it rewrote the stored ones.
+    /// declared policies and indexes the way it rewrote the stored ones.
     /// </summary>
     /// <param name="schemaName">Schema name.</param>
     /// <param name="tableName">The table to copy the columns of.</param>
     /// <param name="temporaryTableName">The name of the temporary table.</param>
     /// <returns>SQL statement.</returns>
-    protected virtual string SqlCreatePolicyComparisonTable(string? schemaName, string tableName, string temporaryTableName) =>
+    protected virtual string SqlCreateComparisonTable(
+        string? schemaName,
+        string tableName,
+        string temporaryTableName
+    ) =>
         $"CREATE TEMPORARY TABLE {GetSchemaQualifiedIdentifierName(TemporarySchema, temporaryTableName)}"
         + $" (LIKE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}) ON COMMIT DROP";
 
@@ -571,7 +634,7 @@ public partial class PostgreSqlMethods
     {
         string Condition(string condition)
         {
-            SqlExpressionValidator.ValidatePolicyCondition(condition, nameof(policy));
+            SqlExpressionValidator.ValidateCondition(condition, nameof(policy));
             return condition.Replace(
                 "{schema}",
                 GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema),

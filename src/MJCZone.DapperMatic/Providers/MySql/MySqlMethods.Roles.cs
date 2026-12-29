@@ -262,16 +262,17 @@ public partial class MySqlMethods
     /// <summary>
     /// Finds out which server this is. MySQL 5.7 does not have roles.
     /// </summary>
-    private async Task<(bool IsMariaDb, bool HasRoles)> GetServerAsync(
+    private async Task<(bool IsMariaDb, bool HasRoles, Version Version)> GetServerAsync(
         IDbConnection db,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     )
     {
-        var version =
+        var versionText =
             await ExecuteScalarAsync<string>(db, "SELECT VERSION()", tx: tx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false) ?? string.Empty;
-        var isMariaDb = version.Contains("MariaDB", StringComparison.OrdinalIgnoreCase);
-        return (isMariaDb, isMariaDb || DbProviderUtils.ExtractVersionFromVersionString(version) >= new Version(8, 0));
+        var version = DbProviderUtils.ExtractVersionFromVersionString(versionText);
+        var isMariaDb = versionText.Contains("MariaDB", StringComparison.OrdinalIgnoreCase);
+        return (isMariaDb, isMariaDb || version >= new Version(8, 0), version);
     }
 }

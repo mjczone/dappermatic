@@ -205,6 +205,8 @@ public sealed partial class DmMigrator
                     Altered = before.Altered,
                     Renamed = before.Renamed,
                     Dropped = [.. before.Dropped, .. again.Dropped],
+                    ReplacedIndexes = before.ReplacedIndexes,
+                    ReducedIndexes = before.ReducedIndexes,
                     Drift = before.Drift,
                     Blocked =
                     [

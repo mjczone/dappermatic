@@ -350,8 +350,7 @@ public partial class PostgreSqlMethods
                         )
                     )
                     || indexes.Any(i =>
-                        i.IsUnique
-                        && i.Columns.Count == 1
+                        i is { IsUnique: true, Condition: null, Columns.Count: 1 }
                         && i.Columns.Any(c =>
                             c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
@@ -492,100 +491,39 @@ public partial class PostgreSqlMethods
         var whereTableLike = string.IsNullOrWhiteSpace(tableNameFilter) ? null : ToLikeString(tableNameFilter);
         var whereIndexLike = string.IsNullOrWhiteSpace(indexNameFilter) ? null : ToLikeString(indexNameFilter);
 
-        var indexesSql = $"""
+        List<string> filters =
+        [
+            "schemas.nspname NOT LIKE 'pg_%' AND schemas.nspname != 'information_schema'",
+            // PostgreSQL creates an index for primary key and unique constraints, which are read as constraints
+            "NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype IN ('p', 'u', 'x'))",
+        ];
+        if (whereSchemaLike is not null)
+        {
+            filters.Add("lower(schemas.nspname) LIKE @whereSchemaLike");
+        }
 
-                            select
-                                schemas.nspname AS schema_name,
-                                tables.relname AS table_name,
-                                indexes.relname AS index_name,
-                                case when i.indisunique then 1 else 0 end as is_unique,
-                                array_to_string(array_agg (
-                                    a.attname
-                                    || ' ' || CASE o.option & 1 WHEN 1 THEN 'DESC' ELSE 'ASC' END
-                                    || ' ' || CASE o.option & 2 WHEN 2 THEN 'NULLS FIRST' ELSE 'NULLS LAST' END
-                                    ORDER BY c.ordinality
-                                ),',') AS columns_csv
-                            from
-                                pg_index AS i
-                                JOIN pg_class AS tables ON tables.oid = i.indrelid
-                                JOIN pg_namespace AS schemas ON tables.relnamespace = schemas.oid
-                                JOIN pg_class AS indexes ON indexes.oid = i.indexrelid
-                                CROSS JOIN LATERAL unnest (i.indkey) WITH ORDINALITY AS c (colnum, ordinality)
-                                LEFT JOIN LATERAL unnest (i.indoption) WITH ORDINALITY AS o (option, ordinality)
-                                ON c.ordinality = o.ordinality
-                                JOIN pg_attribute AS a ON tables.oid = a.attrelid AND a.attnum = c.colnum
-                            where
-                                schemas.nspname not like 'pg_%'
-                                and schemas.nspname != 'information_schema'
-                                and i.indislive
-                                and not i.indisprimary
-                                {(
-                string.IsNullOrWhiteSpace(whereSchemaLike)
-                    ? string.Empty
-                    : " AND lower(schemas.nspname) LIKE @whereSchemaLike"
-            )}
-                                {(
-                string.IsNullOrWhiteSpace(whereTableLike)
-                    ? string.Empty
-                    : " AND lower(tables.relname) LIKE @whereTableLike"
-            )}
-                                {(
-                string.IsNullOrWhiteSpace(whereIndexLike)
-                    ? string.Empty
-                    : " AND lower(indexes.relname) LIKE @whereIndexLike"
-            )}
-                                -- postgresql creates an index for primary key and unique constraints, so we don't need to include them in the results
-                                and indexes.relname not in (select x.conname from pg_catalog.pg_constraint x
-                                            join pg_catalog.pg_namespace AS x2 ON x.connamespace = x2.oid
-                                            join pg_class as x3 on x.conrelid = x3.oid
-                                            where x2.nspname = schemas.nspname and x3.relname = tables.relname)
-                            group by schemas.nspname, tables.relname, indexes.relname, i.indisunique
-                            order by schema_name, table_name, index_name
+        if (whereTableLike is not null)
+        {
+            filters.Add("lower(tables.relname) LIKE @whereTableLike");
+        }
 
-            """;
+        if (whereIndexLike is not null)
+        {
+            filters.Add("lower(indexes.relname) LIKE @whereIndexLike");
+        }
 
-        var indexResults = await QueryAsync<(
-            string schema_name,
-            string table_name,
-            string index_name,
-            bool is_unique,
-            string columns_csv
-        )>(
+        return await ReadIndexesAsync(
                 db,
-                indexesSql,
+                SqlGetIndexes(string.Join(" AND ", filters)),
                 new
                 {
                     whereSchemaLike,
                     whereTableLike,
                     whereIndexLike,
                 },
-                tx: tx,
-                cancellationToken: cancellationToken
+                tx,
+                cancellationToken
             )
             .ConfigureAwait(false);
-
-        var indexes = new List<DmIndex>();
-        foreach (var ir in indexResults)
-        {
-            var columns = ir
-                .columns_csv.Split(',')
-                .Select(c =>
-                {
-                    var columnName = c.Trim()
-                        .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                        .First();
-                    var isDescending = c.Contains("desc", StringComparison.OrdinalIgnoreCase);
-                    return new DmOrderedColumn(
-                        columnName,
-                        isDescending ? DmColumnOrder.Descending : DmColumnOrder.Ascending
-                    );
-                })
-                .ToArray();
-
-            var index = new DmIndex(ir.schema_name, ir.table_name, ir.index_name, columns, ir.is_unique);
-            indexes.Add(index);
-        }
-
-        return [.. indexes];
     }
 }

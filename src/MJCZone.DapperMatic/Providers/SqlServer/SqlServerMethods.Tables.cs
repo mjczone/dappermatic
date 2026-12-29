@@ -95,8 +95,9 @@ public partial class SqlServerMethods
                     ON sch.schema_name = sh.name
             WHERE
                 sh.name = @schemaName
-                -- included columns and the partition column are not part of the key; a columnstore index has no key
-                AND (ic.key_ordinal > 0 OR i.type NOT IN (1, 2))
+                AND (i.is_primary_key = 1 OR i.is_unique_constraint = 1)
+                -- the partition column is not part of the key
+                AND ic.key_ordinal > 0
                 {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where")}
             ORDER BY sh.name, i.name, ic.key_ordinal
             """;
@@ -111,6 +112,9 @@ public partial class SqlServerMethods
             bool is_primary_key,
             bool is_unique_constraint
         )>(db, constraintsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+
+        var allIndexes = await GetIndexesInternalAsync(db, schemaName, tableNameFilter, null, tx, cancellationToken)
             .ConfigureAwait(false);
 
         // By object ids, not names: constraint names repeat across schemas (a schema per tenant), and the columns of
@@ -319,29 +323,11 @@ public partial class SqlServerMethods
                 ))
                 .ToArray();
 
-            // extract index information from constraints query
-            var indexesInfo = tableConstraints
-                .Where(t => t is { is_primary_key: false, is_unique_constraint: false })
-                .GroupBy(t => new
-                {
-                    t.schema_name,
-                    t.table_name,
-                    t.constraint_name,
-                })
-                .ToArray();
-            var indexes = indexesInfo
-                .Select(t => new DmIndex(
-                    t.Key.schema_name,
-                    t.Key.table_name,
-                    t.Key.constraint_name,
-                    t.OrderBy(c => c.column_key_ordinal)
-                        .Select(c => new DmOrderedColumn(
-                            c.column_name,
-                            c.is_desc ? DmColumnOrder.Descending : DmColumnOrder.Ascending
-                        ))
-                        .ToArray(),
-                    t.First().is_unique
-                ))
+            var indexes = allIndexes
+                .Where(i =>
+                    i.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(i.SchemaName, schemaName, StringComparison.OrdinalIgnoreCase)
+                )
                 .ToArray();
 
             var columns = new List<DmColumn>();
@@ -355,7 +341,7 @@ public partial class SqlServerMethods
                         )
                     )
                     || indexes.Any(i =>
-                        i is { IsUnique: true, Columns.Count: 1 }
+                        i is { IsUnique: true, Condition: null, Columns.Count: 1 }
                         && i.Columns.Any(c =>
                             c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
@@ -606,30 +592,36 @@ public partial class SqlServerMethods
                 ind.name as index_name,
                 col.name as column_name,
                 ind.is_unique as is_unique,
-                ic.key_ordinal as key_ordinal,
-                ic.is_descending_key as is_descending_key
+                ic.is_included_column as is_included_column,
+                ic.is_descending_key as is_descending_key,
+                ind.filter_definition as condition,
+                -- what DmIndex cannot describe
+                CASE
+                    WHEN ind.type <> 2 THEN LOWER(ind.type_desc)
+                    WHEN ind.is_disabled = 1 THEN 'disabled'
+                    WHEN ind.ignore_dup_key = 1 THEN 'ignore_dup_key'
+                    WHEN ind.fill_factor NOT IN (0, 100) THEN 'fill factor'
+                    WHEN EXISTS (
+                        SELECT 1 FROM sys.partitions p
+                        WHERE p.object_id = ind.object_id AND p.index_id = ind.index_id AND p.data_compression <> 0
+                    ) THEN 'compression'
+                END as other_features
             FROM sys.indexes ind
                 INNER JOIN sys.tables t ON ind.object_id = t.object_id
                 INNER JOIN sys.index_columns ic ON  ind.object_id = ic.object_id and ind.index_id = ic.index_id
                 INNER JOIN sys.columns col ON ic.object_id = col.object_id and ic.column_id = col.column_id
             WHERE
                 ind.is_primary_key = 0 AND ind.is_unique_constraint = 0 AND t.is_ms_shipped = 0
-                -- included columns and the partition column are not part of the key; a columnstore index has no key
-                AND (ic.key_ordinal > 0 OR ind.type NOT IN (1, 2))
+                -- the partition column is neither a key nor included; a columnstore index has no key
+                AND (ic.key_ordinal > 0 OR ic.is_included_column = 1 OR ind.type NOT IN (1, 2))
                 {(
                 string.IsNullOrWhiteSpace(whereSchemaLike)
-                    ? string.Empty
+                    ? null
                     : " AND SCHEMA_NAME(t.schema_id) LIKE @whereSchemaLike"
             )}
-                {(
-                string.IsNullOrWhiteSpace(whereTableLike) ? string.Empty : " AND t.name LIKE @whereTableLike"
-            )}
-                {(
-                string.IsNullOrWhiteSpace(whereIndexLike)
-                    ? string.Empty
-                    : " AND ind.name LIKE @whereIndexLike"
-            )}
-            ORDER BY schema_name, table_name, index_name, key_ordinal
+                {(string.IsNullOrWhiteSpace(whereTableLike) ? null : " AND t.name LIKE @whereTableLike")}
+                {(string.IsNullOrWhiteSpace(whereIndexLike) ? null : " AND ind.name LIKE @whereIndexLike")}
+            ORDER BY schema_name, table_name, index_name, ic.key_ordinal, ic.index_column_id
             """;
 
         var results = await QueryAsync<(
@@ -637,9 +629,11 @@ public partial class SqlServerMethods
             string table_name,
             string index_name,
             string column_name,
-            int is_unique,
-            string key_ordinal,
-            int is_descending_key
+            bool is_unique,
+            bool is_included_column,
+            bool is_descending_key,
+            string? condition,
+            string? other_features
         )>(
                 db,
                 sql,
@@ -654,30 +648,35 @@ public partial class SqlServerMethods
             )
             .ConfigureAwait(false);
 
-        var grouped = results.GroupBy(
-            r => (r.schema_name, r.table_name, r.index_name),
-            r => (r.is_unique, r.column_name, r.key_ordinal, r.is_descending_key)
-        );
-
-        var indexes = new List<DmIndex>();
-        // ReSharper disable once LoopCanBeConvertedToQuery
-        foreach (var group in grouped)
-        {
-            var index = new DmIndex(
-                group.Key.schema_name,
-                group.Key.table_name,
-                group.Key.index_name,
-                group
-                    .Select(g => new DmOrderedColumn(
-                        g.column_name,
-                        g.is_descending_key == 1 ? DmColumnOrder.Descending : DmColumnOrder.Ascending
-                    ))
-                    .ToArray(),
-                group.First().is_unique == 1
-            );
-            indexes.Add(index);
-        }
-
-        return indexes;
+        return
+        [
+            .. results
+                .GroupBy(r => (r.schema_name, r.table_name, r.index_name))
+                .Select(g =>
+                {
+                    // A columnstore index has no key, and reports its columns as included
+                    var (hasKey, first) = (g.Any(r => !r.is_included_column), g.First());
+                    return new DmIndex(
+                        g.Key.schema_name,
+                        g.Key.table_name,
+                        g.Key.index_name,
+                        [
+                            .. g.Where(r => !hasKey || !r.is_included_column)
+                                .Select(r => new DmOrderedColumn(
+                                    r.column_name,
+                                    r.is_descending_key ? DmColumnOrder.Descending : DmColumnOrder.Ascending
+                                )),
+                        ],
+                        first.is_unique
+                    )
+                    {
+                        IncludedColumns = [.. g.Where(r => hasKey && r.is_included_column).Select(r => r.column_name)],
+                        Condition = first.condition is { } condition
+                            ? SqlExpressionText.StripParentheses(condition)
+                            : null,
+                        OtherFeatures = first.other_features,
+                    };
+                }),
+        ];
     }
 }

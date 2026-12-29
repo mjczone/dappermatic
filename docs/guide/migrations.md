@@ -23,6 +23,7 @@ The migrator compares each model with its table and makes these changes:
 - It creates missing tables, columns, indexes and constraints.
 - It renames tables, columns, indexes and constraints when the model [declares the old name](#renaming-tables-and-columns).
 - It makes [safe changes to existing columns](#changing-existing-columns), such as increasing a length.
+- It [replaces an index](#changing-an-index) when you change it in the model.
 - It drops what you [declare as dropped](#dropping-columns-constraints-indexes-and-tables).
 - It creates and updates the [row-level security policies and permissions on your models](./row-level-security#policies-on-models). On MySQL and MariaDB, filtered views take the place of policies.
 
@@ -153,6 +154,33 @@ If the old version must keep working during the deployment, do not use `Previous
 3. Release a version that uses only the new column.
 4. In a later release, [drop the old column](#dropping-columns-constraints-indexes-and-tables).
 
+## Changing an index
+
+Change the index in your model, for example by adding a column or a condition, and keep its name. On the next run, the migrator replaces the index in the database.
+
+- **If the database refuses the new index, the old one stays.** The migrator lists the reason in `Blocked`, and the table becomes `Pending`. For example, a unique index is refused if two rows have the same value.
+- **The database builds the new index during the run.** On a large table, this can take a while and block writes.
+- **The migrator does not replace an index that a model cannot describe**, such as a GIN index on PostgreSQL or a columnstore index on SQL Server. It reports the difference as drift.
+- **It does not replace a unique index that a foreign key in another table needs**, if the foreign key could not use the new one. PostgreSQL and SQL Server refuse every change to such an index. Drop the foreign key first, and create it again afterwards.
+- **It also replaces an index that someone changed in the database.** When the migrator checks a table, it compares each index with the model. If you added a condition or included columns by hand, add them to the model too.
+
+If an instance of the previous version restarts after the change, it does not put the old index back. Its outcome is `Superseded`. To go back to the old index, run the old model once with `force: true`.
+
+To replace indexes yourself, set `ReplaceIndexes` to `false`. The migrator then reports the difference as drift:
+
+```csharp
+var migrator = new DmMigrator(new DmMigrationOptions { ReplaceIndexes = false });
+```
+
+### Indexes that a database does not support
+
+[Not every database supports](./extension-methods/index-methods#what-each-database-supports) expressions, conditions and included columns in an index. This does not stop the migration, and the table does not become `Pending`:
+
+- If the index is still correct without the part, the migrator creates it without that part, and lists it in `ReducedIndexes`.
+- Otherwise, the migrator does not create the index. It lists it in `Blocked`, with `Unsupported` set to `true`.
+
+The migrator writes a message to the [log](#logging) for each of these indexes when it checks the table. To turn off these messages, set `LogUnsupportedIndexes` to `false`.
+
 ## Dropping columns, constraints, indexes and tables
 
 If you remove a property from a model, the migrator leaves the column in the database. To drop the column, declare it:
@@ -190,7 +218,7 @@ You can delete a declaration when every one of your databases has been migrated.
 
 ### Rules
 
-- **A column takes its indexes and constraints with it.** This includes an index or unique constraint that also uses other columns. The result lists each one.
+- **A column takes its indexes and constraints with it.** This includes an index or unique constraint that also uses other columns, and an index that uses the column only in its condition, in an expression or as an included column. The result lists each one.
 - **On MySQL and MariaDB, a refused drop can be partly done.** These databases cannot undo a schema change. If the database refuses to drop a column, its indexes and constraints may already be gone. The result lists them in `Dropped`.
 - **A check constraint that also uses another column blocks the drop.** Add the constraint to `DmDroppedConstraints` too.
 - **The migrator does not drop a primary key**, or a column that is part of one.

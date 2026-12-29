@@ -28,6 +28,10 @@ public static partial class DbConnectionExtensions
     /// <param name="blocked">Blocked elements already found, added to.</param>
     /// <param name="doNotAdd">Elements never to plan as missing, because they exist under a previous name that was not renamed.</param>
     /// <param name="elementPlan">What was found about the provider elements.</param>
+    /// <param name="changedIndexes">The indexes that differ from the model.</param>
+    /// <param name="keysInUse">The foreign keys that reference the table. Only needed for a unique index that differs.</param>
+    /// <param name="reducedIndexes">The indexes that the database can have only without a part that the model declares.</param>
+    /// <param name="replaceIndexes">Whether to replace indexes that differ, rather than report them as drift.</param>
     /// <returns>The reconciliation plan.</returns>
     /// <remarks>
     /// Drift is reported for every kind of element whatever the filter, which only decides what is planned.
@@ -48,7 +52,11 @@ public static partial class DbConnectionExtensions
         List<DmSchemaDrift> drift,
         List<DmSchemaAddition> blocked,
         HashSet<(DmSchemaElementType, string)> doNotAdd,
-        DmProviderElementPlan elementPlan
+        DmProviderElementPlan elementPlan,
+        List<DmIndexReplacement> changedIndexes,
+        List<ForeignKeyReference> keysInUse,
+        List<DmSchemaAddition> reducedIndexes,
+        bool replaceIndexes
     )
     {
         List<DmSchemaAddition> BlockedIfIncluded(DmReconcileElements kind) => elements.HasFlag(kind) ? blocked : [];
@@ -118,6 +126,14 @@ public static partial class DbConnectionExtensions
             BlockedIfIncluded(DmReconcileElements.Indexes)
         );
 
+        var indexReplacements = PlanReplacements(
+            changedIndexes,
+            keysInUse,
+            replaceIndexes && elements.HasFlag(DmReconcileElements.Indexes),
+            drift,
+            blocked
+        );
+
         var missingForeignKeys = DiffForeignKeyConstraints(
             db,
             expected,
@@ -153,6 +169,8 @@ public static partial class DbConnectionExtensions
             Alterations = alterations,
             Renames = renames,
             Drops = drops,
+            IndexReplacements = indexReplacements,
+            ReducedIndexes = elements.HasFlag(DmReconcileElements.Indexes) ? reducedIndexes : [],
             ProviderElementChanges = elements.HasFlag(DmReconcileElements.ProviderElements) ? elementPlan.Changes : [],
             IgnoredProviderElements = elementPlan.Ignored,
             Drift = drift,
@@ -674,42 +692,19 @@ public static partial class DbConnectionExtensions
 
         foreach (var expectedIx in expected.Indexes)
         {
-            var byName = actual.Indexes.FirstOrDefault(i => i.IndexName.Equals(expectedIx.IndexName, NameComparison));
-
-            if (byName is not null)
+            // One that differs is in the plan already
+            if (actual.Indexes.Exists(i => i.IndexName.Equals(expectedIx.IndexName, NameComparison)))
             {
-                if (!SameOrderedColumns(expectedIx.Columns, byName.Columns))
-                {
-                    drift.Add(
-                        new DmSchemaDrift(
-                            DmSchemaElementType.Index,
-                            expectedIx.IndexName,
-                            DescribeColumns(expectedIx.Columns),
-                            DescribeColumns(byName.Columns),
-                            $"Index '{expectedIx.IndexName}' covers different columns."
-                        )
-                    );
-                }
-                else if (expectedIx.IsUnique != byName.IsUnique)
-                {
-                    drift.Add(
-                        new DmSchemaDrift(
-                            DmSchemaElementType.Index,
-                            expectedIx.IndexName,
-                            expectedIx.IsUnique ? "UNIQUE" : "non-unique",
-                            byName.IsUnique ? "UNIQUE" : "non-unique",
-                            $"Index '{expectedIx.IndexName}' uniqueness differs."
-                        )
-                    );
-                }
-
                 continue;
             }
 
             // Unique constraints are commonly backed by an index the provider names itself, so an
             // index over the same ordered columns already does the job.
             var byColumns = actual.Indexes.FirstOrDefault(i =>
-                SameOrderedColumns(expectedIx.Columns, i.Columns) && i.IsUnique == expectedIx.IsUnique
+                SameOrderedColumns(expectedIx.Columns, i.Columns)
+                && i.IsUnique == expectedIx.IsUnique
+                && i.Condition == expectedIx.Condition
+                && i.IncludedColumns.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expectedIx.IncludedColumns)
             );
 
             if (byColumns is not null)
@@ -729,7 +724,11 @@ public static partial class DbConnectionExtensions
             if (TryBlock(
                     DmSchemaElementType.Index,
                     expectedIx.IndexName,
-                    expectedIx.Columns.Select(c => c.ColumnName),
+                    expectedIx
+                        .Columns.Where(c => c.Expression is null)
+                        .Select(c => c.ColumnName)
+                        .Concat(expected.Columns.Select(c => c.ColumnName).Where(expectedIx.Uses))
+                        .Distinct(StringComparer.OrdinalIgnoreCase),
                     availableColumns,
                     blocked
                 ))
@@ -915,7 +914,10 @@ public static partial class DbConnectionExtensions
 
         for (var i = 0; i < left.Count; i++)
         {
-            if (!left[i].ColumnName.Equals(right[i].ColumnName, NameComparison))
+            if (
+                !left[i].ColumnName.Equals(right[i].ColumnName, NameComparison)
+                || left[i].Expression != right[i].Expression
+            )
             {
                 return false;
             }
@@ -931,7 +933,7 @@ public static partial class DbConnectionExtensions
 
     private static string DescribeColumns(IEnumerable<DmOrderedColumn> columns)
     {
-        return $"({string.Join(", ", columns.Select(c => c.ColumnName))})";
+        return $"({string.Join(", ", columns.Select(c => c.ToString(includeOrder: false)))})";
     }
 
     #endregion // Reconciliation diff

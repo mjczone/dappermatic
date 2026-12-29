@@ -92,6 +92,21 @@ public sealed class DmTableReconciliationPlan
     public IReadOnlyList<DmSchemaDrop> Drops { get; init; } = [];
 
     /// <summary>
+    /// Gets the indexes to replace, because the model declares another one with the same name. Planned only when the plan was
+    /// asked to replace indexes; otherwise the differences appear in <see cref="Drift"/>.
+    /// </summary>
+    public IReadOnlyList<DmIndexReplacement> IndexReplacements { get; init; } = [];
+
+    /// <summary>
+    /// Gets the indexes that this database has without a part that the model declares, each with a note that says which part.
+    /// </summary>
+    /// <remarks>
+    /// MySQL, for example, does not support conditions on indexes. An index that is left out altogether, such as a unique
+    /// index with a condition, is in <see cref="Blocked"/> as <see cref="DmSchemaAddition.Unsupported"/>.
+    /// </remarks>
+    public IReadOnlyList<DmSchemaAddition> ReducedIndexes { get; init; } = [];
+
+    /// <summary>
     /// Gets the planned changes to what only one database has, such as PostgreSQL policies, in the order they are made.
     /// </summary>
     public IReadOnlyList<DmProviderElementChange> ProviderElementChanges { get; init; } = [];
@@ -137,6 +152,7 @@ public sealed class DmTableReconciliationPlan
         || Alterations.Count > 0
         || Renames.Count > 0
         || Drops.Count > 0
+        || IndexReplacements.Count > 0
         || ProviderElementChanges.Count > 0;
 
     /// <summary>

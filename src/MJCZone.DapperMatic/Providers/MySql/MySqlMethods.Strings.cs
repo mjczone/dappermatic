@@ -221,16 +221,17 @@ public partial class MySqlMethods
     #region Column Strings
 
     /// <summary>
-    /// Generates an SQL statement to rename a column together with the check constraints that use it.
+    /// Generates an SQL statement to rename a column together with the check constraints and indexes that use it.
     /// </summary>
     /// <param name="schemaName">The schema name.</param>
     /// <param name="tableName">The table name.</param>
     /// <param name="columnName">The current name of the column.</param>
     /// <param name="newColumnName">The new name of the column.</param>
     /// <param name="checks">The check constraints that use the column, with their current expressions in parentheses.</param>
+    /// <param name="indexes">The indexes that use the column in an expression.</param>
     /// <returns>The SQL statement.</returns>
     /// <remarks>
-    /// MySQL refuses to rename a column that a check constraint uses. MySQL writes the names of columns in an expression
+    /// MySQL refuses to rename a column that a check constraint or the expression of an index uses. MySQL writes the names of columns in an expression
     /// between backquotes, so the column is found, and replaced, as <c>`name`</c>.
     /// </remarks>
     protected virtual string SqlRenameColumn(
@@ -238,15 +239,32 @@ public partial class MySqlMethods
         string tableName,
         string columnName,
         string newColumnName,
-        IReadOnlyCollection<(string Name, string Clause)> checks
+        IReadOnlyCollection<(string Name, string Clause)> checks,
+        IReadOnlyCollection<DmIndex> indexes
     )
     {
+        string Rename(string expression) =>
+            expression.Replace($"`{columnName}`", $"`{newColumnName}`", StringComparison.OrdinalIgnoreCase);
+
+        DmOrderedColumn RenameKey(DmOrderedColumn key) =>
+            key.Expression is not null ? DmOrderedColumn.FromExpression(Rename(key.Expression), key.Order)
+            : key.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase)
+                ? new DmOrderedColumn(newColumnName, key.Order)
+            : key;
+
         var clauses = new List<string>();
+        clauses.AddRange(indexes.Select(i => $"DROP INDEX {QuoteStoredName(i.IndexName)}"));
         clauses.AddRange(checks.Select(c => $"DROP CHECK {GetQuotedIdentifier(c.Name)}"));
         clauses.Add($"RENAME COLUMN {GetQuotedIdentifier(columnName)} TO {GetQuotedIdentifier(newColumnName)}");
         clauses.AddRange(
             checks.Select(c =>
-                $"ADD CONSTRAINT {GetQuotedIdentifier(c.Name)} CHECK {c.Clause.Replace($"`{columnName}`", $"`{newColumnName}`", StringComparison.OrdinalIgnoreCase)}"
+                $"ADD CONSTRAINT {GetQuotedIdentifier(c.Name)} CHECK {Rename(c.Clause)}"
+            )
+        );
+        clauses.AddRange(
+            indexes.Select(i =>
+                $"ADD {(i.IsUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteStoredName(i.IndexName)} "
+                + SqlIndexDefinition(i.With([.. i.Columns.Select(RenameKey)], [], null))
             )
         );
 
@@ -473,6 +491,45 @@ public partial class MySqlMethods
     {
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} RENAME INDEX {QuoteName(indexName)} TO {QuoteName(newIndexName)}";
     }
+
+    /// <summary>
+    /// Generates an SQL statement to replace an index.
+    /// </summary>
+    /// <param name="index">The new index, which has the name of the old one.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlReplaceIndex(DmIndex index)
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)}"
+            + $" DROP INDEX {QuoteName(index.IndexName)},"
+            + $" ADD {(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteName(index.IndexName)} {SqlIndexDefinition(index)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to create an empty temporary table with an index, whose expressions MySQL rewrites the way it
+    /// rewrote those of the stored indexes.
+    /// </summary>
+    /// <param name="index">The index, or null for a table without one.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table to copy the columns of.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlCreateIndexComparisonTable(DmIndex? index, string? schemaName, string tableName)
+    {
+        var definition = index is null ? string.Empty : $" (INDEX dm_index {SqlIndexDefinition(index)})";
+        return $"CREATE TEMPORARY TABLE {IndexComparisonTable}{definition}"
+            + $" SELECT * FROM {GetSchemaQualifiedIdentifierName(schemaName, tableName)} LIMIT 0";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to read the index of the temporary table.
+    /// </summary>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlGetIndexComparison() => $"SHOW INDEX FROM {IndexComparisonTable}";
+
+    /// <summary>
+    /// Generates an SQL statement to drop the temporary table, if it exists.
+    /// </summary>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlDropIndexComparisonTable() => $"DROP TEMPORARY TABLE IF EXISTS {IndexComparisonTable}";
 
     #endregion // Index Strings
 
@@ -1003,7 +1060,7 @@ public partial class MySqlMethods
         {
             // Whether a backslash escapes the next character depends on the mode of the server
             throw new ArgumentException(
-                "Quoted text in the condition of a filtered view cannot have a backslash",
+                "Quoted text in a condition cannot have a backslash",
                 nameof(condition)
             );
         }
@@ -1011,18 +1068,18 @@ public partial class MySqlMethods
         if (quoted.Any(m => m.Value[0] == '`' && m.Value.IndexOfAny(['\'', '"']) >= 0))
         {
             throw new ArgumentException(
-                "A name in the condition of a filtered view cannot have a quote",
+                "A name in a condition cannot have a quote",
                 nameof(condition)
             );
         }
 
         if (QuotedText().Replace(condition, string.Empty).Contains('#', StringComparison.Ordinal))
         {
-            throw new ArgumentException("The condition of a filtered view cannot have a comment", nameof(condition));
+            throw new ArgumentException("A condition cannot have a comment", nameof(condition));
         }
 
         // A parenthesis in a name does not count
-        SqlExpressionValidator.ValidatePolicyCondition(
+        SqlExpressionValidator.ValidateCondition(
             QuotedText().Replace(condition, m => m.Value[0] == '`' ? "x" : m.Value),
             nameof(condition)
         );

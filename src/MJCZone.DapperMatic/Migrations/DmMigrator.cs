@@ -23,7 +23,7 @@ namespace MJCZone.DapperMatic.Migrations;
 /// query instead of reading every table back from the database.
 /// </para>
 /// <para>
-/// Reconciling is what <see cref="DbConnectionExtensions.ReconcileTableAsync(IDbConnection, DmTable, DmReconcileElements, bool, bool, IDbTransaction?, CancellationToken)"/>
+/// Reconciling is what <see cref="DbConnectionExtensions.ReconcileTableAsync(IDbConnection, DmTable, DmReconcileElements, bool, bool, bool, IDbTransaction?, CancellationToken)"/>
 /// does: it adds what is missing, renames what is declared through previous names, and, unless
 /// <see cref="DmMigrationOptions.ApplySafeAlterations"/> or <see cref="DmMigrationOptions.ApplyDrops"/> is off, makes safe
 /// column alterations and drops what is declared as dropped. Across the tables of one run, foreign keys are
@@ -376,6 +376,8 @@ public sealed partial class DmMigrator
             Altered = first.Altered,
             Renamed = [.. first.Renamed, .. second.Renamed.Where(r => IsForeignKey(r.ElementType))],
             Dropped = first.Dropped,
+            ReplacedIndexes = first.ReplacedIndexes,
+            ReducedIndexes = first.ReducedIndexes,
             Drift = [.. first.Drift, .. second.Drift.Where(d => IsForeignKey(d.ElementType))],
             Blocked = [.. first.Blocked, .. second.Blocked.Where(b => IsForeignKey(b.ElementType))],
             ReleasedProviderElements = first.ReleasedProviderElements,
@@ -410,6 +412,11 @@ public sealed partial class DmMigrator
             if (result.Dropped.Count > 0)
             {
                 parts.Add($"dropped {string.Join(", ", result.Dropped)}");
+            }
+
+            if (result.ReplacedIndexes.Count > 0)
+            {
+                parts.Add($"replaced {string.Join("; ", result.ReplacedIndexes)}");
             }
         }
 
@@ -706,7 +713,8 @@ public sealed partial class DmMigrator
                     providerElementsFollow: true,
                     tx,
                     cancellationToken,
-                    withElements
+                    withElements,
+                    replaceIndexes: Options.ReplaceIndexes
                 )
                 .ConfigureAwait(false);
             await RecordReplacedAsync(
@@ -717,7 +725,8 @@ public sealed partial class DmMigrator
                     first[state.TableKey].Renamed,
                     first[state.TableKey].Dropped,
                     rows,
-                    cancellationToken
+                    cancellationToken,
+                    replacedIndexes: first[state.TableKey].ReplacedIndexes
                 )
                 .ConfigureAwait(false);
         }
@@ -959,11 +968,13 @@ public sealed partial class DmMigrator
         IReadOnlyList<DmSchemaDrop> dropped,
         Dictionary<string, LedgerRow> rows,
         CancellationToken cancellationToken,
-        IReadOnlyList<DmProviderElementChange>? elementChanges = null
+        IReadOnlyList<DmProviderElementChange>? elementChanges = null,
+        IReadOnlyList<DmIndexReplacement>? replacedIndexes = null
     )
     {
         elementChanges ??= [];
-        if (renamed.Count == 0 && dropped.Count == 0 && elementChanges.Count == 0)
+        replacedIndexes ??= [];
+        if (renamed.Count == 0 && dropped.Count == 0 && elementChanges.Count == 0 && replacedIndexes.Count == 0)
         {
             return;
         }
@@ -987,8 +998,11 @@ public sealed partial class DmMigrator
                 .. renamed.Select(r => $"renamed {r}"),
                 .. dropped.Select(d => $"dropped {d}"),
                 .. elementChanges.Select(c => c.ToString()),
+                .. replacedIndexes.Select(r => $"replaced {r}"),
             ],
-            renamed.Count > 0 || elementChanges.Any(c => c.ChangeType != DmProviderElementChangeType.Dropped)
+            renamed.Count > 0
+            || replacedIndexes.Count > 0
+            || elementChanges.Any(c => c.ChangeType != DmProviderElementChangeType.Dropped)
                 ? null
                 : [.. dropped.Select(d => d.Name), .. elementChanges.Select(c => c.Name)]
         );
@@ -1161,6 +1175,8 @@ public sealed partial class DmMigrator
                     );
                     break;
             }
+
+            LogUnsupportedIndexes(key, table);
         }
 
         foreach (var drop in result.TableDrops)
@@ -1205,6 +1221,40 @@ public sealed partial class DmMigrator
         return result;
     }
 
-    private void Emit(DmMigrationEventKind kind, DmMigrationEventLevel level, string message, string? tableKey = null) =>
-        Options.Log?.Invoke(new DmMigrationEvent(kind, level, message, tableKey));
+    private void LogUnsupportedIndexes(string key, DmTableMigrationResult table)
+    {
+        if (!Options.LogUnsupportedIndexes || table.Reconciliation is not { } reconciliation)
+        {
+            return;
+        }
+
+        foreach (var index in reconciliation.ReducedIndexes)
+        {
+            Emit(
+                DmMigrationEventKind.IndexNotSupported,
+                DmMigrationEventLevel.Information,
+                $"Index {index.Name} on {key} is {index.Note}.",
+                key
+            );
+        }
+
+        foreach (
+            var index in reconciliation.Blocked.Where(b => b.Unsupported && b.ElementType == DmSchemaElementType.Index)
+        )
+        {
+            Emit(
+                DmMigrationEventKind.IndexNotSupported,
+                DmMigrationEventLevel.Warning,
+                $"Index {index.Name} on {key} was not created, because {index.Note}.",
+                key
+            );
+        }
+    }
+
+    private void Emit(
+        DmMigrationEventKind kind,
+        DmMigrationEventLevel level,
+        string message,
+        string? tableKey = null
+    ) => Options.Log?.Invoke(new DmMigrationEvent(kind, level, message, tableKey));
 }

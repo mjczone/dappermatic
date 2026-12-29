@@ -177,6 +177,62 @@ public partial class SqlServerMethods
     #endregion // Foreign Key Constraint Strings
 
     #region Index Strings
+
+    /// <summary>
+    /// Generates SQL that returns 1 if some rows have the same values in the keys of an index, and 0 otherwise.
+    /// </summary>
+    /// <param name="index">The index.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlHasDuplicates(DmIndex index)
+    {
+        var where = string.Empty;
+        if (index.Condition is not null)
+        {
+            ValidateCondition(index.Condition);
+            where = $" WHERE {index.Condition}";
+        }
+
+        return $"SELECT CASE WHEN EXISTS (SELECT 1 FROM {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)}{where}"
+            + $" GROUP BY {string.Join(", ", index.Columns.Select(c => QuoteName(c.ColumnName)))} HAVING COUNT(*) > 1)"
+            + " THEN 1 ELSE 0 END";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to replace an index.
+    /// </summary>
+    /// <param name="index">The new index, which has the name of the old one.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlReplaceIndex(DmIndex index) => $"{SqlCreateIndex(index)} WITH (DROP_EXISTING = ON)";
+
+    /// <summary>
+    /// Generates SQL that returns the condition of an index as SQL Server stores it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnNames">The columns in the condition, exactly as they are stored.</param>
+    /// <param name="condition">The condition.</param>
+    /// <returns>The SQL statements.</returns>
+    protected virtual string SqlRewriteIndexCondition(
+        string? schemaName,
+        string tableName,
+        IReadOnlyList<string> columnNames,
+        string condition
+    )
+    {
+        ValidateCondition(condition);
+
+        // The key is a column of its own, because SQL Server does not accept every type as a key
+        return $"""
+            DROP TABLE IF EXISTS #dm_index_comparison;
+            SELECT TOP (0) {string.Join(", ", columnNames.Select(QuoteStoredName).Prepend("1 AS dm_key"))}
+                INTO #dm_index_comparison
+                FROM {GetSchemaQualifiedIdentifierName(schemaName, tableName)};
+            CREATE INDEX dm_index ON #dm_index_comparison (dm_key) WHERE {condition};
+            SELECT filter_definition FROM tempdb.sys.indexes
+                WHERE object_id = OBJECT_ID('tempdb..#dm_index_comparison') AND name = 'dm_index';
+            DROP TABLE #dm_index_comparison;
+            """;
+    }
     #endregion // Index Strings
 
     #region View Strings
@@ -408,7 +464,7 @@ public partial class SqlServerMethods
     )
     {
         ArgumentNullException.ThrowIfNull(columns);
-        ValidatePolicyCondition(condition);
+        ValidateCondition(condition);
         var parameters = columns.Select((c, i) => $"{GetParameterName(c.Name, i)} {c.SqlType}");
         var values = columns.Select(
             (c, i) =>
@@ -843,19 +899,19 @@ public partial class SqlServerMethods
     /// <summary>
     /// Refuses a condition that could contain more than a condition.
     /// </summary>
-    private static void ValidatePolicyCondition(string condition)
+    private static void ValidateCondition(string condition)
     {
         // Text in brackets is a name, so a quote in it does not start a literal
         if (SqlToken().Matches(condition).Any(m => m.Value[0] == '[' && m.Value.IndexOfAny(['\'', '"']) >= 0))
         {
             throw new ArgumentException(
-                "A name in brackets cannot have a quote in a policy condition",
+                "A name in brackets cannot have a quote in a condition",
                 nameof(condition)
             );
         }
 
         // A parenthesis in a name does not count
-        SqlExpressionValidator.ValidatePolicyCondition(
+        SqlExpressionValidator.ValidateCondition(
             SqlToken().Replace(condition, m => m.Value[0] == '[' ? "x" : m.Value),
             nameof(condition)
         );

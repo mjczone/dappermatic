@@ -42,6 +42,11 @@ public enum DmMigrationEventKind
     TablePending,
 
     /// <summary>
+    /// The model declares an index that this database can have only without a part of it, or not at all.
+    /// </summary>
+    IndexNotSupported,
+
+    /// <summary>
     /// A table declared as dropped was dropped.
     /// </summary>
     TableDropped,

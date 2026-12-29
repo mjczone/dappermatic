@@ -177,4 +177,16 @@ public class DmTable
         copy.ProviderElements = [];
         return copy;
     }
+
+    /// <summary>
+    /// Returns a table that shares everything with this one except the indexes.
+    /// </summary>
+    /// <param name="indexes">The indexes of the copy.</param>
+    /// <returns>The copy.</returns>
+    internal DmTable WithIndexes(List<DmIndex> indexes)
+    {
+        var copy = (DmTable)MemberwiseClone();
+        copy.Indexes = indexes;
+        return copy;
+    }
 }

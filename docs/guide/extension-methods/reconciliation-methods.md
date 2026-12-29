@@ -15,6 +15,7 @@ To reconcile many tables when your application starts, use the [migrator](../mig
 - [Drift](#drift) - Differences that reconciliation reports but does not change
 - [Safe column alterations](#safe-column-alterations) - Change existing columns without losing data
 - [Renames](#renames) - Rename tables, columns, indexes and constraints
+- [Replacing indexes](#replacing-indexes) - Replace indexes that differ from the model
 - [Drops](#drops) - Drop columns, indexes and constraints
 - [Blocked elements](#blocked-elements) - Changes that reconciliation could not make
 - [Choosing what to reconcile](#choosing-what-to-reconcile) - Limit reconciliation to some kinds of element
@@ -124,16 +125,16 @@ Reconciliation also reports a column that exists in the database but not in the 
 | Column | Nullability, length, precision, scale | The SQL type name |
 | Primary key | Columns | The constraint name |
 | Unique constraint | Name and columns | — |
-| Index | Name, columns, column order, uniqueness | — |
+| Index | Everything, including expressions, conditions and included columns | — |
 | Check constraint | Name | The expression |
 | Default constraint | Whether the column has a default | The expression |
 | Foreign key | Name, columns, referenced schema, table and columns, `ON DELETE` and `ON UPDATE` | The difference between `NO ACTION` and `RESTRICT` |
 | Policy or filtered view | Everything, including the conditions | — |
 | Permissions | The roles in the model | Roles that are not in the model |
 
-Reconciliation does not compare expressions and type names because databases rewrite them. For example, PostgreSQL returns `varchar` as `character varying`, and SQL Server returns the default `0` as `((0))`. A text comparison would report differences that do not exist.
+Reconciliation does not compare the other expressions and type names because databases rewrite them. For example, PostgreSQL returns `varchar` as `character varying`, and SQL Server returns the default `0` as `((0))`. A text comparison would report differences that do not exist.
 
-Policies are different. On PostgreSQL, DapperMatic lets the database rewrite the condition from your model too, and compares the two results. SQL Server keeps the original text. On MySQL and MariaDB, the view contains a note with the original condition.
+Policies and indexes are different. DapperMatic lets the database rewrite the condition from your model too, on an empty temporary table, and compares the two results. Where the database keeps the original text, DapperMatic compares that text.
 
 Reconciliation compares a length, precision or scale only when both the model and the database specify one.
 
@@ -226,6 +227,24 @@ Reconciliation renames these elements only where the database can do it without 
 | SQLite | Indexes |
 
 Other elements keep their old generated name.
+
+## Replacing indexes
+
+If an index in the model differs from the one with the same name in the database, reconciliation reports drift. To replace the index, pass `replaceIndexes: true`:
+
+```csharp
+var result = await connection.ReconcileTableAsync<User>(replaceIndexes: true);
+
+foreach (var r in result.ReplacedIndexes)
+{
+    Console.WriteLine($"Replaced {r}");
+    // Replaced Index 'ix_users_email': (email) is now (tenant_id, email)
+}
+```
+
+See [the rules for changing an index](../migrations#changing-an-index). The migrator replaces indexes by default.
+
+`ReducedIndexes` lists the indexes that the database has without a part that it [does not support](./index-methods#what-each-database-supports).
 
 ## Drops
 

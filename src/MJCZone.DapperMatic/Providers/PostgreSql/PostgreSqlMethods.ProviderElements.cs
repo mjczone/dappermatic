@@ -385,7 +385,7 @@ public partial class PostgreSqlMethods
             {
                 await ExecuteAsync(
                         db,
-                        SqlCreatePolicyComparisonTable(table.SchemaName, existingTableName, table.TableName),
+                        SqlCreateComparisonTable(table.SchemaName, existingTableName, table.TableName),
                         tx: tx,
                         cancellationToken: cancellationToken
                     )

@@ -25,6 +25,10 @@ public static partial class DbConnectionExtensions
     /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
     /// column. Otherwise they are reported as drift.
     /// </param>
+    /// <param name="replaceIndexes">
+    /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
+    /// block writes to a large table. Otherwise the difference is reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -33,6 +37,7 @@ public static partial class DbConnectionExtensions
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
         bool applyDrops = false,
+        bool replaceIndexes = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.GetTableReconciliationPlanAsync(
@@ -40,6 +45,7 @@ public static partial class DbConnectionExtensions
             elements,
             applySafeAlterations,
             applyDrops,
+            replaceIndexes,
             tx,
             cancellationToken
         );
@@ -59,6 +65,10 @@ public static partial class DbConnectionExtensions
     /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
     /// column. Otherwise they are reported as drift.
     /// </param>
+    /// <param name="replaceIndexes">
+    /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
+    /// block writes to a large table. Otherwise the difference is reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -68,6 +78,7 @@ public static partial class DbConnectionExtensions
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
         bool applyDrops = false,
+        bool replaceIndexes = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -78,6 +89,7 @@ public static partial class DbConnectionExtensions
                 elements,
                 applySafeAlterations,
                 applyDrops,
+                replaceIndexes,
                 tx,
                 cancellationToken
             )
@@ -99,6 +111,10 @@ public static partial class DbConnectionExtensions
     /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
     /// column. Otherwise they are reported as drift.
     /// </param>
+    /// <param name="replaceIndexes">
+    /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
+    /// block writes to a large table. Otherwise the difference is reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -108,6 +124,7 @@ public static partial class DbConnectionExtensions
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
         bool applyDrops = false,
+        bool replaceIndexes = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -118,6 +135,7 @@ public static partial class DbConnectionExtensions
                 elements,
                 applySafeAlterations,
                 applyDrops,
+                replaceIndexes,
                 includeProviderElements: true,
                 release: elements.HasFlag(DmReconcileElements.ProviderElements)
                 && table.ProviderElements.Any(e => e.ProviderType == Database(db).ProviderType)
@@ -144,6 +162,10 @@ public static partial class DbConnectionExtensions
     /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
     /// column. Otherwise they are reported as drift.
     /// </param>
+    /// <param name="replaceIndexes">
+    /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
+    /// block writes to a large table. Otherwise the difference is reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
@@ -165,13 +187,16 @@ public static partial class DbConnectionExtensions
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
         bool applyDrops = false,
+        bool replaceIndexes = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    ) => db.ReconcileTableAsync(
+    ) =>
+        db.ReconcileTableAsync(
             typeof(T),
             elements,
             applySafeAlterations,
             applyDrops,
+            replaceIndexes,
             tx,
             cancellationToken
         );
@@ -190,6 +215,10 @@ public static partial class DbConnectionExtensions
     /// <param name="applyDrops">
     /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
     /// column. Otherwise they are reported as drift.
+    /// </param>
+    /// <param name="replaceIndexes">
+    /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
+    /// block writes to a large table. Otherwise the difference is reported as drift.
     /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -213,6 +242,7 @@ public static partial class DbConnectionExtensions
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
         bool applyDrops = false,
+        bool replaceIndexes = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -223,6 +253,7 @@ public static partial class DbConnectionExtensions
                 elements,
                 applySafeAlterations,
                 applyDrops,
+                replaceIndexes,
                 tx,
                 cancellationToken
             )
@@ -243,6 +274,10 @@ public static partial class DbConnectionExtensions
     /// <param name="applyDrops">
     /// Whether to drop the elements the model declares as dropped, with the indexes and constraints that use a dropped
     /// column. Otherwise they are reported as drift.
+    /// </param>
+    /// <param name="replaceIndexes">
+    /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
+    /// block writes to a large table. Otherwise the difference is reported as drift.
     /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -266,6 +301,7 @@ public static partial class DbConnectionExtensions
         DmReconcileElements elements = DmReconcileElements.All,
         bool applySafeAlterations = false,
         bool applyDrops = false,
+        bool replaceIndexes = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -278,7 +314,8 @@ public static partial class DbConnectionExtensions
                 applyDrops,
                 providerElementsFollow: false,
                 tx,
-                cancellationToken
+                cancellationToken,
+                replaceIndexes: replaceIndexes
             )
             .ConfigureAwait(false);
     }
@@ -296,6 +333,7 @@ public static partial class DbConnectionExtensions
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="relatedTables">Other models whose elements the caller applies again, so that they do not block a column change.</param>
     /// <param name="inTransaction">Whether the connection is in a transaction, also when <paramref name="tx"/> is null.</param>
+    /// <param name="replaceIndexes">Whether to replace indexes that differ.</param>
     /// <returns>What was done.</returns>
     internal static async Task<DmTableReconciliationResult> ReconcileTableAsync(
         this IDbConnection db,
@@ -307,7 +345,8 @@ public static partial class DbConnectionExtensions
         IDbTransaction? tx,
         CancellationToken cancellationToken,
         IReadOnlyList<DmTable>? relatedTables = null,
-        bool inTransaction = false
+        bool inTransaction = false,
+        bool replaceIndexes = false
     )
     {
         var methods = Database(db);
@@ -328,7 +367,8 @@ public static partial class DbConnectionExtensions
                             providerElementsFollow,
                             own,
                             cancellationToken,
-                            inTransaction: true
+                            inTransaction: true,
+                            replaceIndexes: replaceIndexes
                         ),
                     cancellationToken: cancellationToken
                 )
@@ -351,6 +391,7 @@ public static partial class DbConnectionExtensions
                 elements,
                 applySafeAlterations,
                 applyDrops,
+                replaceIndexes,
                 includeProviderElements: !appliesElements && !providerElementsFollow,
                 release,
                 tx,
@@ -366,7 +407,13 @@ public static partial class DbConnectionExtensions
                 await db.CreateSchemaIfNotExistsAsync(table.SchemaName, tx, cancellationToken).ConfigureAwait(false);
             }
 
-            var created = await db.CreateTableIfNotExistsAsync(table.WithoutProviderElements(), tx, cancellationToken)
+            // Those that are blocked would fail
+            var indexes = table.Indexes.Where(i => !plan.Blocked.Any(b => b.Name == i.IndexName)).ToList();
+            var created = await db.CreateTableIfNotExistsAsync(
+                    table.WithoutProviderElements().WithIndexes(indexes),
+                    tx,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
 
             var creation = new DmTableReconciliationResult
@@ -376,6 +423,8 @@ public static partial class DbConnectionExtensions
                 TableCreated = created,
                 Applied = created ? [new DmSchemaAddition(DmSchemaElementType.Table, table.TableName)] : [],
                 Drift = plan.Drift,
+                Blocked = plan.Blocked,
+                ReducedIndexes = plan.ReducedIndexes,
             };
             return providerElementsFollow || table.ProviderElements.Count == 0
                 ? creation
@@ -422,6 +471,33 @@ public static partial class DbConnectionExtensions
             renamed.Add(rename);
         }
 
+        // An expression with a renamed column can be compared only now that the column has its new name
+        var (indexReplacements, drift) = (plan.IndexReplacements, plan.Drift);
+        if (
+            renamed.Exists(r => r.ElementType == DmSchemaElementType.Column)
+            && table.Indexes.Exists(ix => ix.HasExpressions)
+        )
+        {
+            var again = await db.PlanTableAsync(
+                    table,
+                    elements,
+                    applySafeAlterations,
+                    applyDrops,
+                    replaceIndexes,
+                    includeProviderElements: false,
+                    release,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            indexReplacements = again.IndexReplacements;
+            drift =
+            [
+                .. plan.Drift.Where(d => d.ElementType != DmSchemaElementType.Index),
+                .. again.Drift.Where(d => d.ElementType == DmSchemaElementType.Index),
+            ];
+        }
+
         if (release is not null)
         {
             List<string> columns =
@@ -460,7 +536,7 @@ public static partial class DbConnectionExtensions
 
         foreach (var column in plan.MissingColumns)
         {
-            var columnToAdd = WithoutSeparatelyPlannedConstraints(column, plan);
+            var columnToAdd = WithoutSeparatelyPlannedConstraints(column, table, plan);
 
             var added = await CreateAsync(
                     new DmSchemaAddition(DmSchemaElementType.Column, column.ColumnName),
@@ -544,6 +620,46 @@ public static partial class DbConnectionExtensions
                 .ConfigureAwait(false);
         }
 
+        var replaced = new List<DmIndexReplacement>();
+        foreach (var replacement in indexReplacements)
+        {
+            var refusal = await methods
+                .TryChangeAsync(
+                    db,
+                    async () =>
+                    {
+                        // Something else can have dropped it since the plan
+                        if (
+                            !await methods
+                                .AlterIndexIfExistsAsync(db, replacement.Index, tx, cancellationToken)
+                                .ConfigureAwait(false)
+                        )
+                        {
+                            await methods
+                                .CreateIndexIfNotExistsAsync(db, replacement.Index, tx, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                    },
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (refusal is null)
+            {
+                replaced.Add(replacement);
+            }
+            else
+            {
+                refused.Add(
+                    new DmSchemaAddition(
+                        DmSchemaElementType.Index,
+                        replacement.Index.IndexName,
+                        $"replacing it was refused by the database, so the old index is still there: {refusal}"
+                    )
+                );
+            }
+        }
+
         foreach (var ix in plan.MissingIndexes)
         {
             await CreateAsync(
@@ -579,6 +695,7 @@ public static partial class DbConnectionExtensions
                         elements,
                         applySafeAlterations,
                         applyDrops,
+                        replaceIndexes,
                         includeProviderElements: false,
                         release,
                         tx,
@@ -615,7 +732,9 @@ public static partial class DbConnectionExtensions
             Altered = altered,
             Renamed = renamed,
             Dropped = dropped,
-            Drift = plan.Drift,
+            ReplacedIndexes = replaced,
+            ReducedIndexes = plan.ReducedIndexes,
+            Drift = drift,
             Blocked = blocked,
             IgnoredProviderElements = plan.IgnoredProviderElements,
             ReleasedProviderElements = [.. released.Where(r => ReferenceEquals(r.Table, table)).Select(r => r.Change)],
@@ -640,6 +759,7 @@ public static partial class DbConnectionExtensions
         DmReconcileElements elements,
         bool applySafeAlterations,
         bool applyDrops,
+        bool replaceIndexes,
         bool includeProviderElements,
         DmChangeRelease? release,
         IDbTransaction? tx,
@@ -647,6 +767,15 @@ public static partial class DbConnectionExtensions
     )
     {
         RefuseContradictoryDrops(table);
+
+        // What the model declares, as far as this database can have it
+        var (expected, reducedIndexes, unsupportedIndexes) = await WithSupportedIndexesAsync(
+                db,
+                table,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
 
         var actual = await db.GetTableAsync(table.SchemaName, table.TableName, tx, cancellationToken)
             .ConfigureAwait(false);
@@ -725,7 +854,12 @@ public static partial class DbConnectionExtensions
                 TableName = table.TableName,
                 TableMissing = true,
                 Elements = elements,
-                IgnoredProviderElements = [.. table.ProviderElements.Where(e => e.ProviderType != Database(db).ProviderType)],
+                ReducedIndexes = reducedIndexes,
+                Blocked = unsupportedIndexes,
+                IgnoredProviderElements =
+                [
+                    .. table.ProviderElements.Where(e => e.ProviderType != Database(db).ProviderType),
+                ],
             };
         }
 
@@ -801,7 +935,18 @@ public static partial class DbConnectionExtensions
         }
 
         actual.TableName = table.TableName;
-        ResolveRenames(db, table, actual, elements, Database(db), refusals, renames, blocked, doNotAdd);
+        ResolveRenames(db, expected, actual, elements, Database(db), refusals, renames, blocked, doNotAdd);
+
+        if (elements.HasFlag(DmReconcileElements.Indexes))
+        {
+            blocked.AddRange(unsupportedIndexes);
+        }
+
+        var changedIndexes = await FindChangedIndexesAsync(db, expected, actual, renames, drift, tx, cancellationToken)
+            .ConfigureAwait(false);
+        var keysInUse = changedIndexes.Exists(r => r.Existing.IsUnique)
+            ? await GetForeignKeysToAsync(db, table.SchemaName, actual, tx, cancellationToken).ConfigureAwait(false)
+            : [];
 
         // Check constraints the server cannot hold are blocked up front rather than planned. The provider
         // declines to create them (MySQL before 8.0.16 has none), so planning them would report the same
@@ -813,7 +958,7 @@ public static partial class DbConnectionExtensions
 
         return BuildPlan(
             db,
-            table,
+            expected,
             actual,
             elements,
             applySafeAlterations,
@@ -825,7 +970,11 @@ public static partial class DbConnectionExtensions
             drift,
             blocked,
             doNotAdd,
-            elementPlan
+            elementPlan,
+            changedIndexes,
+            keysInUse,
+            reducedIndexes,
+            replaceIndexes
         );
     }
 
@@ -943,6 +1092,7 @@ public static partial class DbConnectionExtensions
     /// the model's own names.
     /// </summary>
     /// <param name="column">The model's column.</param>
+    /// <param name="table">The model.</param>
     /// <param name="plan">The plan being applied.</param>
     /// <returns>The column itself when nothing needs removing, otherwise a copy.</returns>
     /// <remarks>
@@ -959,7 +1109,11 @@ public static partial class DbConnectionExtensions
     /// <see cref="DmTableFactory"/> caches it and shares it process-wide.
     /// </para>
     /// </remarks>
-    private static DmColumn WithoutSeparatelyPlannedConstraints(DmColumn column, DmTableReconciliationPlan plan)
+    private static DmColumn WithoutSeparatelyPlannedConstraints(
+        DmColumn column,
+        DmTable table,
+        DmTableReconciliationPlan plan
+    )
     {
         bool IsThisColumn(string? name) =>
             name is not null && name.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase);
@@ -974,6 +1128,11 @@ public static partial class DbConnectionExtensions
         var defaultIsPlanned =
             column.IsNullable && plan.MissingDefaultConstraints.Any(dc => IsThisColumn(dc.ColumnName));
 
+        // The index that comes with a column is a plain one, which cannot take the place of these
+        plannedIndex ??= table.Indexes.Find(ix =>
+            IsOnlyThisColumn(ix.Columns) && (ix.Condition is not null || ix.IncludedColumns.Count > 0)
+        );
+
         if (plannedIndex is null && !uniqueIsPlanned && !foreignKeyIsPlanned && !checkIsPlanned && !defaultIsPlanned)
         {
             return column;
@@ -986,7 +1145,7 @@ public static partial class DbConnectionExtensions
             copy.IsIndexed = false;
 
             // A unique index also sets IsUnique, which without IsIndexed would add a unique constraint.
-            if (plannedIndex.IsUnique)
+            if (plannedIndex is { IsUnique: true, Condition: null })
             {
                 copy.IsUnique = false;
             }

@@ -46,6 +46,20 @@ public sealed class DmTableReconciliationResult
     public IReadOnlyList<DmSchemaDrop> Dropped { get; init; } = [];
 
     /// <summary>
+    /// Gets the indexes that were replaced. Empty unless the reconciliation was asked to replace indexes.
+    /// </summary>
+    public IReadOnlyList<DmIndexReplacement> ReplacedIndexes { get; init; } = [];
+
+    /// <summary>
+    /// Gets the indexes that this database has without a part that the model declares, each with a note that says which part.
+    /// </summary>
+    /// <remarks>
+    /// MySQL, for example, does not support conditions on indexes. An index that is left out altogether, such as a unique
+    /// index with a condition, is in <see cref="Blocked"/> as <see cref="DmSchemaAddition.Unsupported"/>.
+    /// </remarks>
+    public IReadOnlyList<DmSchemaAddition> ReducedIndexes { get; init; } = [];
+
+    /// <summary>
     /// Gets the changes made to what only one database has, such as PostgreSQL policies, in the order they are made.
     /// </summary>
     public IReadOnlyList<DmProviderElementChange> ProviderElementChanges { get; init; } = [];
@@ -76,10 +90,15 @@ public sealed class DmTableReconciliationResult
     public IReadOnlyList<DmSchemaDrift> Drift { get; init; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether anything was created, altered, renamed or dropped.
+    /// Gets a value indicating whether anything was created, altered, renamed, replaced or dropped.
     /// </summary>
     public bool Changed =>
-        Applied.Count > 0 || Altered.Count > 0 || Renamed.Count > 0 || Dropped.Count > 0 || ProviderElementChanges.Count > 0;
+        Applied.Count > 0
+        || Altered.Count > 0
+        || Renamed.Count > 0
+        || Dropped.Count > 0
+        || ReplacedIndexes.Count > 0
+        || ProviderElementChanges.Count > 0;
 
     /// <summary>
     /// Gets a value indicating whether any drift was detected between the model and the database.
@@ -117,6 +136,8 @@ public sealed class DmTableReconciliationResult
             Altered = Altered,
             Renamed = Renamed,
             Dropped = Dropped,
+            ReplacedIndexes = ReplacedIndexes,
+            ReducedIndexes = ReducedIndexes,
             Blocked = Blocked,
             Drift = [.. Drift, .. elements.Drift],
             IgnoredProviderElements = elements.Ignored,

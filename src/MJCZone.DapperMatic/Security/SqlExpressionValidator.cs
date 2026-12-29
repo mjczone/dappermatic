@@ -200,12 +200,12 @@ internal static partial class SqlExpressionValidator
     /// <param name="condition">The condition.</param>
     /// <param name="parameterName">The parameter name for error reporting.</param>
     /// <exception cref="ArgumentException">Thrown when the condition could contain more than a condition.</exception>
-    public static void ValidatePolicyCondition(string condition, string parameterName = "condition")
+    public static void ValidateCondition(string condition, string parameterName = "condition")
     {
         // With standard_conforming_strings off, \' does not end an ordinary literal, so what follows could be read as SQL
         if (QuotedTextRegex().Matches(condition).Any(m => m.Value[0] == '\'' && m.Value.Contains("\\'", StringComparison.Ordinal)))
         {
-            throw new ArgumentException("A literal in a policy condition cannot have a backslash before a quote", parameterName);
+            throw new ArgumentException("A literal in a condition cannot have a backslash before a quote", parameterName);
         }
 
         // The text of literals and quoted names cannot end the condition, whatever it says
@@ -214,7 +214,7 @@ internal static partial class SqlExpressionValidator
 
         if (sanitized.Replace("''", string.Empty, StringComparison.Ordinal).IndexOfAny([';', '$', '\'', '"']) >= 0)
         {
-            throw new ArgumentException("A policy condition cannot contain ';', '$' or an open quote", parameterName);
+            throw new ArgumentException("A condition cannot contain ';', '$' or an open quote", parameterName);
         }
 
         var depth = 0;
@@ -234,7 +234,7 @@ internal static partial class SqlExpressionValidator
 
         if (depth != 0)
         {
-            throw new ArgumentException("The parentheses of a policy condition do not match", parameterName);
+            throw new ArgumentException("The parentheses of a condition do not match", parameterName);
         }
 
         ValidateAgainstPatterns(sanitized, PolicyDangerousWords, parameterName);

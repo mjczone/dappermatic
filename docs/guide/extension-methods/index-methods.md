@@ -10,6 +10,7 @@ Index methods provide comprehensive functionality for managing database indexes 
 - [Index Creation](#index-creation)
   - [CreateIndexIfNotExistsAsync (Model)](#createindexifnotexistsasync-dmindex) - Create from DmIndex model
   - [CreateIndexIfNotExistsAsync (Parameters)](#createindexifnotexistsasync-parameters) - Create with individual parameters
+- [Expressions, conditions and included columns](#expressions-conditions-and-included-columns)
 - [Index Discovery](#index-discovery)
   - [GetIndexNamesAsync](#getindexnamesasync) - Get list of index names with filtering
   - [GetIndexNamesOnColumnAsync](#getindexnamesoncolumnasync) - Get index names that include specific column
@@ -17,6 +18,7 @@ Index methods provide comprehensive functionality for managing database indexes 
   - [GetIndexAsync](#getindexasync) - Get single index model by name
   - [GetIndexesOnColumnAsync](#getindexesoncolumnasync) - Get all indexes that include specific column
 - [Index Modification](#index-modification)
+  - [AlterIndexIfExistsAsync](#alterindexifexistsasync) - Replace an index with another definition
   - [RenameIndexIfExistsAsync](#renameindexifexistsasync) - Rename an existing index
 - [Index Deletion](#index-deletion)
   - [DropIndexIfExistsAsync](#dropindexifexistsasync) - Drop index by name
@@ -187,12 +189,79 @@ bool created = await connection.CreateIndexIfNotExistsAsync(
 - `schemaName` - Schema containing the table
 - `tableName` - Name of the table to create index on
 - `indexName` - Name of the index to create
-- `columns` - Array of DmOrderedColumn defining indexed columns and sort order
+- `columns` - The keys of the index, with their sort order. A key is a column or an [expression](#expressions)
 - `isUnique` (optional) - Whether index enforces uniqueness (default: false)
+- `includedColumns` (optional) - The [included columns](#included-columns)
+- `condition` (optional) - The [condition](#conditions) that a row must meet to be in the index
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
-**Returns:** `bool` - `true` if index was created, `false` if it already existed
+**Returns:** `bool` - `true` if index was created, `false` if it already existed, or if the database [does not support it](#what-each-database-supports)
+
+## Expressions, conditions and included columns
+
+```csharp
+await connection.CreateIndexIfNotExistsAsync(
+    "app",
+    "users",
+    "ix_users_email",
+    [new DmOrderedColumn("tenant_id"), DmOrderedColumn.FromExpression("lower(email)")],
+    includedColumns: ["display_name"],
+    condition: "deleted_at IS NULL");
+```
+
+You can declare the same index on a model with [`[DmIndex]`](../data-annotations#expressions-conditions-and-included-columns). The methods that read indexes return these parts too.
+
+### Expressions
+
+Use an expression as a key when your queries search for a calculated value, such as `WHERE lower(email) = 'ana@example.com'`.
+
+You can write an expression in two ways:
+
+- `DmOrderedColumn.FromExpression("lower(email)")`.
+- The text of the expression where a column name is expected, in parentheses: `"(lower(email))"`.
+
+DapperMatic also recognizes an expression without the outer parentheses if it contains a character that is unusual in a column name, such as `(`, `<`, `+` or `'`. If a column of the model has exactly that name, it is a column.
+
+### Conditions
+
+With a condition, the index contains only the rows that meet it. The index is smaller, and the database uses it for queries with the same condition.
+
+A unique index with a condition checks only those rows. This index lets a new user take the email address of a deleted one:
+
+```csharp
+await connection.CreateIndexIfNotExistsAsync(
+    "app", "users", "ux_users_email", [new DmOrderedColumn("email")],
+    isUnique: true,
+    condition: "deleted_at IS NULL");
+```
+
+### Included columns
+
+An index stores its included columns, but you cannot search by them. A query that needs only the keys and the included columns does not have to read the table.
+
+### What each database supports
+
+| | PostgreSQL | SQL Server | SQLite | MySQL | MariaDB |
+|---|---|---|---|---|---|
+| Expressions | Yes | No | Yes | 8.0.13 and later | No |
+| Conditions | Yes | Yes | Yes | No | No |
+| Included columns | Yes | Yes | No | No | No |
+| Descending keys | Yes | Yes | Yes | 8.0 and later | 10.8 and later |
+
+If the database does not support a part of an index, DapperMatic does this:
+
+| Part | What DapperMatic does |
+|------|-----------------------|
+| Expression | It does not create the index. |
+| Condition on a unique index | It does not create the index. Without the condition, the index would refuse valid rows. |
+| Condition on another index | It creates the index without the condition. |
+| Included columns | It creates the index without them. |
+| Descending keys | It creates the index with ascending keys. |
+
+To find out in your code, call `SupportsIndexExpressionsAsync`, `SupportsIndexConditionsAsync`, `SupportsIncludedColumnsAsync` or `SupportsDescendingIndexesAsync`. The [migrator](../migrations#indexes-that-a-database-does-not-support) writes a message to its log.
+
+SQL Server accepts only simple conditions: comparisons, `IN` and `IS NULL`, joined with `AND`.
 
 ## Index Discovery
 
@@ -370,6 +439,30 @@ foreach (var index in customerIdIndexes)
 **Returns:** `List<DmIndex>` - List of DmIndex models that include the specified column
 
 ## Index Modification
+
+### AlterIndexIfExistsAsync
+
+Replace an index with another definition. The index keeps its name.
+
+```csharp
+bool replaced = await connection.AlterIndexIfExistsAsync(
+    "app", "users", "ix_users_email",
+    [new DmOrderedColumn("tenant_id"), new DmOrderedColumn("email")],
+    condition: "deleted_at IS NULL");
+
+// Or take the schema and table from a model class
+bool replaced = await connection.AlterIndexIfExistsAsync<User>(
+    "ix_users_email", [new DmOrderedColumn("email")], isUnique: true);
+
+// Or pass a DmIndex
+bool replaced = await connection.AlterIndexIfExistsAsync(index);
+```
+
+The parameters are the same as those of [`CreateIndexIfNotExistsAsync`](#createindexifnotexistsasync-parameters).
+
+**Returns:** `bool` - `true` if DapperMatic replaced the index, `false` if it does not exist or if the database [does not support](#what-each-database-supports) the new one
+
+If the database refuses the new index, for example because two rows have the same value in a unique index, the method throws an exception and the old index stays. The database builds the new index during the call. On a large table, this can take a while and block writes.
 
 ### RenameIndexIfExistsAsync
 

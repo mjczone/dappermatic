@@ -200,8 +200,21 @@ public static partial class DbConnectionExtensions
     /// <typeparam name="T">The type representing the table.</typeparam>
     /// <param name="db">The database connection.</param>
     /// <param name="indexName">The index name.</param>
-    /// <param name="columns">The columns in the index.</param>
+    /// <param name="columns">
+    /// The keys: columns, or expressions such as <c>lower(email)</c>; see <see cref="DmOrderedColumn.FromExpression"/>.
+    /// PostgreSQL, SQLite and MySQL 8.0.13 and later support expressions. On SQL Server, MariaDB and earlier versions of
+    /// MySQL, DapperMatic does not create an index with an expression.
+    /// </param>
     /// <param name="isUnique">Whether the index is unique.</param>
+    /// <param name="includedColumns">
+    /// The columns to store besides the keys. PostgreSQL and SQL Server support this. On MySQL, MariaDB and SQLite,
+    /// DapperMatic creates the index without them. It finds the same rows.
+    /// </param>
+    /// <param name="condition">
+    /// The condition that a row must meet to be in the index, such as <c>deleted_at IS NULL</c>. PostgreSQL, SQL Server and
+    /// SQLite support this. On MySQL and MariaDB, DapperMatic creates an index that is not unique without the condition,
+    /// and does not create a unique index, because it would refuse valid rows.
+    /// </param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the index was created, otherwise false.</returns>
@@ -210,13 +223,18 @@ public static partial class DbConnectionExtensions
         string indexName,
         DmOrderedColumn[] columns,
         bool isUnique = false,
+        string[]? includedColumns = null,
+        string? condition = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    ) => db.CreateIndexIfNotExistsAsync(
+    ) =>
+        db.CreateIndexIfNotExistsAsync(
             typeof(T),
             indexName,
             columns,
             isUnique,
+            includedColumns,
+            condition,
             tx,
             cancellationToken
         );
@@ -227,8 +245,21 @@ public static partial class DbConnectionExtensions
     /// <param name="db">The database connection.</param>
     /// <param name="type">The type representing the table.</param>
     /// <param name="indexName">The index name.</param>
-    /// <param name="columns">The columns in the index.</param>
+    /// <param name="columns">
+    /// The keys: columns, or expressions such as <c>lower(email)</c>; see <see cref="DmOrderedColumn.FromExpression"/>.
+    /// PostgreSQL, SQLite and MySQL 8.0.13 and later support expressions. On SQL Server, MariaDB and earlier versions of
+    /// MySQL, DapperMatic does not create an index with an expression.
+    /// </param>
     /// <param name="isUnique">Whether the index is unique.</param>
+    /// <param name="includedColumns">
+    /// The columns to store besides the keys. PostgreSQL and SQL Server support this. On MySQL, MariaDB and SQLite,
+    /// DapperMatic creates the index without them. It finds the same rows.
+    /// </param>
+    /// <param name="condition">
+    /// The condition that a row must meet to be in the index, such as <c>deleted_at IS NULL</c>. PostgreSQL, SQL Server and
+    /// SQLite support this. On MySQL and MariaDB, DapperMatic creates an index that is not unique without the condition,
+    /// and does not create a unique index, because it would refuse valid rows.
+    /// </param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the index was created, otherwise false.</returns>
@@ -238,6 +269,8 @@ public static partial class DbConnectionExtensions
         string indexName,
         DmOrderedColumn[] columns,
         bool isUnique = false,
+        string[]? includedColumns = null,
+        string? condition = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -245,7 +278,18 @@ public static partial class DbConnectionExtensions
         ArgumentNullException.ThrowIfNull(type);
         var (schemaName, tableName) = DmTableFactory.GetTableName(type);
         return await Database(db)
-            .CreateIndexIfNotExistsAsync(db, schemaName, tableName, indexName, columns, isUnique, tx, cancellationToken)
+            .CreateIndexIfNotExistsAsync(
+                db,
+                schemaName,
+                tableName,
+                indexName,
+                columns,
+                isUnique,
+                includedColumns,
+                condition,
+                tx,
+                cancellationToken
+            )
             .ConfigureAwait(false);
     }
 
@@ -256,8 +300,21 @@ public static partial class DbConnectionExtensions
     /// <param name="schemaName">The schema name.</param>
     /// <param name="tableName">The table name.</param>
     /// <param name="indexName">The index name.</param>
-    /// <param name="columns">The columns in the index.</param>
+    /// <param name="columns">
+    /// The keys: columns, or expressions such as <c>lower(email)</c>; see <see cref="DmOrderedColumn.FromExpression"/>.
+    /// PostgreSQL, SQLite and MySQL 8.0.13 and later support expressions. On SQL Server, MariaDB and earlier versions of
+    /// MySQL, DapperMatic does not create an index with an expression.
+    /// </param>
     /// <param name="isUnique">Whether the index is unique.</param>
+    /// <param name="includedColumns">
+    /// The columns to store besides the keys. PostgreSQL and SQL Server support this. On MySQL, MariaDB and SQLite,
+    /// DapperMatic creates the index without them. It finds the same rows.
+    /// </param>
+    /// <param name="condition">
+    /// The condition that a row must meet to be in the index, such as <c>deleted_at IS NULL</c>. PostgreSQL, SQL Server and
+    /// SQLite support this. On MySQL and MariaDB, DapperMatic creates an index that is not unique without the condition,
+    /// and does not create a unique index, because it would refuse valid rows.
+    /// </param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the index was created, otherwise false.</returns>
@@ -268,12 +325,208 @@ public static partial class DbConnectionExtensions
         string indexName,
         DmOrderedColumn[] columns,
         bool isUnique = false,
+        string[]? includedColumns = null,
+        string? condition = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
     {
         return await Database(db)
-            .CreateIndexIfNotExistsAsync(db, schemaName, tableName, indexName, columns, isUnique, tx, cancellationToken)
+            .CreateIndexIfNotExistsAsync(
+                db,
+                schemaName,
+                tableName,
+                indexName,
+                columns,
+                isUnique,
+                includedColumns,
+                condition,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Replaces an index with another one of the same name, if it exists. If the database refuses the new index, the old one
+    /// stays.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="index">The new definition of the index.</param>
+    /// <param name="tx">The transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if the index was replaced. False if it does not exist, or if the database does not support the new index.
+    /// </returns>
+    public static async Task<bool> AlterIndexIfExistsAsync(
+        this IDbConnection db,
+        DmIndex index,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db).AlterIndexIfExistsAsync(db, index, tx, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Replaces an index with another one of the same name, if it exists. If the database refuses the new index, the old one
+    /// stays.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="db">The database connection.</param>
+    /// <param name="indexName">The index name.</param>
+    /// <param name="columns">
+    /// The keys: columns, or expressions such as <c>lower(email)</c>; see <see cref="DmOrderedColumn.FromExpression"/>.
+    /// PostgreSQL, SQLite and MySQL 8.0.13 and later support expressions. On SQL Server, MariaDB and earlier versions of
+    /// MySQL, DapperMatic does not create an index with an expression.
+    /// </param>
+    /// <param name="isUnique">Whether the index is unique.</param>
+    /// <param name="includedColumns">
+    /// The columns to store besides the keys. PostgreSQL and SQL Server support this. On MySQL, MariaDB and SQLite,
+    /// DapperMatic creates the index without them. It finds the same rows.
+    /// </param>
+    /// <param name="condition">
+    /// The condition that a row must meet to be in the index, such as <c>deleted_at IS NULL</c>. PostgreSQL, SQL Server and
+    /// SQLite support this. On MySQL and MariaDB, DapperMatic creates an index that is not unique without the condition,
+    /// and does not create a unique index, because it would refuse valid rows.
+    /// </param>
+    /// <param name="tx">The transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if the index was replaced. False if it does not exist, or if the database does not support the new index.
+    /// </returns>
+    public static Task<bool> AlterIndexIfExistsAsync<T>(
+        this IDbConnection db,
+        string indexName,
+        DmOrderedColumn[] columns,
+        bool isUnique = false,
+        string[]? includedColumns = null,
+        string? condition = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        db.AlterIndexIfExistsAsync(
+            typeof(T),
+            indexName,
+            columns,
+            isUnique,
+            includedColumns,
+            condition,
+            tx,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Replaces an index with another one of the same name, if it exists. If the database refuses the new index, the old one
+    /// stays.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="indexName">The index name.</param>
+    /// <param name="columns">
+    /// The keys: columns, or expressions such as <c>lower(email)</c>; see <see cref="DmOrderedColumn.FromExpression"/>.
+    /// PostgreSQL, SQLite and MySQL 8.0.13 and later support expressions. On SQL Server, MariaDB and earlier versions of
+    /// MySQL, DapperMatic does not create an index with an expression.
+    /// </param>
+    /// <param name="isUnique">Whether the index is unique.</param>
+    /// <param name="includedColumns">
+    /// The columns to store besides the keys. PostgreSQL and SQL Server support this. On MySQL, MariaDB and SQLite,
+    /// DapperMatic creates the index without them. It finds the same rows.
+    /// </param>
+    /// <param name="condition">
+    /// The condition that a row must meet to be in the index, such as <c>deleted_at IS NULL</c>. PostgreSQL, SQL Server and
+    /// SQLite support this. On MySQL and MariaDB, DapperMatic creates an index that is not unique without the condition,
+    /// and does not create a unique index, because it would refuse valid rows.
+    /// </param>
+    /// <param name="tx">The transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if the index was replaced. False if it does not exist, or if the database does not support the new index.
+    /// </returns>
+    public static async Task<bool> AlterIndexIfExistsAsync(
+        this IDbConnection db,
+        Type type,
+        string indexName,
+        DmOrderedColumn[] columns,
+        bool isUnique = false,
+        string[]? includedColumns = null,
+        string? condition = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return await Database(db)
+            .AlterIndexIfExistsAsync(
+                db,
+                schemaName,
+                tableName,
+                indexName,
+                columns,
+                isUnique,
+                includedColumns,
+                condition,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Replaces an index with another one of the same name, if it exists. If the database refuses the new index, the old one
+    /// stays.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="indexName">The index name.</param>
+    /// <param name="columns">
+    /// The keys: columns, or expressions such as <c>lower(email)</c>; see <see cref="DmOrderedColumn.FromExpression"/>.
+    /// PostgreSQL, SQLite and MySQL 8.0.13 and later support expressions. On SQL Server, MariaDB and earlier versions of
+    /// MySQL, DapperMatic does not create an index with an expression.
+    /// </param>
+    /// <param name="isUnique">Whether the index is unique.</param>
+    /// <param name="includedColumns">
+    /// The columns to store besides the keys. PostgreSQL and SQL Server support this. On MySQL, MariaDB and SQLite,
+    /// DapperMatic creates the index without them. It finds the same rows.
+    /// </param>
+    /// <param name="condition">
+    /// The condition that a row must meet to be in the index, such as <c>deleted_at IS NULL</c>. PostgreSQL, SQL Server and
+    /// SQLite support this. On MySQL and MariaDB, DapperMatic creates an index that is not unique without the condition,
+    /// and does not create a unique index, because it would refuse valid rows.
+    /// </param>
+    /// <param name="tx">The transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if the index was replaced. False if it does not exist, or if the database does not support the new index.
+    /// </returns>
+    public static async Task<bool> AlterIndexIfExistsAsync(
+        this IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string indexName,
+        DmOrderedColumn[] columns,
+        bool isUnique = false,
+        string[]? includedColumns = null,
+        string? condition = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db)
+            .AlterIndexIfExistsAsync(
+                db,
+                schemaName,
+                tableName,
+                indexName,
+                columns,
+                isUnique,
+                includedColumns,
+                condition,
+                tx,
+                cancellationToken
+            )
             .ConfigureAwait(false);
     }
 

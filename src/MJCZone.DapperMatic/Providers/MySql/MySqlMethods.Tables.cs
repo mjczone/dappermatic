@@ -397,7 +397,7 @@ public partial class MySqlMethods
                         )
                     )
                     || indexes.Any(i =>
-                        i is { IsUnique: true, Columns.Count: 1 }
+                        i is { IsUnique: true, Condition: null, Columns.Count: 1 }
                         && i.Columns.Any(c =>
                             c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
@@ -545,92 +545,79 @@ public partial class MySqlMethods
 
         var whereIndexLike = string.IsNullOrWhiteSpace(indexNameFilter) ? null : ToLikeString(indexNameFilter);
 
+        // Not every server has these columns
+        var expression = await SupportsIndexExpressionsAsync(db, tx, cancellationToken).ConfigureAwait(false)
+            ? "EXPRESSION"
+            : "NULL";
+        var (isMariaDb, _, version) = await GetServerAsync(db, tx, cancellationToken).ConfigureAwait(false);
+        var isIgnored =
+            isMariaDb && version >= new Version(10, 6) ? "IGNORED = 'YES'"
+            : !isMariaDb && version >= new Version(8, 0) ? "IS_VISIBLE = 'NO'"
+            : "FALSE";
+
         var sql = $"""
 
                         SELECT
-                            TABLE_SCHEMA as schema_name,
                             TABLE_NAME as table_name,
                             INDEX_NAME as index_name,
-                            IF(NON_UNIQUE = 1, 0, 1) AS is_unique,
-                            GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX ASC) AS columns_csv,
-                            GROUP_CONCAT(CASE
-                                WHEN COLLATION = 'A' THEN 'ASC'
-                                WHEN COLLATION = 'D' THEN 'DESC'
-                                ELSE 'N/A'
-                            END ORDER BY SEQ_IN_INDEX ASC) AS columns_desc_csv
+                            NON_UNIQUE = 0 AS is_unique,
+                            COLUMN_NAME AS column_name,
+                            {expression} AS expression,
+                            COALESCE(COLLATION, 'A') = 'D' AS is_descending,
+                            -- what DmIndex cannot describe
+                            CASE
+                                WHEN INDEX_TYPE NOT IN ('BTREE', 'HASH') THEN LOWER(INDEX_TYPE)
+                                WHEN SUB_PART IS NOT NULL THEN 'part of a column'
+                                WHEN {isIgnored} THEN 'not used by queries'
+                            END AS other_features
                         FROM
                             INFORMATION_SCHEMA.STATISTICS stats
                         WHERE
                             TABLE_SCHEMA = DATABASE()
                             and INDEX_NAME != 'PRIMARY'
-                            -- a part of an index that is an expression has no column
-                            and COLUMN_NAME IS NOT NULL
                             and INDEX_NAME NOT IN (select CONSTRAINT_NAME from INFORMATION_SCHEMA.TABLE_CONSTRAINTS
                                                 where TABLE_SCHEMA = DATABASE() and
                                                         TABLE_NAME = stats.TABLE_NAME and
                                                         CONSTRAINT_TYPE in ('PRIMARY KEY', 'FOREIGN KEY', 'CHECK'))
-                            {(
-                !string.IsNullOrWhiteSpace(whereTableLike)
-                    ? "and TABLE_NAME LIKE @whereTableLike"
-                    : string.Empty
-            )}
-                            {(
-                !string.IsNullOrWhiteSpace(whereIndexLike)
-                    ? "and INDEX_NAME LIKE @whereIndexLike"
-                    : string.Empty
-            )}
-                        GROUP BY
-                            TABLE_NAME, INDEX_NAME, NON_UNIQUE
-                        order by schema_name, table_name, index_name
+                            {(string.IsNullOrWhiteSpace(whereTableLike) ? null : "and TABLE_NAME LIKE @whereTableLike")}
+                            {(string.IsNullOrWhiteSpace(whereIndexLike) ? null : "and INDEX_NAME LIKE @whereIndexLike")}
+                        order by table_name, index_name, SEQ_IN_INDEX
 
             """;
 
-        var indexResults = await QueryAsync<(
-            string schema_name,
+        var results = await QueryAsync<(
             string table_name,
             string index_name,
             bool is_unique,
-            string columns_csv,
-            string columns_desc_csv
+            string? column_name,
+            string? expression,
+            bool is_descending,
+            string? other_features
         )>(db, sql, new { whereTableLike, whereIndexLike }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
-        var indexes = new List<DmIndex>();
-
-        foreach (var indexResult in indexResults)
-        {
-            var columnNames = indexResult.columns_csv.Split(
-                ',',
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-            );
-            var columnDirections = indexResult.columns_desc_csv.Split(
-                ',',
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-            );
-
-            var columns = columnNames
-                .Select(
-                    (c, i) =>
-                        new DmOrderedColumn(
-                            c,
-                            columnDirections[i].Equals("desc", StringComparison.OrdinalIgnoreCase)
-                                ? DmColumnOrder.Descending
-                                : DmColumnOrder.Ascending
-                        )
-                )
-                .ToArray();
-
-            indexes.Add(
-                new DmIndex(
+        return
+        [
+            .. results
+                .GroupBy(r => (r.table_name, r.index_name))
+                .Select(g => new DmIndex(
                     DefaultSchema,
-                    indexResult.table_name,
-                    indexResult.index_name,
-                    columns,
-                    indexResult.is_unique
+                    g.Key.table_name,
+                    g.Key.index_name,
+                    [
+                        .. g.Select(r =>
+                        {
+                            var order = r.is_descending ? DmColumnOrder.Descending : DmColumnOrder.Ascending;
+                            return r.column_name is null
+                                ? DmOrderedColumn.FromExpression(ReadExpression(r.expression!), order)
+                                : new DmOrderedColumn(r.column_name, order);
+                        }),
+                    ],
+                    g.First().is_unique
                 )
-            );
-        }
-
-        return indexes;
+                {
+                    OtherFeatures = g.Select(r => r.other_features).FirstOrDefault(o => o is not null),
+                }),
+        ];
     }
 }

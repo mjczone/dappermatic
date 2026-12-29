@@ -99,7 +99,7 @@ public partial class SqliteMethods
                     // Only set IsUnique = true if the column is part of a SINGLE-COLUMN unique index
                     // Columns in composite unique indexes should remain nullable
                     column.IsUnique = table
-                        .Indexes.Where(i => i.IsUnique && i.Columns.Count == 1)
+                        .Indexes.Where(i => i is { IsUnique: true, Condition: null, Columns.Count: 1 })
                         .Any(i =>
                             i.Columns.Any(c =>
                                 c.ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase)
@@ -188,20 +188,23 @@ public partial class SqliteMethods
                                 m.name AS table_name,
                                 il.name AS index_name,
                                 il."unique" AS is_unique,
+                                ii.seqno AS key_number,
                                 ii.name AS column_name,
-                                ii.DESC AS is_descending
+                                ii.DESC AS is_descending,
+                                i.sql AS index_sql
                             FROM sqlite_schema AS m,
                                 pragma_index_list(m.name) AS il,
-                                pragma_index_xinfo(il.name) AS ii
+                                pragma_index_xinfo(il.name) AS ii,
+                                sqlite_schema AS i
                             WHERE m.type='table'
-                                and ii.key = 1
-                                and ii.name IS NOT NULL
+                                AND i.type = 'index' AND i.name = il.name
+                                AND ii.key = 1
                                 AND il.origin = 'c'
                                 {(
-                string.IsNullOrWhiteSpace(whereTableLike) ? string.Empty : " AND m.name LIKE @whereTableLike"
+                string.IsNullOrWhiteSpace(whereTableLike) ? null : " AND m.name LIKE @whereTableLike"
             )}
                                 {(
-                string.IsNullOrWhiteSpace(whereIndexLike) ? string.Empty : " AND il.name LIKE @whereIndexLike"
+                string.IsNullOrWhiteSpace(whereIndexLike) ? null : " AND il.name LIKE @whereIndexLike"
             )}
                             ORDER BY m.name, il.name, ii.seqno
             """;
@@ -210,39 +213,45 @@ public partial class SqliteMethods
             string table_name,
             string index_name,
             bool is_unique,
-            string column_name,
-            bool is_descending
+            int key_number,
+            string? column_name,
+            bool is_descending,
+            string index_sql
         )>(db, sql, new { whereTableLike, whereIndexLike }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
-        var indexes = new List<DmIndex>();
-
-        foreach (
-            var group in results.GroupBy(r => new
-            {
-                r.table_name,
-                r.index_name,
-                r.is_unique,
-            })
-        )
-        {
-            var index = new DmIndex
-            {
-                SchemaName = null,
-                TableName = group.Key.table_name,
-                IndexName = group.Key.index_name,
-                IsUnique = group.Key.is_unique,
-                Columns = group
-                    .Select(r => new DmOrderedColumn(
-                        r.column_name,
-                        r.is_descending ? DmColumnOrder.Descending : DmColumnOrder.Ascending
-                    ))
-                    .ToList(),
-            };
-            indexes.Add(index);
-        }
-
-        return indexes;
+        return
+        [
+            .. results
+                .GroupBy(r => (r.table_name, r.index_name))
+                .Select(g =>
+                {
+                    var definition = SqliteIndexDefinition.Parse(g.First().index_sql);
+                    return new DmIndex(
+                        null,
+                        g.Key.table_name,
+                        g.Key.index_name,
+                        [
+                            .. g.Select(r =>
+                            {
+                                var order = r.is_descending ? DmColumnOrder.Descending : DmColumnOrder.Ascending;
+                                return r.column_name is null
+                                    ? DmOrderedColumn.FromExpression(definition.Keys[r.key_number], order)
+                                    : new DmOrderedColumn(r.column_name, order);
+                            }),
+                        ],
+                        g.First().is_unique
+                    )
+                    {
+                        Condition = definition.Condition,
+                        OtherFeatures = g.Any(r =>
+                            r.column_name is not null && SqliteToken.Split(definition.Keys[r.key_number]).Count > 1
+                        )
+                            ? "collation"
+                            : null,
+                    };
+                }),
+        ];
     }
 
     /// <summary>

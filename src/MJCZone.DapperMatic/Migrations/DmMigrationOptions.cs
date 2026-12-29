@@ -67,6 +67,16 @@ public sealed class DmMigrationOptions
     public bool ApplyDrops { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the migrator replaces an index that differs from the one with the same name in
+    /// the model, for example because you added a condition to it. If the database refuses the new index, the old one stays.
+    /// </summary>
+    /// <remarks>
+    /// Building an index can take a while and block writes to a large table. When false, the difference is reported in
+    /// <see cref="Models.DmTableReconciliationResult.Drift"/>, and the old index stays.
+    /// </remarks>
+    public bool ReplaceIndexes { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a run that leaves any table blocked throws a
     /// <see cref="DmMigrationException"/> once its work is saved. When false, blocked tables are reported in the
     /// result and tried again on the next run.
@@ -99,6 +109,14 @@ public sealed class DmMigrationOptions
     /// <see cref="Models.DmTableReconciliationResult.IgnoredProviderElements"/> lists it.
     /// </summary>
     public bool LogIgnoredProviderElements { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether <see cref="Log"/> receives a message for each index that this database can have
+    /// only without a part of it, such as its condition on MySQL, or not at all. When false, only
+    /// <see cref="Models.DmTableReconciliationResult.ReducedIndexes"/> and
+    /// <see cref="Models.DmTableReconciliationResult.Blocked"/> list them.
+    /// </summary>
+    public bool LogUnsupportedIndexes { get; set; } = true;
 
     /// <summary>
     /// Copies the options for another schema's ledger.

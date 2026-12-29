@@ -138,7 +138,7 @@ public abstract class TableRebuildDatabaseMethodsTests(ITestOutputHelper output)
         var columns = (await db.GetTableAsync(null, table))!.Columns.Select(c => c.ColumnName).ToList();
         Assert.Equal("added", columns[^1]);
         Assert.Equal("price * 2", (await GetSchemaAsync(db))[0].Split("AS (")[1].Split(')')[0]);
-        Assert.Contains(await db.GetIndexesAsync(null, table), i => i.Columns.Single().ColumnName == "added");
+        Assert.Contains(await db.GetIndexesAsync(null, table), i => i.Columns is [{ ColumnName: "added" }]);
     }
 
     [Theory]

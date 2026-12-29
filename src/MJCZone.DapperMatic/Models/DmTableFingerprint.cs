@@ -143,6 +143,8 @@ public static class DmTableFingerprint
                         .Add("name", ix.IndexName)
                         .Add("unique", ix.IsUnique)
                         .Add("columns", ix.Columns)
+                        .AddWhenSet("included-columns", ix.IncludedColumns)
+                        .AddWhenSet("condition", ix.Condition)
                         .Add("previous", ix.PreviousNames)
                         .ToString()
             )
@@ -291,6 +293,9 @@ public static class DmTableFingerprint
         /// </summary>
         public Line AddWhenSet(string key, string? value) => value is null ? this : Add(key, value);
 
+        public Line AddWhenSet(string key, IReadOnlyCollection<string> values) =>
+            values.Count == 0 ? this : Add(key, values);
+
         public Line Add(string key, IReadOnlyCollection<string>? values)
         {
             _text.Append(' ').Append(key).Append("=[");
@@ -311,7 +316,12 @@ public static class DmTableFingerprint
         }
 
         public Line Add(string key, IReadOnlyCollection<DmOrderedColumn>? columns) =>
-            Add(key, columns?.Select(c => $"{c.ColumnName} {c.Order}").ToList());
+            Add(
+                key,
+                columns
+                    ?.Select(c => c.Expression is null ? $"{c.ColumnName} {c.Order}" : $"({c.Expression}) {c.Order}")
+                    .ToList()
+            );
 
         public Line AddExpression(string key, string? expression, bool hasFunction)
         {

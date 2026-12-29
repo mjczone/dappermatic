@@ -62,7 +62,7 @@ public abstract partial class DatabaseMethodsTests
         await db.ExecuteAsync("DROP TYPE dm_mood, dm_pair; DROP DOMAIN dm_email, dm_price");
     }
 
-    // An index part that is an expression has no column name, which made GetTableAsync fail.
+    // A key that is an expression has no column name, which made GetTableAsync fail.
     [Fact]
     protected virtual async Task A_table_with_an_index_on_an_expression_is_read_Async()
     {
@@ -92,7 +92,7 @@ public abstract partial class DatabaseMethodsTests
             ["a", "b"],
             table.Indexes.Single(i => i.IndexName == "ix_plain").Columns.Select(c => c.ColumnName)
         );
-        Assert.DoesNotContain(table.Indexes, i => i.IndexName == "ix_expression");
+        Assert.Equal("(b, (lower(`a`)))", table.Indexes.Single(i => i.IndexName == "ix_mixed").ToString());
         await db.DropTableIfExistsAsync(null, "dm_expression_index");
     }
 
