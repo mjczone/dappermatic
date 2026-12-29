@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -51,12 +52,14 @@ public partial class MySqlMethods
     /// <summary>
     /// Generates the SQL string for inline primary key column constraint.
     /// </summary>
+    /// <param name="table">The table.</param>
     /// <param name="column">The column definition.</param>
     /// <param name="constraintName">The constraint name.</param>
     /// <param name="columnType">The already-resolved SQL data type for the column.</param>
     /// <param name="useTableConstraint">Indicates whether to use table constraint.</param>
     /// <returns>The SQL string for inline primary key column constraint.</returns>
     protected override string SqlInlinePrimaryKeyColumnConstraint(
+        DmTable table,
         DmColumn column,
         string constraintName,
         string columnType,
@@ -263,7 +266,7 @@ public partial class MySqlMethods
         );
         clauses.AddRange(
             indexes.Select(i =>
-                $"ADD {(i.IsUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteStoredName(i.IndexName)} "
+                $"ADD {SqlIndexKind(i)} {QuoteStoredName(i.IndexName)} "
                 + SqlIndexDefinition(i.With([.. i.Columns.Select(RenameKey)], [], null))
             )
         );
@@ -501,7 +504,73 @@ public partial class MySqlMethods
     {
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)}"
             + $" DROP INDEX {QuoteName(index.IndexName)},"
-            + $" ADD {(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteName(index.IndexName)} {SqlIndexDefinition(index)}";
+            + $" ADD {SqlIndexKind(index)} {QuoteName(index.IndexName)} {SqlIndexDefinition(index)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement that puts an index in the place of another one, and gives it that name.
+    /// </summary>
+    /// <param name="index">The index to drop.</param>
+    /// <param name="replacementName">The current name of the index that takes its place.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlSwapIndexes(DmIndex index, string replacementName)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)}"
+            + $" DROP INDEX {QuoteName(index.IndexName)},"
+            + $" RENAME INDEX {QuoteName(replacementName)} TO {QuoteName(index.IndexName)}";
+    }
+
+    /// <inheritdoc/>
+    protected override string SqlCreateIndex(DmIndex index)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        return $"CREATE {SqlIndexKind(index)} {QuoteName(index.IndexName)}"
+            + $" ON {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)} {SqlIndexDefinition(index)}";
+    }
+
+    /// <summary>
+    /// Generates the words for the kind of an index, such as <c>FULLTEXT INDEX</c>.
+    /// </summary>
+    /// <param name="index">The index.</param>
+    /// <returns>The part of the statement.</returns>
+    protected virtual string SqlIndexKind(DmIndex index)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        return (index as DmMySqlIndex)?.IndexType switch
+        {
+            DmMySqlIndexType.FullText => "FULLTEXT INDEX",
+            DmMySqlIndexType.Spatial => "SPATIAL INDEX",
+            DmMySqlIndexType.Vector => "VECTOR INDEX",
+            _ => index.IsUnique ? "UNIQUE INDEX" : "INDEX",
+        };
+    }
+
+    /// <inheritdoc/>
+    protected override string SqlIndexDefinition(DmIndex index)
+    {
+        if (index is not DmMySqlIndex own)
+        {
+            return base.SqlIndexDefinition(index);
+        }
+
+        ValidateIndexExpressions(own);
+        ValidateIndexFeatures(own);
+
+        var keys = own.Columns.Select(
+            (column, i) =>
+                own.IndexType != DmMySqlIndexType.Default ? QuoteName(column.ColumnName)
+                : own.PrefixLengths.ElementAtOrDefault(i) is > 0 and var length
+                    ? string.Create(CultureInfo.InvariantCulture, $"{QuoteName(column.ColumnName)}({length})")
+                        + (column.Order == DmColumnOrder.Descending ? " DESC" : string.Empty)
+                : QuoteOrderedColumn(column)
+        );
+
+        // MySQL and MariaDB have different words for an invisible index. Each reads only the comment that is for it.
+        return $"({string.Join(", ", keys)})"
+            + string.Concat(own.Options.Select(o => $" {o.Trim()}"))
+            + (string.IsNullOrWhiteSpace(own.Parser) ? string.Empty : $" WITH PARSER {own.Parser.Trim()}")
+            + (own.IsInvisible ? " /*!80000 INVISIBLE */ /*M!100600 IGNORED */" : string.Empty);
     }
 
     /// <summary>

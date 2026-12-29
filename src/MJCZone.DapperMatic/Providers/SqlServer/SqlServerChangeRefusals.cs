@@ -51,11 +51,14 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
             .Concat(table.ForeignKeyConstraints.SelectMany(fk => fk.SourceColumns))
             .Select(c => c.ColumnName)
             .ToHashSet(names);
+        // A clustered columnstore index has every column
+        var hasEveryColumn = table.Indexes.Exists(ix => ix is DmSqlServerIndex { IsClustered: true, IsColumnstore: true });
         _inIndex = table
             .Indexes.SelectMany(ix => ix.Columns)
             .Concat(table.UniqueConstraints.SelectMany(uc => uc.Columns))
             .Select(c => c.ColumnName)
             .Concat(table.Indexes.SelectMany(ix => ix.IncludedColumns))
+            .Concat(hasEveryColumn ? table.Columns.Select(c => c.ColumnName) : [])
             .ToHashSet(names);
         _types = table.Columns.ToDictionary(
             c => c.ColumnName,

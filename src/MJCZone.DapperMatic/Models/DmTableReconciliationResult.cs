@@ -71,6 +71,11 @@ public sealed class DmTableReconciliationResult
     public IReadOnlyList<DmProviderElement> IgnoredProviderElements { get; init; } = [];
 
     /// <summary>
+    /// Gets the indexes of the model that this database ignores, because they are only for another one.
+    /// </summary>
+    public IReadOnlyList<DmIndex> IgnoredIndexes { get; init; } = [];
+
+    /// <summary>
     /// Gets the elements that could not be created, altered, renamed or dropped, each with the reason.
     /// </summary>
     /// <remarks>
@@ -138,6 +143,7 @@ public sealed class DmTableReconciliationResult
             Dropped = Dropped,
             ReplacedIndexes = ReplacedIndexes,
             ReducedIndexes = ReducedIndexes,
+            IgnoredIndexes = IgnoredIndexes,
             Blocked = Blocked,
             Drift = [.. Drift, .. elements.Drift],
             IgnoredProviderElements = elements.Ignored,

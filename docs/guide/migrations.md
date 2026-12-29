@@ -159,8 +159,9 @@ If the old version must keep working during the deployment, do not use `Previous
 Change the index in your model, for example by adding a column or a condition, and keep its name. On the next run, the migrator replaces the index in the database.
 
 - **If the database refuses the new index, the old one stays.** The migrator lists the reason in `Blocked`, and the table becomes `Pending`. For example, a unique index is refused if two rows have the same value.
-- **The database builds the new index during the run.** On a large table, this can take a while and block writes.
-- **The migrator does not replace an index that a model cannot describe**, such as a GIN index on PostgreSQL or a columnstore index on SQL Server. It reports the difference as drift.
+- **The database builds the new index during the run.** On a large table, this can take a while and block writes. On PostgreSQL, you can [build a new index beforehand without blocking writes](./extension-methods/index-methods#building-an-index-without-blocking-writes).
+- **The migrator does not replace an index that a model cannot describe**, such as an XML index on SQL Server. It reports the difference as drift.
+- **It does not replace a special index with an ordinary one.** For example, if PostgreSQL has a GIN index and the model has a `[DmIndex]` with the same name, the migrator reports drift. To manage such an index with your model, use the [attribute for that database](./data-annotations#indexes-for-one-database).
 - **It does not replace a unique index that a foreign key in another table needs**, if the foreign key could not use the new one. PostgreSQL and SQL Server refuse every change to such an index. Drop the foreign key first, and create it again afterwards.
 - **It also replaces an index that someone changed in the database.** When the migrator checks a table, it compares each index with the model. If you added a condition or included columns by hand, add them to the model too.
 
@@ -572,7 +573,7 @@ A tenant's table can have a foreign key to a shared table. You do not need to na
 | `ThrowOnBlocked` | `false` | Throw an exception if any table is `Pending` after the run. |
 | `AppliedBy` | `null` | A name to save with each updated table, such as the machine name. |
 | `Log` | `null` | A callback that receives a message for each step. |
-| `LogIgnoredProviderElements` | `true` | Name the attributes for other databases in the log messages. |
+| `LogIgnoredProviderElements` | `true` | Name the attributes and indexes for other databases in the log messages. |
 | `SchemaName` | The database's default schema | The schema that contains the ledger. |
 | `TableStateTableName` | `dm_table_state` | The name of the ledger table. |
 | `CreateLedgerIfMissing` | `true` | Create the ledger if it does not exist. If `false`, a missing ledger is an error. |

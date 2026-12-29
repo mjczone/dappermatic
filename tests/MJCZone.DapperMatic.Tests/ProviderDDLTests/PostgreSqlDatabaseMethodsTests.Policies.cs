@@ -787,7 +787,7 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         await pg.CreateSessionValueFunctionIfNotExistsAsync("rls", "current_user_id", "app.user_id", typeof(Guid));
         await pg.CreateSessionValueFunctionIfNotExistsAsync("rls", "current_org_ids", "app.organization_ids", typeof(Guid[]));
         await db.ExecuteAsync("SELECT set_config('app.organization_ids', @ids, false)", new { ids = $"{Org1},{Org2}" });
-        Assert.Equal([Org1, Org2], await db.ExecuteScalarAsync<Guid[]>("SELECT rls.current_org_ids()"));
+        Assert.Equal([Org1, Org2], (await db.ExecuteScalarAsync<Guid[]>("SELECT rls.current_org_ids()"))!);
         return db;
     }
 

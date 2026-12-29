@@ -189,4 +189,74 @@ public class DmTable
         copy.Indexes = indexes;
         return copy;
     }
+
+    /// <summary>
+    /// Gets the model with only the indexes that a database creates: those for that database, and those for every database
+    /// that they do not take the place of.
+    /// </summary>
+    /// <param name="providerType">The database.</param>
+    /// <returns>The model itself when all of its indexes are for every database; otherwise, a copy.</returns>
+    internal DmTable ForProvider(DbProviderType providerType)
+    {
+        if (Indexes.TrueForAll(i => i.ProviderType is null))
+        {
+            return this;
+        }
+
+        var own = Indexes.FindAll(i => i.ProviderType == providerType);
+        var names = own.Select(i => i.IndexName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var replaced = Indexes.FindAll(i => i.ProviderType is null && names.Contains(i.IndexName));
+        var copy = WithIndexes(
+            Indexes.FindAll(i =>
+                i.ProviderType == providerType || (i.ProviderType is null && !names.Contains(i.IndexName))
+            )
+        );
+
+        // An index on one column also marks the column, and with that mark the column would bring the replaced index along
+        copy.Columns =
+        [
+            .. Columns.Select(column =>
+            {
+                bool IsOn(DmIndex index) =>
+                    index.Columns.Count == 1
+                    && index.Columns[0].ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase);
+
+                if (!replaced.Exists(IsOn) || copy.Indexes.Exists(i => i.ProviderType is null && IsOn(i)))
+                {
+                    return column;
+                }
+
+                var unmarked = column.Copy();
+                unmarked.IsIndexed = false;
+                if (
+                    replaced.Exists(i => i is { IsUnique: true, Condition: null } && IsOn(i))
+                    && !UniqueConstraints.Exists(uc =>
+                        uc.Columns.Count == 1
+                        && uc.Columns[0].ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase)
+                    )
+                )
+                {
+                    unmarked.IsUnique = false;
+                }
+
+                return unmarked;
+            }),
+        ];
+        return copy;
+    }
+
+    /// <summary>
+    /// Gets the indexes that a database ignores, because they are only for another one.
+    /// </summary>
+    /// <param name="providerType">The database.</param>
+    /// <returns>The indexes. One that the database has under the same name for every database is not among them.</returns>
+    internal List<DmIndex> GetIndexesForOthers(DbProviderType providerType)
+    {
+        var created = ForProvider(providerType).Indexes;
+        return Indexes.FindAll(i =>
+            i.ProviderType is not null
+            && i.ProviderType != providerType
+            && !created.Exists(c => c.IndexName.Equals(i.IndexName, StringComparison.OrdinalIgnoreCase))
+        );
+    }
 }

@@ -11,6 +11,11 @@ Index methods provide comprehensive functionality for managing database indexes 
   - [CreateIndexIfNotExistsAsync (Model)](#createindexifnotexistsasync-dmindex) - Create from DmIndex model
   - [CreateIndexIfNotExistsAsync (Parameters)](#createindexifnotexistsasync-parameters) - Create with individual parameters
 - [Expressions, conditions and included columns](#expressions-conditions-and-included-columns)
+- [Indexes for one database](#indexes-for-one-database)
+  - [PostgreSQL indexes](#postgresql-indexes)
+  - [SQL Server indexes](#sql-server-indexes)
+  - [MySQL and MariaDB indexes](#mysql-and-mariadb-indexes)
+  - [SQLite indexes](#sqlite-indexes)
 - [Index Discovery](#index-discovery)
   - [GetIndexNamesAsync](#getindexnamesasync) - Get list of index names with filtering
   - [GetIndexNamesOnColumnAsync](#getindexnamesoncolumnasync) - Get index names that include specific column
@@ -125,7 +130,7 @@ else
 ```
 
 **Parameters:**
-- `index` - DmIndex model defining the index structure (includes SchemaName and TableName)
+- `index` - DmIndex model defining the index structure (includes SchemaName and TableName), or an [index for one database](#indexes-for-one-database)
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
@@ -262,6 +267,110 @@ If the database does not support a part of an index, DapperMatic does this:
 To find out in your code, call `SupportsIndexExpressionsAsync`, `SupportsIndexConditionsAsync`, `SupportsIncludedColumnsAsync` or `SupportsDescendingIndexesAsync`. The [migrator](../migrations#indexes-that-a-database-does-not-support) writes a message to its log.
 
 SQL Server accepts only simple conditions: comparisons, `IN` and `IS NULL`, joined with `AND`.
+
+## Indexes for one database
+
+Each database has a model for what only that database supports. It is a `DmIndex` with more properties, so every method on this page accepts it. The methods that read indexes and tables return it for each index that uses one of these properties. For the others, they return a `DmIndex`.
+
+On a model class, use the [attribute](../data-annotations#indexes-for-one-database) with the same name and properties.
+
+If you pass an index for another database, the methods do not create it, and return `false`.
+
+### PostgreSQL indexes
+
+```csharp
+await connection.CreateIndexIfNotExistsAsync(
+    new DmPostgreSqlIndex("app", "documents", "ix_documents_data", [new DmOrderedColumn("data")], method: "gin")
+    {
+        OperatorClasses = ["jsonb_path_ops"],
+        Options = ["fastupdate=off"],
+    });
+```
+
+| Property | What it does | Example |
+|----------|--------------|---------|
+| `Method` | The kind of index: `btree` (the default), `hash`, `gin`, `gist`, `spgist`, `brin`, or one that an extension adds | `"gin"` |
+| `OperatorClasses` | The operator class of each key. It decides which operators can use the index. | `["jsonb_path_ops"]` |
+| `Collations` | The collation of each key | `["C"]` |
+| `NullsOrders` | Whether the nulls of each key come first or last | `[DmPostgreSqlNullsOrder.Last]` |
+| `NullsNotDistinct` | Whether a unique index accepts only one row with a null | `true` |
+| `Options` | The storage options of the index | `["fillfactor=70"]` |
+
+`OperatorClasses`, `Collations` and `NullsOrders` follow the order of the keys. For a key that needs the default, use an empty text, or `DmPostgreSqlNullsOrder.Default`. You can leave out the keys at the end.
+
+`NullsNotDistinct` needs PostgreSQL 15. On an earlier version, DapperMatic does not create the index, because it would accept rows that your model does not allow.
+
+An operator class can come from an extension. For example, `gin_trgm_ops` needs `pg_trgm`. Create the extension first, for example in a [migration hook](../migrations#dropping-and-creating-a-view-around-a-run).
+
+#### Building an index without blocking writes
+
+While PostgreSQL builds an index, nobody can write to the table. On a large table, pass `isConcurrent: true` to the method on `connection.PostgreSql()`:
+
+```csharp
+await connection.PostgreSql().CreateIndexIfNotExistsAsync(index, isConcurrent: true);
+
+// Or take the schema and table from a model class
+await connection.PostgreSql().CreateIndexIfNotExistsAsync<Document>(index, isConcurrent: true);
+```
+
+- **The build takes longer**, because PostgreSQL reads the table twice.
+- **You cannot use it in a transaction.** If you pass a transaction, the method throws an exception. The migrator runs in a transaction, so it always builds indexes in the ordinary way. To avoid that for a large table, create the index with this method before you run the migrator. If it is the same as in your model, the migrator leaves it as it is.
+- **If the build fails, the table has no new index.** PostgreSQL leaves an incomplete index behind. DapperMatic drops it and throws the exception. If your application stops during the build, call the method again: it drops the incomplete index and starts over.
+
+### SQL Server indexes
+
+```csharp
+await connection.CreateIndexIfNotExistsAsync(
+    new DmSqlServerIndex("app", "orders", "ix_orders_date", [new DmOrderedColumn("order_date")])
+    {
+        FillFactor = 80,
+        Compression = DmSqlServerCompression.Page,
+    });
+```
+
+| Property | What it does |
+|----------|--------------|
+| `IsClustered` | Stores the table itself in the order of the index |
+| `IsColumnstore` | Stores the data by column instead of by row, for reports that read many rows |
+| `FillFactor` | How full the pages of the index are, in percent |
+| `Compression` | `Row` or `Page`, or `ColumnstoreArchive` for a columnstore index |
+| `IgnoreDuplicateKeys` | For a unique index: leaves out a new row that exists already, instead of refusing the whole statement |
+
+- **A table can have only one clustered index.** SQL Server makes the primary key clustered. If your model has a clustered index, DapperMatic creates the table with a nonclustered primary key. On an existing table, the reconciliation lists the index in `Blocked`. Change the primary key first.
+- **A clustered columnstore index has every column**, so you do not name any. If you do, they are the order of the data, which needs SQL Server 2022. On an earlier version, DapperMatic creates the index without the order.
+
+### MySQL and MariaDB indexes
+
+```csharp
+await connection.CreateIndexIfNotExistsAsync(
+    new DmMySqlIndex(null, "articles", "ix_articles_text",
+        [new DmOrderedColumn("title"), new DmOrderedColumn("body")],
+        indexType: DmMySqlIndexType.FullText));
+```
+
+| Property | What it does |
+|----------|--------------|
+| `IndexType` | `FullText`, `Spatial` or `Vector` |
+| `PrefixLengths` | How many characters of each key are in the index. A `text` column needs this. 0 means all of them. |
+| `IsInvisible` | Queries ignore the index. Use this to find out whether you can drop it. |
+| `Parser` | The parser of a full-text index, such as `ngram` |
+| `Options` | The options of a vector index, such as `["m=8", "distance=cosine"]` |
+
+- **A vector index needs MariaDB 11.7.** On an earlier version and on MySQL, DapperMatic does not create it.
+- **An invisible index needs MySQL 8.0 or MariaDB 10.6.** On an earlier version, DapperMatic creates an ordinary index.
+- **The column of a spatial or vector index must not accept nulls.**
+
+### SQLite indexes
+
+`Collations` sets the collation of each key. This index ignores the difference between uppercase and lowercase letters:
+
+```csharp
+await connection.CreateIndexIfNotExistsAsync(
+    new DmSqliteIndex(null, "users", "ux_users_email", [new DmOrderedColumn("email")], isUnique: true)
+    {
+        Collations = ["NOCASE"],
+    });
+```
 
 ## Index Discovery
 
@@ -952,4 +1061,4 @@ public async Task CreateStandardIndexSetAsync(IDbConnection connection, string s
 }
 ```
 
-Index methods provide essential performance optimization capabilities for your database, enabling you to create efficient data access patterns and significantly improve query performance across all supported database providers.
+Index methods provide essential performance optimization capabilities for your database, enabling you to create efficient data access patterns and significantly improve query performance across all supported database providers.

@@ -426,6 +426,7 @@ public static partial class DbConnectionExtensions
                 Drift = plan.Drift,
                 Blocked = plan.Blocked,
                 ReducedIndexes = plan.ReducedIndexes,
+                IgnoredIndexes = plan.IgnoredIndexes,
             };
             return providerElementsFollow || table.ProviderElements.Count == 0
                 ? creation
@@ -476,7 +477,7 @@ public static partial class DbConnectionExtensions
         var (indexReplacements, drift) = (plan.IndexReplacements, plan.Drift);
         if (
             renamed.Exists(r => r.ElementType == DmSchemaElementType.Column)
-            && table.Indexes.Exists(ix => ix.HasExpressions)
+            && table.Indexes.Exists(ix => ix.HasRewrittenText)
         )
         {
             var again = await db.PlanTableAsync(
@@ -537,7 +538,11 @@ public static partial class DbConnectionExtensions
 
         foreach (var column in plan.MissingColumns)
         {
-            var columnToAdd = WithoutSeparatelyPlannedConstraints(column, table, plan);
+            var columnToAdd = WithoutSeparatelyPlannedConstraints(
+                column,
+                table.ForProvider(methods.ProviderType),
+                plan
+            );
 
             var added = await CreateAsync(
                     new DmSchemaAddition(DmSchemaElementType.Column, column.ColumnName),
@@ -735,6 +740,7 @@ public static partial class DbConnectionExtensions
             Dropped = dropped,
             ReplacedIndexes = replaced,
             ReducedIndexes = plan.ReducedIndexes,
+            IgnoredIndexes = plan.IgnoredIndexes,
             Drift = drift,
             Blocked = blocked,
             IgnoredProviderElements = plan.IgnoredProviderElements,
@@ -858,6 +864,7 @@ public static partial class DbConnectionExtensions
                 TableMissing = true,
                 Elements = elements,
                 ReducedIndexes = reducedIndexes,
+                IgnoredIndexes = table.GetIndexesForOthers(Database(db).ProviderType),
                 Blocked = unsupportedIndexes,
                 IgnoredProviderElements =
                 [
@@ -977,6 +984,7 @@ public static partial class DbConnectionExtensions
             changedIndexes,
             keysInUse,
             reducedIndexes,
+            elements.HasFlag(DmReconcileElements.Indexes) ? table.GetIndexesForOthers(Database(db).ProviderType) : [],
             replaceIndexes
         );
 
@@ -1178,7 +1186,8 @@ public static partial class DbConnectionExtensions
 
         // The index that comes with a column is a plain one, which cannot take the place of these
         plannedIndex ??= table.Indexes.Find(ix =>
-            IsOnlyThisColumn(ix.Columns) && (ix.Condition is not null || ix.IncludedColumns.Count > 0)
+            IsOnlyThisColumn(ix.Columns)
+            && (ix.Condition is not null || ix.IncludedColumns.Count > 0 || ix.ProviderType is not null)
         );
 
         if (plannedIndex is null && !uniqueIsPlanned && !foreignKeyIsPlanned && !checkIsPlanned && !defaultIsPlanned)

@@ -254,7 +254,7 @@ public abstract partial class DatabaseMethodsTests
         model = IxTable(IxExpression());
         model.DroppedColumns = ["is_active"];
         var dropped = await db.ReconcileTableAsync(model, applyDrops: true, replaceIndexes: true);
-        Assert.Empty(dropped.Blocked.Where(b => !b.Unsupported));
+        Assert.DoesNotContain(dropped.Blocked, b => !b.Unsupported);
         Assert.False(await db.DoesColumnExistAsync(null, "ix_users", "is_active"));
         Assert.Equal(
             !await db.SupportsIndexConditionsAsync(),
@@ -317,7 +317,7 @@ public abstract partial class DatabaseMethodsTests
     }
 
     [Fact]
-    protected virtual async Task An_index_that_a_model_cannot_describe_is_not_replaced_Async()
+    protected virtual async Task A_special_index_is_not_replaced_by_an_ordinary_one_Async()
     {
         using var db = await OpenConnectionAsync();
         await db.DropTableIfExistsAsync(null, "ix_users");
@@ -326,7 +326,7 @@ public abstract partial class DatabaseMethodsTests
             db.GetDbProviderType() switch
             {
                 DbProviderType.PostgreSql => "CREATE INDEX ix_users_x ON ix_users USING hash (email)",
-                DbProviderType.SqlServer => "CREATE CLUSTERED INDEX ix_users_x ON ix_users (email)",
+                DbProviderType.SqlServer => "CREATE INDEX ix_users_x ON ix_users (email) WITH (FILLFACTOR = 60)",
                 DbProviderType.MySql => "CREATE INDEX ix_users_x ON ix_users (email(10))",
                 _ => "CREATE INDEX ix_users_x ON ix_users (email COLLATE NOCASE)",
             }
@@ -336,14 +336,15 @@ public abstract partial class DatabaseMethodsTests
             IxTable(new DmIndex("ix_users_x", [new("email")])),
             replaceIndexes: true
         );
-        Assert.Empty(same.Drift);
+        // A model can say that it wants such an index, and this one does not
+        Assert.Single(same.Drift);
         Assert.False(same.Changed);
 
         var other = await db.ReconcileTableAsync(
             IxTable(new DmIndex("ix_users_x", [new("status")])),
             replaceIndexes: true
         );
-        Assert.Contains("cannot describe", Assert.Single(other.Drift).Description);
+        Assert.Contains("Declare the index for", Assert.Single(other.Drift).Description);
         Assert.False(other.Changed);
     }
 

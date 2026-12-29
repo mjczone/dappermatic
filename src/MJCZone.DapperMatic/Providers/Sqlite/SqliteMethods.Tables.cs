@@ -227,7 +227,9 @@ public partial class SqliteMethods
                 .Select(g =>
                 {
                     var definition = SqliteIndexDefinition.Parse(g.First().index_sql);
-                    return new DmIndex(
+                    var collations = g.Select(r => r.column_name is null ? null : definition.GetCollation(r.key_number))
+                        .ToList();
+                    var index = new DmSqliteIndex(
                         null,
                         g.Key.table_name,
                         g.Key.index_name,
@@ -244,12 +246,11 @@ public partial class SqliteMethods
                     )
                     {
                         Condition = definition.Condition,
-                        OtherFeatures = g.Any(r =>
-                            r.column_name is not null && SqliteToken.Split(definition.Keys[r.key_number]).Count > 1
-                        )
-                            ? "collation"
-                            : null,
+                        Collations = collations.TrueForAll(c => c is null) ? [] : collations,
                     };
+
+                    // An index that every database can have is not one for SQLite only
+                    return index.GetFeatures().Any() ? index : index.ToShared();
                 }),
         ];
     }

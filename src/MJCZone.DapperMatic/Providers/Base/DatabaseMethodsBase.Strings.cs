@@ -189,6 +189,7 @@ public abstract partial class DatabaseMethodsBase
                 ? tpkc!.ConstraintName
                 : DbProviderUtils.GeneratePrimaryKeyConstraintName(tableName, columnName);
             var pkInlineSql = SqlInlinePrimaryKeyColumnConstraint(
+                existingTable,
                 column,
                 pkConstraintName,
                 columnType,
@@ -510,8 +511,16 @@ public abstract partial class DatabaseMethodsBase
     }
 
     /// <summary>
+    /// Generates the words that make a constraint a primary key.
+    /// </summary>
+    /// <param name="table">The table, with its indexes.</param>
+    /// <returns>The part of the statement.</returns>
+    protected virtual string SqlPrimaryKey(DmTable table) => "PRIMARY KEY";
+
+    /// <summary>
     /// Generates a string representing a PRIMARY KEY constraint clause for a specific column in SQL inline statements.
     /// </summary>
+    /// <param name="table">The table.</param>
     /// <param name="column">The DmColumn object containing the column details.</param>
     /// <param name="constraintName">The desired name for the PRIMARY KEY constraint. If null, a default name will be generated.</param>
     /// <param name="columnType">The already-resolved SQL data type for the column.</param>
@@ -521,6 +530,7 @@ public abstract partial class DatabaseMethodsBase
     /// </param>
     /// <returns>A string representing the PRIMARY KEY constraint clause for use in SQL inline statements.</returns>
     protected virtual string SqlInlinePrimaryKeyColumnConstraint(
+        DmTable table,
         DmColumn column,
         string constraintName,
         string columnType,
@@ -528,7 +538,7 @@ public abstract partial class DatabaseMethodsBase
     )
     {
         useTableConstraint = false;
-        return $"CONSTRAINT {QuoteName(constraintName)} PRIMARY KEY {(column.IsAutoIncrement ? SqlInlinePrimaryKeyAutoIncrementColumnConstraint(column, columnType) : string.Empty)}".Trim();
+        return $"CONSTRAINT {QuoteName(constraintName)} {SqlPrimaryKey(table)} {(column.IsAutoIncrement ? SqlInlinePrimaryKeyAutoIncrementColumnConstraint(column, columnType) : string.Empty)}".Trim();
     }
 
     /// <summary>
@@ -645,7 +655,7 @@ public abstract partial class DatabaseMethodsBase
             ? primaryKeyConstraint.ConstraintName
             : DbProviderUtils.GeneratePrimaryKeyConstraintName(table.TableName, pkColumnNames.ToArray());
         var pkColumnsCsv = string.Join(", ", pkColumnNames.Select(QuoteName));
-        return $"CONSTRAINT {QuoteName(pkConstrainName)} PRIMARY KEY ({pkColumnsCsv})";
+        return $"CONSTRAINT {QuoteName(pkConstrainName)} {SqlPrimaryKey(table)} ({pkColumnsCsv})";
     }
 
     /// <summary>

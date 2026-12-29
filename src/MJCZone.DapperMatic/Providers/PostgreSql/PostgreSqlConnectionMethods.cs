@@ -24,6 +24,73 @@ public sealed class PostgreSqlConnectionMethods
     }
 
     /// <summary>
+    /// Creates an index if it does not exist, and can build it while other connections keep writing to the table.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="index">The index: a <see cref="DmPostgreSqlIndex"/>, or a <see cref="DmIndex"/>.</param>
+    /// <param name="isConcurrent">
+    /// Whether to build the index with <c>CONCURRENTLY</c>. That takes longer, but does not block writes. PostgreSQL refuses it in a
+    /// transaction. When the build fails, DapperMatic drops the incomplete index that PostgreSQL leaves.
+    /// </param>
+    /// <param name="tx">The database transaction, which must be null when <paramref name="isConcurrent"/> is true.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the index was created; otherwise, <c>false</c>.</returns>
+    /// <remarks>The index is created on the table of the type, whatever table it names itself.</remarks>
+    public Task<bool> CreateIndexIfNotExistsAsync<T>(
+        DmIndex index,
+        bool isConcurrent = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => CreateIndexIfNotExistsAsync(typeof(T), index, isConcurrent, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates an index if it does not exist, and can build it while other connections keep writing to the table.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="index">The index: a <see cref="DmPostgreSqlIndex"/>, or a <see cref="DmIndex"/>.</param>
+    /// <param name="isConcurrent">
+    /// Whether to build the index with <c>CONCURRENTLY</c>. That takes longer, but does not block writes. PostgreSQL refuses it in a
+    /// transaction. When the build fails, DapperMatic drops the incomplete index that PostgreSQL leaves.
+    /// </param>
+    /// <param name="tx">The database transaction, which must be null when <paramref name="isConcurrent"/> is true.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the index was created; otherwise, <c>false</c>.</returns>
+    /// <remarks>The index is created on the table of the type, whatever table it names itself.</remarks>
+    public Task<bool> CreateIndexIfNotExistsAsync(
+        Type type,
+        DmIndex index,
+        bool isConcurrent = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        var copy = index.With(index.Columns, index.IncludedColumns, index.Condition);
+        copy.SchemaName = schemaName;
+        copy.TableName = tableName;
+        return CreateIndexIfNotExistsAsync(copy, isConcurrent, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates an index if it does not exist, and can build it while other connections keep writing to the table.
+    /// </summary>
+    /// <param name="index">The index: a <see cref="DmPostgreSqlIndex"/>, or a <see cref="DmIndex"/>.</param>
+    /// <param name="isConcurrent">
+    /// Whether to build the index with <c>CONCURRENTLY</c>. That takes longer, but does not block writes. PostgreSQL refuses it in a
+    /// transaction. When the build fails, DapperMatic drops the incomplete index that PostgreSQL leaves.
+    /// </param>
+    /// <param name="tx">The database transaction, which must be null when <paramref name="isConcurrent"/> is true.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the index was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateIndexIfNotExistsAsync(
+        DmIndex index,
+        bool isConcurrent = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateIndexIfNotExistsAsync(_db, index, isConcurrent, tx, cancellationToken);
+
+    /// <summary>
     /// Checks whether a table has a policy.
     /// </summary>
     /// <typeparam name="T">The type representing the table.</typeparam>

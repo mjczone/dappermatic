@@ -19,11 +19,66 @@ public class DmTableFingerprintTests
     private static readonly (Func<Type, PropertyInfo, bool> Applies, string Reason)[] NotFacets =
     [
         ((_, p) => p.Name == "ConstraintType", "derived from the constraint's class; each kind has its own line"),
+        ((_, p) => p.Name == "ProviderType", "derived from the index's class; see the test for those classes"),
         (
             (t, p) => t != typeof(DmTable) && p.Name is "SchemaName" or "TableName",
             "a child repeats its table's schema and name, and creating the table overwrites them with normalized ones"
         ),
     ];
+
+    /// <summary>
+    /// The migrator notices a change only when the feature is in <see cref="DmIndex.GetFeatures"/>. A property added to an
+    /// index for one database fails here until it is.
+    /// </summary>
+    [Fact]
+    public void Every_feature_of_an_index_for_one_database_changes_the_fingerprint()
+    {
+        var changes = new Dictionary<string, object>
+        {
+            [nameof(DmPostgreSqlIndex.Method)] = "gin",
+            [nameof(DmPostgreSqlIndex.OperatorClasses)] = new List<string?> { "text_ops" },
+            [nameof(DmPostgreSqlIndex.Collations)] = new List<string?> { "C" },
+            [nameof(DmPostgreSqlIndex.NullsOrders)] = new List<DmPostgreSqlNullsOrder> { DmPostgreSqlNullsOrder.First },
+            [nameof(DmPostgreSqlIndex.NullsNotDistinct)] = true,
+            [nameof(DmPostgreSqlIndex.Options)] = new List<string> { "fillfactor=70" },
+            [nameof(DmMySqlIndex.IndexType)] = DmMySqlIndexType.FullText,
+            [nameof(DmMySqlIndex.PrefixLengths)] = new List<int> { 10 },
+            [nameof(DmMySqlIndex.IsInvisible)] = true,
+            [nameof(DmMySqlIndex.Parser)] = "ngram",
+            [nameof(DmSqlServerIndex.IsClustered)] = true,
+            [nameof(DmSqlServerIndex.IsColumnstore)] = true,
+            [nameof(DmSqlServerIndex.FillFactor)] = 70,
+            [nameof(DmSqlServerIndex.Compression)] = DmSqlServerCompression.Page,
+            [nameof(DmSqlServerIndex.IgnoreDuplicateKeys)] = true,
+        };
+
+        string Fingerprint(DmIndex index) =>
+            DmTableFingerprint.Compute(
+                new DmTable(null, "t", [new DmColumn("name", typeof(string))], indexes: [index])
+            );
+
+        var types = typeof(DmIndex).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(DmIndex))).ToList();
+        Assert.NotEmpty(types);
+        foreach (var type in types)
+        {
+            DmIndex Create()
+            {
+                var index = (DmIndex)Activator.CreateInstance(type)!;
+                (index.IndexName, index.Columns) = ("ix", [new("name")]);
+                return index;
+            }
+
+            var plain = Fingerprint(Create());
+            Assert.NotEqual(plain, Fingerprint(new DmIndex("ix", [new("name")])));
+            foreach (var property in type.GetProperties().Where(p => p.DeclaringType == type && p.CanWrite))
+            {
+                Assert.True(changes.TryGetValue(property.Name, out var value), $"No change for {type.Name}.{property.Name}");
+                var changed = Create();
+                property.SetValue(changed, value);
+                Assert.NotEqual(plain, Fingerprint(changed));
+            }
+        }
+    }
 
     /// <summary>
     /// Mutates every public property of every model type in turn -- every column facet, every constraint and

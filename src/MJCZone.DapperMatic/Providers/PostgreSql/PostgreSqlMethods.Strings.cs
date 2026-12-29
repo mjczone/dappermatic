@@ -296,26 +296,26 @@ public partial class PostgreSqlMethods
                                 END AS expression,
                                 COALESCE(i.indoption[c.ordinality::int - 1], 0) & 1 = 1 AS is_descending,
                                 pg_get_expr(i.indpred, i.indrelid) AS condition,
-                                -- what DmIndex cannot describe
+                                am.amname AS method,
+                                CASE WHEN c.ordinality <= i.indnkeyatts AND (NOT o.opcdefault OR ia.attoptions IS NOT NULL) THEN
+                                    CASE WHEN pg_opclass_is_visible(o.oid) THEN '' ELSE o.opcnamespace::regnamespace::text || '.' END
+                                        || o.opcname || COALESCE('(' || array_to_string(ia.attoptions, ', ') || ')', '')
+                                END AS operator_class,
+                                CASE WHEN coll.oid IS NOT NULL AND pg_collation_is_visible(coll.oid) THEN coll.collname END AS collation,
+                                CASE
+                                    WHEN NOT pg_indexam_has_property(am.oid, 'can_order') THEN NULL
+                                    WHEN i.indoption[c.ordinality::int - 1] = 1 THEN 'last'
+                                    WHEN i.indoption[c.ordinality::int - 1] = 2 THEN 'first'
+                                END AS nulls_order,
+                                -- PostgreSQL 15 and later
+                                COALESCE((to_jsonb(i) ->> 'indnullsnotdistinct')::boolean, false) AS nulls_not_distinct,
+                                array_to_string(indexes.reloptions, ', ') AS options,
+                                -- what DmPostgreSqlIndex cannot describe
                                 NULLIF(concat_ws(', ',
-                                    CASE WHEN am.amname <> 'btree' THEN am.amname END,
-                                    CASE WHEN EXISTS (
-                                        SELECT 1 FROM unnest(i.indclass) AS k (opclass)
-                                            JOIN pg_opclass AS o ON o.oid = k.opclass
-                                        WHERE NOT o.opcdefault
-                                    ) THEN 'operator class' END,
-                                    CASE WHEN EXISTS (
-                                        SELECT 1 FROM unnest(i.indoption) AS k (option)
-                                        WHERE am.amname = 'btree' AND k.option IN (1, 2)
-                                    ) THEN 'order of nulls' END,
-                                    CASE WHEN EXISTS (
-                                        SELECT 1 FROM unnest(i.indkey::int2[], i.indcollation::oid[]) AS k (colnum, coll)
-                                            JOIN pg_attribute AS ka ON ka.attrelid = i.indrelid AND ka.attnum = k.colnum
-                                        WHERE k.coll <> 0 AND k.coll <> ka.attcollation
-                                    ) THEN 'collation' END,
-                                    -- PostgreSQL 15 and later
-                                    CASE WHEN (to_jsonb(i) ->> 'indnullsnotdistinct')::boolean THEN 'nulls not distinct' END,
-                                    array_to_string(indexes.reloptions, ', ')
+                                    CASE WHEN indexes.reltablespace <> 0 THEN 'tablespace' END,
+                                    CASE WHEN NOT i.indisvalid AND indexes.relkind = 'i' THEN 'not valid, because it was not built completely' END,
+                                    CASE WHEN bool_or(coll.oid IS NOT NULL AND NOT pg_collation_is_visible(coll.oid))
+                                        OVER (PARTITION BY i.indexrelid) THEN 'collation of another schema' END
                                 ), '') AS other_features
                             FROM
                                 pg_index AS i
@@ -325,6 +325,11 @@ public partial class PostgreSqlMethods
                                 JOIN pg_am AS am ON am.oid = indexes.relam
                                 CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS c (colnum, ordinality)
                                 LEFT JOIN pg_attribute AS a ON a.attrelid = tables.oid AND a.attnum = c.colnum
+                                LEFT JOIN pg_attribute AS ia ON ia.attrelid = i.indexrelid AND ia.attnum = c.ordinality
+                                LEFT JOIN pg_opclass AS o ON o.oid = i.indclass[c.ordinality::int - 1]
+                                -- the collation of a key, when it is not the one of its column or, for an expression, of the database
+                                LEFT JOIN pg_collation AS coll ON coll.oid = i.indcollation[c.ordinality::int - 1]
+                                    AND coll.oid <> COALESCE(a.attcollation, 'pg_catalog."default"'::regcollation::oid)
                             WHERE
                                 i.indislive
                                 AND NOT i.indisprimary
@@ -368,6 +373,95 @@ public partial class PostgreSqlMethods
     {
         return $"ALTER INDEX {GetSchemaQualifiedIdentifierName(schemaName, indexName)} RENAME TO {QuoteName(newIndexName)}";
     }
+
+    /// <summary>
+    /// Generates the part of a SQL statement that defines an index: its method, keys, included columns, options and condition.
+    /// </summary>
+    /// <param name="index">The index, which has only what the database supports.</param>
+    /// <returns>The part of the statement.</returns>
+    protected override string SqlIndexDefinition(DmIndex index)
+    {
+        if (index is not DmPostgreSqlIndex own)
+        {
+            return base.SqlIndexDefinition(index);
+        }
+
+        ValidateIndexExpressions(own);
+        ValidateIndexFeatures(own);
+
+        var keys = own.Columns.Select(
+            (column, i) =>
+            {
+                var collation = own.Collations.ElementAtOrDefault(i);
+                var operatorClass = own.OperatorClasses.ElementAtOrDefault(i);
+                var nulls = own.NullsOrders.ElementAtOrDefault(i);
+                return (column.Expression is null ? QuoteName(column.ColumnName) : $"({column.Expression})")
+                    + (string.IsNullOrWhiteSpace(collation) ? string.Empty : $" COLLATE {QuoteStoredName(collation.Trim())}")
+                    + (string.IsNullOrWhiteSpace(operatorClass) ? string.Empty : $" {operatorClass.Trim()}")
+                    + (column.Order == DmColumnOrder.Descending ? " DESC" : string.Empty)
+                    + (nulls == DmPostgreSqlNullsOrder.Default ? string.Empty : $" NULLS {nulls.ToString().ToUpperInvariant()}");
+            }
+        );
+        return (string.IsNullOrWhiteSpace(own.Method) ? string.Empty : $"USING {own.Method.Trim()} ")
+            + $"({string.Join(", ", keys)})"
+            + (own.IncludedColumns.Count == 0 ? string.Empty : $" INCLUDE ({string.Join(", ", own.IncludedColumns.Select(QuoteName))})")
+            + (own.NullsNotDistinct ? " NULLS NOT DISTINCT" : string.Empty)
+            + (own.Options.Count == 0 ? string.Empty : $" WITH ({string.Join(", ", own.Options)})")
+            + (own.Condition is null ? string.Empty : $" WHERE {own.Condition}");
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to create an index while other connections keep writing to the table.
+    /// </summary>
+    /// <param name="index">The index, which has only what the database supports.</param>
+    /// <returns>The SQL statement, which PostgreSQL refuses in a transaction.</returns>
+    protected virtual string SqlCreateIndexConcurrently(DmIndex index)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        return $"CREATE {(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX CONCURRENTLY {QuoteName(index.IndexName)}"
+            + $" ON {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)} {SqlIndexDefinition(index)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to drop an index while other connections keep using the table.
+    /// </summary>
+    /// <param name="schemaName">The schema name, which is the table's.</param>
+    /// <param name="indexName">The index name.</param>
+    /// <returns>The SQL statement, which PostgreSQL refuses in a transaction.</returns>
+    protected virtual string SqlDropIndexConcurrently(string? schemaName, string indexName) =>
+        $"DROP INDEX CONCURRENTLY IF EXISTS {GetSchemaQualifiedIdentifierName(schemaName, indexName)}";
+
+    /// <summary>
+    /// Generates an SQL statement that finds an index that was not built completely, because its build failed.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="indexName">The index name.</param>
+    /// <returns>The SQL statement and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlIsIndexIncomplete(
+        string? schemaName,
+        string tableName,
+        string indexName
+    ) =>
+        (
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_index AS i
+                    JOIN pg_catalog.pg_class AS ic ON ic.oid = i.indexrelid
+                    JOIN pg_catalog.pg_class AS t ON t.oid = i.indrelid
+                    JOIN pg_catalog.pg_namespace AS s ON s.oid = t.relnamespace
+                WHERE NOT i.indisvalid AND ic.relkind = 'i'
+                    AND s.nspname = @SchemaName AND t.relname = @TableName AND ic.relname = @IndexName
+            )
+            """,
+            new
+            {
+                SchemaName = NormalizeSchemaName(schemaName),
+                TableName = NormalizeName(tableName),
+                IndexName = NormalizeName(indexName),
+            }
+        );
 
     #endregion // Index Strings
 

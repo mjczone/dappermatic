@@ -378,6 +378,7 @@ public sealed partial class DmMigrator
             Dropped = first.Dropped,
             ReplacedIndexes = first.ReplacedIndexes,
             ReducedIndexes = first.ReducedIndexes,
+            IgnoredIndexes = first.IgnoredIndexes,
             Drift = [.. first.Drift, .. second.Drift.Where(d => IsForeignKey(d.ElementType))],
             Blocked = [.. first.Blocked, .. second.Blocked.Where(b => IsForeignKey(b.ElementType))],
             ReleasedProviderElements = first.ReleasedProviderElements,
@@ -425,9 +426,13 @@ public sealed partial class DmMigrator
             parts.Add(string.Join(", ", result.ProviderElementChanges));
         }
 
-        if (Options.LogIgnoredProviderElements && result.IgnoredProviderElements.Count > 0)
+        var ignored = result
+            .IgnoredProviderElements.Select(e => e.ToString())
+            .Concat(result.IgnoredIndexes.Select(i => $"index '{i.IndexName}'"))
+            .ToList();
+        if (Options.LogIgnoredProviderElements && ignored.Count > 0)
         {
-            parts.Add($"ignored {string.Join(", ", result.IgnoredProviderElements)}, for another database");
+            parts.Add($"ignored {string.Join(", ", ignored)}, for another database");
         }
 
         if (result.Drift.Count > 0)

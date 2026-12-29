@@ -139,14 +139,21 @@ public static class DmTableFingerprint
                 table.Indexes,
                 ix => ix.IndexName,
                 ix =>
-                    new Line("index")
+                {
+                    var line = new Line("index")
                         .Add("name", ix.IndexName)
                         .Add("unique", ix.IsUnique)
                         .Add("columns", ix.Columns)
                         .AddWhenSet("included-columns", ix.IncludedColumns)
                         .AddWhenSet("condition", ix.Condition)
-                        .Add("previous", ix.PreviousNames)
-                        .ToString()
+                        .AddWhenSet("provider", ix.ProviderType?.ToString());
+                    foreach (var (key, value) in ix.GetFeatures())
+                    {
+                        line.Add(key, value);
+                    }
+
+                    return line.Add("previous", ix.PreviousNames).ToString();
+                }
             )
         );
 

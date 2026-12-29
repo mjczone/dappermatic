@@ -72,6 +72,17 @@ internal sealed class SqliteIndexDefinition(IReadOnlyList<string> keys, string? 
                 );
     }
 
+    /// <summary>
+    /// Gets the collation that is written after a column.
+    /// </summary>
+    /// <param name="keyNumber">The number of the key, from 0.</param>
+    /// <returns>The collation, or null when the index has the one of the column.</returns>
+    public string? GetCollation(int keyNumber)
+    {
+        var tokens = SqliteToken.Split(Keys[keyNumber]);
+        return tokens.Count == 3 && tokens[1].Is("COLLATE") ? tokens[2].Name : null;
+    }
+
     private static bool IsValue(SqliteToken token) => token.Text.Contains('\'', StringComparison.Ordinal);
 
     private static string ReadKey(string text)

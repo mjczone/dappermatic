@@ -538,21 +538,21 @@ public static class DmTableFactory
             var columnIndexAttributes = property.GetCustomAttributes<DmIndexAttribute>().ToList();
             foreach (var columnIndexAttribute in columnIndexAttributes)
             {
-                var index = new DmIndex(
+                var index = columnIndexAttribute.ToIndex(
                     schemaName,
                     tableName,
                     !string.IsNullOrWhiteSpace(columnIndexAttribute.IndexName)
                         ? columnIndexAttribute.IndexName
                         : DbProviderUtils.GenerateIndexName(tableName, columnName),
-                    [new(columnName)],
-                    isUnique: columnIndexAttribute.IsUnique
+                    [new(columnName)]
                 );
-                index.PreviousNames = [.. columnIndexAttribute.PreviousNames ?? []];
-                index.IncludedColumns = [.. columnIndexAttribute.IncludedColumns ?? []];
-                index.Condition = string.IsNullOrWhiteSpace(columnIndexAttribute.Condition)
-                    ? null
-                    : columnIndexAttribute.Condition.Trim();
                 indexes.Add(index);
+
+                // The marks on a column are for every database
+                if (index.ProviderType is not null)
+                {
+                    continue;
+                }
 
                 column.IsIndexed = true;
 
@@ -787,37 +787,32 @@ public static class DmTableFactory
         var cias = type.GetCustomAttributes<DmIndexAttribute>();
         foreach (var cia in cias)
         {
-            if (cia.Columns == null || cia.Columns.Length == 0)
+            if (cia.Columns is not { Length: > 0 } && !cia.CanBeWithoutColumns)
             {
                 // If no columns are specified, skip this index
                 // This is to prevent creating an index with no columns, which is not valid
                 continue;
             }
 
+            var written = cia.Columns ?? [];
             var keys = DmOrderedColumn.ToIndexKeys(
-                cia.Columns.Select(DmOrderedColumn.Parse),
+                written.Select(DmOrderedColumn.Parse),
                 columns.Select(c => c.ColumnName)
             );
             var indexName = !string.IsNullOrWhiteSpace(cia.IndexName)
                 ? cia.IndexName
                 : DbProviderUtils.GenerateIndexName(
                     tableName,
-                    [.. keys.Zip(cia.Columns, (key, written) => key.Expression is null ? written : key.NamePart)]
+                    [.. keys.Zip(written, (key, text) => key.Expression is null ? text : key.NamePart)]
                 );
 
-            indexes.Add(
-                new DmIndex(schemaName, tableName, indexName, [.. keys], isUnique: cia.IsUnique)
-                {
-                    PreviousNames = [.. cia.PreviousNames ?? []],
-                    IncludedColumns = [.. cia.IncludedColumns ?? []],
-                    Condition = string.IsNullOrWhiteSpace(cia.Condition) ? null : cia.Condition.Trim(),
-                }
-            );
+            var index = cia.ToIndex(schemaName, tableName, indexName, [.. keys]);
+            indexes.Add(index);
 
-            if (cia.Columns.Length == 1)
+            if (written.Length == 1 && index.ProviderType is null)
             {
                 var column = columns.FirstOrDefault(c =>
-                    c.ColumnName.Equals(cia.Columns[0], StringComparison.OrdinalIgnoreCase)
+                    c.ColumnName.Equals(written[0], StringComparison.OrdinalIgnoreCase)
                 );
                 if (column != null)
                 {

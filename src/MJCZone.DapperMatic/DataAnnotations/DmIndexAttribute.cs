@@ -5,6 +5,11 @@ namespace MJCZone.DapperMatic.DataAnnotations;
 /// <summary>
 /// Attribute to define a database index.
 /// </summary>
+/// <remarks>
+/// An attribute for one database, such as <see cref="DmPostgreSqlIndexAttribute"/>, has everything that this one has, and what
+/// only that database supports. On that database, it takes the place of a <c>[DmIndex]</c> with the same name. The other
+/// databases ignore it.
+/// </remarks>
 /// <example>
 /// Property-level usage (column name inferred from property):
 /// <code>
@@ -40,7 +45,7 @@ namespace MJCZone.DapperMatic.DataAnnotations;
 /// </code>
 /// </example>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
-public sealed class DmIndexAttribute : Attribute
+public class DmIndexAttribute : Attribute
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="DmIndexAttribute"/> class.
@@ -120,4 +125,41 @@ public sealed class DmIndexAttribute : Attribute
     /// <c>PreviousNames = new[] { "ix_users_email" }</c>.
     /// </remarks>
     public string[]? PreviousNames { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the index can be declared without columns on a class.
+    /// </summary>
+    internal virtual bool CanBeWithoutColumns => false;
+
+    /// <summary>
+    /// Creates the index of a model.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="indexName">The index name.</param>
+    /// <param name="keys">The keys of the index.</param>
+    /// <returns>The index.</returns>
+    internal DmIndex ToIndex(string? schemaName, string tableName, string indexName, DmOrderedColumn[] keys)
+    {
+        var index = CreateIndex(schemaName, tableName, indexName, keys);
+        index.PreviousNames = [.. PreviousNames ?? []];
+        index.IncludedColumns = [.. IncludedColumns ?? []];
+        index.Condition = string.IsNullOrWhiteSpace(Condition) ? null : Condition.Trim();
+        return index;
+    }
+
+    /// <summary>
+    /// Creates the index, with what only one database supports.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="indexName">The index name.</param>
+    /// <param name="keys">The keys of the index.</param>
+    /// <returns>The index. The caller sets its included columns, its condition and its previous names.</returns>
+    protected virtual DmIndex CreateIndex(
+        string? schemaName,
+        string tableName,
+        string indexName,
+        DmOrderedColumn[] keys
+    ) => new(schemaName, tableName, indexName, keys, IsUnique);
 }

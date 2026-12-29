@@ -32,6 +32,64 @@ public abstract class TableRebuildDatabaseMethodsTests(ITestOutputHelper output)
         """;
 
     [Fact]
+    public async Task Index_collations_survive_a_round_trip_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        DmTable Model(string table, params DmIndex[] indexes) =>
+            new(
+                null,
+                table,
+                [new DmColumn("id", typeof(int), isPrimaryKey: true), new DmColumn("name", typeof(string)), new DmColumn("code", typeof(string))],
+                indexes: indexes
+            );
+        async Task<List<string>> DefinitionsAsync(string table) =>
+            [
+                .. await db.QueryAsync<string>(
+                    "SELECT replace(replace(sql, 'ixlc_', 'ixl_'), 'ixl_copy', 'ixl_t') FROM sqlite_schema WHERE type = 'index' AND tbl_name = @table AND sql IS NOT NULL ORDER BY 1",
+                    new { table }
+                ),
+            ];
+
+        var model = Model(
+            "ixl_t",
+            new DmSqliteIndex("ixl_keys", [new("name", DmColumnOrder.Descending), new("code"), new("id")]) { Collations = ["nocase", null], Condition = "id > 5" },
+            new DmSqliteIndex("ixl_unique", [new("code")], isUnique: true) { Collations = ["RTRIM"] },
+            new DmSqliteIndex("ixl_expression", [new("lower(name)"), new("code")]) { Collations = ["NOCASE", "NOCASE"] },
+            new DmIndex("ixl_plain", [new("name")])
+        );
+        Assert.True(await db.CreateTableIfNotExistsAsync(model));
+        var plan = await db.GetTableReconciliationPlanAsync(model, replaceIndexes: true);
+        Assert.False(plan.HasChanges, string.Join("; ", plan.IndexReplacements));
+        Assert.Empty(plan.Drift);
+
+        var stored = await db.GetTableAsync(null, "ixl_t");
+        Assert.IsType<DmIndex>(stored!.Indexes.Single(i => i.IndexName == "ixl_plain"));
+        var keys = Assert.IsType<DmSqliteIndex>(stored.Indexes.Single(i => i.IndexName == "ixl_keys"));
+        Assert.Equal(["nocase", null, null], keys.Collations);
+
+        var expected = await DefinitionsAsync("ixl_t");
+        foreach (var index in stored.Indexes)
+        {
+            index.IndexName = index.IndexName.Replace("ixl_", "ixlc_");
+            index.TableName = "ixl_copy";
+        }
+
+        Assert.True(
+            await db.CreateTableIfNotExistsAsync(new DmTable(null, "ixl_copy", [.. stored.Columns], indexes: [.. stored.Indexes]))
+        );
+        Assert.Equal(4, expected.Count);
+        Assert.Equal(expected, await DefinitionsAsync("ixl_copy"));
+
+        // Another collation replaces the index
+        model.Indexes[1] = new DmSqliteIndex("ixl_unique", [new("code")], isUnique: true) { Collations = ["NOCASE"] };
+        Assert.Single((await db.ReconcileTableAsync(model, replaceIndexes: true)).ReplacedIndexes);
+        Assert.False((await db.ReconcileTableAsync(model, replaceIndexes: true)).Changed);
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => db.CreateIndexIfNotExistsAsync(new DmSqliteIndex(null, "ixl_t", "ixl_r", [new("name")]) { Collations = ["NOCASE", "NOCASE"] })
+        );
+    }
+
+    [Fact]
     public async Task A_rebuild_keeps_everything_it_is_not_about_Async()
     {
         using var db = await OpenRebuildDatabaseAsync();

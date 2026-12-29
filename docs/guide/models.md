@@ -496,6 +496,17 @@ var coveringIndex = new DmIndex("IX_Users_Email_Name", new[] { new DmOrderedColu
 
 Not every database supports expressions, conditions and included columns. See [what each database supports](./extension-methods/index-methods#what-each-database-supports).
 
+Each database has its own kind of `DmIndex`, with what only that database supports: `DmPostgreSqlIndex`, `DmSqlServerIndex`, `DmMySqlIndex` (also for MariaDB) and `DmSqliteIndex`. Use them wherever you use a `DmIndex`:
+
+```csharp
+var dataIndex = new DmPostgreSqlIndex("ix_documents_data", [new DmOrderedColumn("data")], method: "gin")
+{
+    OperatorClasses = ["jsonb_path_ops"]
+};
+```
+
+The other databases ignore it. See [Indexes for one database](./extension-methods/index-methods#indexes-for-one-database) for the properties.
+
 ### DmOrderedColumn
 
 Represents a column in an ordered list with a specified sort direction, commonly used in indexes and constraints.

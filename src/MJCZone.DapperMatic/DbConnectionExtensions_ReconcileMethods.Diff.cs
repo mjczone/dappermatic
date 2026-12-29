@@ -31,6 +31,7 @@ public static partial class DbConnectionExtensions
     /// <param name="changedIndexes">The indexes that differ from the model.</param>
     /// <param name="keysInUse">The foreign keys that reference the table. Only needed for a unique index that differs.</param>
     /// <param name="reducedIndexes">The indexes that the database can have only without a part that the model declares.</param>
+    /// <param name="ignoredIndexes">The indexes of the model that are only for another database.</param>
     /// <param name="replaceIndexes">Whether to replace indexes that differ, rather than report them as drift.</param>
     /// <returns>The reconciliation plan.</returns>
     /// <remarks>
@@ -56,6 +57,7 @@ public static partial class DbConnectionExtensions
         List<DmIndexReplacement> changedIndexes,
         List<ForeignKeyReference> keysInUse,
         List<DmSchemaAddition> reducedIndexes,
+        List<DmIndex> ignoredIndexes,
         bool replaceIndexes
     )
     {
@@ -171,6 +173,7 @@ public static partial class DbConnectionExtensions
             Drops = drops,
             IndexReplacements = indexReplacements,
             ReducedIndexes = elements.HasFlag(DmReconcileElements.Indexes) ? reducedIndexes : [],
+            IgnoredIndexes = ignoredIndexes,
             ProviderElementChanges = elements.HasFlag(DmReconcileElements.ProviderElements) ? elementPlan.Changes : [],
             IgnoredProviderElements = elementPlan.Ignored,
             Drift = drift,
@@ -705,6 +708,7 @@ public static partial class DbConnectionExtensions
                 && i.IsUnique == expectedIx.IsUnique
                 && i.Condition == expectedIx.Condition
                 && i.IncludedColumns.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expectedIx.IncludedColumns)
+                && i.GetFeatures().SequenceEqual(expectedIx.GetFeatures())
             );
 
             if (byColumns is not null)

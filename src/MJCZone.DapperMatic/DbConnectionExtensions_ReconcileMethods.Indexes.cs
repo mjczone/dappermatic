@@ -27,6 +27,7 @@ public static partial class DbConnectionExtensions
         var supported = new List<DmIndex>();
         var reduced = new List<DmSchemaAddition>();
         var unsupported = new List<DmSchemaAddition>();
+        table = table.ForProvider(Database(db).ProviderType);
         foreach (var declared in table.Indexes)
         {
             DmIndex? index;
@@ -49,7 +50,7 @@ public static partial class DbConnectionExtensions
                     new DmSchemaAddition(
                         DmSchemaElementType.Index,
                         declared.IndexName,
-                        $"DapperMatic does not accept an expression in it: {exception.Message}"
+                        $"DapperMatic does not accept it: {exception.Message}"
                     )
                 );
                 continue;
@@ -97,8 +98,8 @@ public static partial class DbConnectionExtensions
             if (
                 existing is null
                 || (
-                    existing.HasExpressions
-                    && index.HasExpressions
+                    existing.HasRewrittenText
+                    && index.HasRewrittenText
                     && renamed.Exists(r => index.Uses(r.NewName) || existing.Uses(r.OldName))
                 )
             )
@@ -108,7 +109,7 @@ public static partial class DbConnectionExtensions
 
             // The database cannot rewrite an expression with a column that it does not have yet
             var usesNewColumn = expected.Columns.Exists(c =>
-                index.HasExpressions
+                index.HasRewrittenText
                 && index.Uses(c.ColumnName)
                 && !actual.Columns.Exists(a => a.ColumnName.Equals(c.ColumnName, NameComparison))
             );
@@ -151,7 +152,14 @@ public static partial class DbConnectionExtensions
         foreach (var change in changed)
         {
             var (index, existing) = (change.Index, change.Existing);
-            if (!replaceIndexes || existing.OtherFeatures is not null)
+            // A replacement would lose what the model does not say
+            var kept = existing.OtherFeatures is { } other
+                    ? $" It is not replaced, because a model cannot describe all of it: {other}."
+                : index.ProviderType is null && existing.ProviderType is { } provider
+                    ? $" It is not replaced, because the model does not say what it has only on {provider}:"
+                        + $" {existing.DescribeFeatures()}. Declare the index for {provider} to change that."
+                : null;
+            if (!replaceIndexes || kept is not null)
             {
                 drift.Add(
                     new DmSchemaDrift(
@@ -160,11 +168,7 @@ public static partial class DbConnectionExtensions
                         index.ToString(),
                         existing.ToString(),
                         $"Index '{index.IndexName}' {DescribeDifference(index, existing)}."
-                            + (
-                                existing.OtherFeatures is null
-                                    ? string.Empty
-                                    : $" It is not replaced, because a model cannot describe all of it: {existing.OtherFeatures}."
-                            )
+                            + kept
                     )
                 );
                 continue;
@@ -201,6 +205,7 @@ public static partial class DbConnectionExtensions
             : index.Condition != existing.Condition ? "has a different condition"
             : !index.IncludedColumns.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(existing.IncludedColumns)
                 ? "has different included columns"
+            : !index.GetFeatures().SequenceEqual(existing.GetFeatures()) ? "has different options"
             : "has a different order";
     }
 

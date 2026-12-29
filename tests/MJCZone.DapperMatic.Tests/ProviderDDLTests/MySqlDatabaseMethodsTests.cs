@@ -28,11 +28,12 @@ public class MySql_57_DatabaseMethodsTests(MySql_57_DatabaseFixture fixture, ITe
 /// </summary>
 /// <typeparam name="TDatabaseFixture"></typeparam>
 public abstract class MySqlDatabaseMethodsTests<TDatabaseFixture>(TDatabaseFixture fixture, ITestOutputHelper output)
-    : FilteredViewDatabaseMethodsTests(output),
+    : MySqlIndexDatabaseMethodsTests(output),
         IClassFixture<TDatabaseFixture>,
         IDisposable
     where TDatabaseFixture : MySqlDatabaseFixture
 {
+
     static MySqlDatabaseMethodsTests()
     {
         Providers.DatabaseMethodsProvider.RegisterFactory(

@@ -68,19 +68,31 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        return await CreateIndexIfNotExistsAsync(
-                db,
-                index.SchemaName,
-                index.TableName,
-                index.IndexName,
-                [.. index.Columns],
-                index.IsUnique,
-                [.. index.IncludedColumns],
-                index.Condition,
-                tx,
-                cancellationToken
-            )
+        ArgumentNullException.ThrowIfNull(index);
+        if (string.IsNullOrWhiteSpace(index.IndexName))
+        {
+            throw new ArgumentException("Index name is required.", nameof(index));
+        }
+
+        RequireSupportedNames(index.SchemaName, index.TableName, "index", index.IndexName);
+
+        if (
+            await DoesIndexExistAsync(db, index.SchemaName, index.TableName, index.IndexName, tx, cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            return false;
+        }
+
+        if (await ResolveIndexAsync(db, index, tx, cancellationToken).ConfigureAwait(false) is not { } supported)
+        {
+            return false;
+        }
+
+        await ExecuteAsync(db, SqlCreateIndex(supported), tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+
+        return true;
     }
 
     /// <summary>
@@ -108,7 +120,7 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the index was created, otherwise false.</returns>
-    public virtual async Task<bool> CreateIndexIfNotExistsAsync(
+    public virtual Task<bool> CreateIndexIfNotExistsAsync(
         IDbConnection db,
         string? schemaName,
         string tableName,
@@ -119,51 +131,17 @@ public abstract partial class DatabaseMethodsBase
         string? condition = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    )
-    {
-        if (string.IsNullOrWhiteSpace(indexName))
-        {
-            throw new ArgumentException("Index name is required.", nameof(indexName));
-        }
-
-        RequireSupportedNames(schemaName, tableName, "index", indexName);
-
-        if (
-            await DoesIndexExistAsync(db, schemaName, tableName, indexName, tx, cancellationToken).ConfigureAwait(false)
-        )
-        {
-            return false;
-        }
-
-        var (index, _) = await GetSupportedIndexAsync(
-                db,
-                new DmIndex(
-                    schemaName,
-                    tableName,
-                    indexName,
-                    await ResolveIndexKeysAsync(db, schemaName, tableName, columns, tx, cancellationToken)
-                        .ConfigureAwait(false),
-                    isUnique
-                )
-                {
-                    IncludedColumns = [.. includedColumns ?? []],
-                    Condition = condition,
-                },
-                tx,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-        if (index is null)
-        {
-            return false;
-        }
-
-        RequireSupportedNames(schemaName, tableName, "index", indexName, GetColumnNames(index));
-        await ExecuteAsync(db, SqlCreateIndex(index), tx: tx, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
-
-        return true;
-    }
+    ) =>
+        CreateIndexIfNotExistsAsync(
+            db,
+            new DmIndex(schemaName, tableName, indexName, columns, isUnique)
+            {
+                IncludedColumns = [.. includedColumns ?? []],
+                Condition = condition,
+            },
+            tx,
+            cancellationToken
+        );
 
     /// <summary>
     /// Replaces an index with another one of the same name, if it exists. If the database refuses the new index, the old one
@@ -176,24 +154,30 @@ public abstract partial class DatabaseMethodsBase
     /// <returns>
     /// True if the index was replaced. False if it does not exist, or if the database does not support the new index.
     /// </returns>
-    public virtual Task<bool> AlterIndexIfExistsAsync(
+    public virtual async Task<bool> AlterIndexIfExistsAsync(
         IDbConnection db,
         DmIndex index,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    ) =>
-        AlterIndexIfExistsAsync(
-            db,
-            index.SchemaName,
-            index.TableName,
-            index.IndexName,
-            [.. index.Columns],
-            index.IsUnique,
-            [.. index.IncludedColumns],
-            index.Condition,
-            tx,
-            cancellationToken
-        );
+    )
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        if (
+            !await DoesIndexExistAsync(db, index.SchemaName, index.TableName, index.IndexName, tx, cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            return false;
+        }
+
+        if (await ResolveIndexAsync(db, index, tx, cancellationToken).ConfigureAwait(false) is not { } supported)
+        {
+            return false;
+        }
+
+        await ReplaceIndexAsync(db, supported, tx, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
 
     /// <summary>
     /// Replaces an index with another one of the same name, if it exists. If the database refuses the new index, the old one
@@ -223,7 +207,7 @@ public abstract partial class DatabaseMethodsBase
     /// <returns>
     /// True if the index was replaced. False if it does not exist, or if the database does not support the new index.
     /// </returns>
-    public virtual async Task<bool> AlterIndexIfExistsAsync(
+    public virtual Task<bool> AlterIndexIfExistsAsync(
         IDbConnection db,
         string? schemaName,
         string tableName,
@@ -234,43 +218,17 @@ public abstract partial class DatabaseMethodsBase
         string? condition = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    )
-    {
-        if (
-            !await DoesIndexExistAsync(db, schemaName, tableName, indexName, tx, cancellationToken)
-                .ConfigureAwait(false)
-        )
-        {
-            return false;
-        }
-
-        var (index, _) = await GetSupportedIndexAsync(
-                db,
-                new DmIndex(
-                    schemaName,
-                    tableName,
-                    indexName,
-                    await ResolveIndexKeysAsync(db, schemaName, tableName, columns, tx, cancellationToken)
-                        .ConfigureAwait(false),
-                    isUnique
-                )
-                {
-                    IncludedColumns = [.. includedColumns ?? []],
-                    Condition = condition,
-                },
-                tx,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-        if (index is null)
-        {
-            return false;
-        }
-
-        RequireSupportedNames(schemaName, tableName, "index", indexName, GetColumnNames(index));
-        await ReplaceIndexAsync(db, index, tx, cancellationToken).ConfigureAwait(false);
-        return true;
-    }
+    ) =>
+        AlterIndexIfExistsAsync(
+            db,
+            new DmIndex(schemaName, tableName, indexName, columns, isUnique)
+            {
+                IncludedColumns = [.. includedColumns ?? []],
+                Condition = condition,
+            },
+            tx,
+            cancellationToken
+        );
 
     /// <summary>
     /// Gets the index that DapperMatic creates on this database for a declared index.
@@ -290,6 +248,11 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        if (index.ProviderType is { } provider && provider != ProviderType)
+        {
+            return (null, $"it is only for {provider}");
+        }
+
         var columns = index.Columns;
         if (
             columns.Exists(c => c.Expression is not null)
@@ -369,7 +332,9 @@ public abstract partial class DatabaseMethodsBase
             || NormalizeName(a).Equals(NormalizeName(b), StringComparison.OrdinalIgnoreCase);
 
         if (
-            declared.IsUnique != stored.IsUnique
+            // An index for every database says nothing about what only one has. The stored one is not the same then.
+            (declared.ProviderType is null && stored.ProviderType is not null)
+            || declared.IsUnique != stored.IsUnique
             || declared.Condition is null != stored.Condition is null
             || declared.Columns.Count != stored.Columns.Count
             || declared
@@ -386,7 +351,7 @@ public abstract partial class DatabaseMethodsBase
             return false;
         }
 
-        return HaveSameExpressions(declared, stored)
+        return HaveSameExpressions(declared, stored) && HaveSameFeatures(declared, stored)
             ? true
             : await HasSameStoredExpressionsAsync(db, declared, stored, tx, cancellationToken).ConfigureAwait(false);
     }
@@ -716,7 +681,20 @@ public abstract partial class DatabaseMethodsBase
     }
 
     /// <summary>
-    /// Determines whether the expressions of two indexes have the same text.
+    /// Determines whether two indexes have the same features of one database, to the letter.
+    /// </summary>
+    /// <param name="left">The first index.</param>
+    /// <param name="right">The second index.</param>
+    /// <returns><c>true</c> if they do; otherwise, <c>false</c>.</returns>
+    protected static bool HaveSameFeatures(DmIndex left, DmIndex right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        return left.GetFeatures().SequenceEqual(right.GetFeatures());
+    }
+
+    /// <summary>
+    /// Determines whether two indexes have the same expressions and the same condition, to the letter.
     /// </summary>
     /// <param name="left">The first index.</param>
     /// <param name="right">The second index.</param>
@@ -750,6 +728,52 @@ public abstract partial class DatabaseMethodsBase
     )
     {
         throw new NotSupportedException($"Renaming an index is not implemented for {ProviderType}.");
+    }
+
+    /// <summary>
+    /// Gets the index that can be created for a declared one: its keys resolved, and only with what the database supports.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="index">The declared index.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The index, or null when the database cannot have it.</returns>
+    protected async Task<DmIndex?> ResolveIndexAsync(
+        IDbConnection db,
+        DmIndex index,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        var keys = await ResolveIndexKeysAsync(
+                db,
+                index.SchemaName,
+                index.TableName,
+                [.. index.Columns],
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        var (supported, _) = await GetSupportedIndexAsync(
+                db,
+                index.With(keys, index.IncludedColumns, index.Condition),
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (supported is not null)
+        {
+            RequireSupportedNames(
+                supported.SchemaName,
+                supported.TableName,
+                "index",
+                supported.IndexName,
+                GetColumnNames(supported)
+            );
+        }
+
+        return supported;
     }
 
     // A name such as lower(email) is an expression, unless the table has such a column

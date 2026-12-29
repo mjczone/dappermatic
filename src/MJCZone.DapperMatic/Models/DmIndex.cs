@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 
 namespace MJCZone.DapperMatic.Models;
 
@@ -48,6 +49,15 @@ public class DmIndex
         Columns = [.. columns];
         IsUnique = isUnique;
     }
+
+    /// <summary>
+    /// Gets the database that the index is for, or null when it is for every database.
+    /// </summary>
+    /// <remarks>
+    /// On its database, such an index takes the place of an index for every database that has the same name. The other
+    /// databases ignore it.
+    /// </remarks>
+    public virtual DbProviderType? ProviderType => null;
 
     /// <summary>
     /// Gets or sets the schema name.
@@ -121,12 +131,47 @@ public class DmIndex
     /// </summary>
     internal bool HasExpressions => Condition is not null || Columns.Exists(c => c.Expression is not null);
 
+    /// <summary>
+    /// Gets a value indicating whether the index has text that a database can write in another way than the model.
+    /// </summary>
+    internal bool HasRewrittenText => HasExpressions || GetFeatures().Any();
+
     /// <inheritdoc/>
     public override string ToString() =>
         $"{(IsUnique ? "unique " : string.Empty)}({string.Join(", ", Columns)})"
         + (IncludedColumns.Count > 0 ? $" include ({string.Join(", ", IncludedColumns)})" : string.Empty)
         + (Condition is null ? string.Empty : $" where {Condition}")
+        + (DescribeFeatures() is { } features ? $" [{features}]" : string.Empty)
         + (OtherFeatures is null ? string.Empty : $" [{OtherFeatures}]");
+
+    /// <summary>
+    /// Gets what the index has that only its database supports, by name.
+    /// </summary>
+    /// <returns>The features that are set. Two indexes that differ in them have different values here.</returns>
+    /// <remarks>The migrator notices that a feature changed only when it is here.</remarks>
+    public virtual IEnumerable<KeyValuePair<string, string>> GetFeatures() => [];
+
+    /// <summary>
+    /// Gets the index as one for every database, without what only its database supports.
+    /// </summary>
+    /// <returns>The index.</returns>
+    internal DmIndex ToShared() =>
+        new(SchemaName, TableName, IndexName, [.. Columns], IsUnique)
+        {
+            IncludedColumns = IncludedColumns,
+            Condition = Condition,
+            OtherFeatures = OtherFeatures,
+        };
+
+    /// <summary>
+    /// Describes what the index has that only its database supports.
+    /// </summary>
+    /// <returns>The description, or null when it has nothing of the kind.</returns>
+    internal string? DescribeFeatures()
+    {
+        var features = GetFeatures().Select(f => $"{f.Key}: {f.Value}").ToList();
+        return features.Count == 0 ? null : string.Join("; ", features);
+    }
 
     /// <summary>
     /// Determines whether the index uses a column: as a key, as an included column, in an expression or in its condition.
@@ -159,11 +204,43 @@ public class DmIndex
         IEnumerable<DmOrderedColumn> columns,
         IEnumerable<string> includedColumns,
         string? condition
-    ) =>
-        new(SchemaName, TableName, IndexName, [.. columns], IsUnique)
-        {
-            IncludedColumns = [.. includedColumns],
-            Condition = condition,
-            PreviousNames = PreviousNames,
-        };
+    )
+    {
+        var copy = (DmIndex)MemberwiseClone();
+        copy.Columns = [.. columns];
+        copy.IncludedColumns = [.. includedColumns];
+        copy.Condition = condition;
+        copy.OtherFeatures = null;
+        return copy;
+    }
+
+    /// <summary>
+    /// Describes a feature that each key has for itself.
+    /// </summary>
+    /// <param name="values">The value for each key, in the order of the keys. Null or an empty text means the default.</param>
+    /// <returns>The description, or null when every key has the default.</returns>
+    protected static string? DescribeForKeys(IEnumerable<string?> values)
+    {
+        var set = values
+            .Select((value, i) => (Value: value?.Trim(), Key: i + 1))
+            .Where(v => !string.IsNullOrEmpty(v.Value))
+            .Select(v => string.Create(CultureInfo.InvariantCulture, $"{v.Value} on key {v.Key}"))
+            .ToList();
+        return set.Count == 0 ? null : string.Join(", ", set);
+    }
+
+    /// <summary>
+    /// Describes options that are written as <c>name=value</c>. Their order does not matter, nor the case of the names.
+    /// </summary>
+    /// <param name="options">The options.</param>
+    /// <returns>The description, or null when there are none.</returns>
+    protected static string? DescribeOptions(IEnumerable<string> options)
+    {
+        var set = options
+            .Select(option => option.Split('=', 2, StringSplitOptions.TrimEntries))
+            .Select(parts => string.Join("=", parts.Skip(1).Prepend(parts[0].ToLowerInvariant())))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        return set.Count == 0 ? null : string.Join(", ", set);
+    }
 }

@@ -243,6 +243,27 @@ public partial class SqliteMethods
     {
         return $"DROP INDEX {GetSchemaQualifiedIdentifierName(schemaName, indexName)}";
     }
+
+    /// <inheritdoc/>
+    protected override string SqlIndexDefinition(DmIndex index)
+    {
+        if (index is not DmSqliteIndex own)
+        {
+            return base.SqlIndexDefinition(index);
+        }
+
+        ValidateIndexExpressions(own);
+
+        var keys = own.Columns.Select(
+            (column, i) =>
+                own.Collations.ElementAtOrDefault(i) is { } collation && !string.IsNullOrWhiteSpace(collation)
+                    ? $"{QuoteName(column.ColumnName)} COLLATE {QuoteStoredName(collation.Trim())}"
+                        + (column.Order == DmColumnOrder.Descending ? " DESC" : string.Empty)
+                    : QuoteOrderedColumn(column)
+        );
+        return $"({string.Join(", ", keys)})" + (own.Condition is null ? string.Empty : $" WHERE {own.Condition}");
+    }
+
     #endregion // Index Strings
 
     #region View Strings

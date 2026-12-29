@@ -131,6 +131,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("At least one column is required.", nameof(table));
         }
 
+        table = table.ForProvider(ProviderType);
+
         RequireSupportedNames(table.SchemaName, table.TableName);
 
         if (

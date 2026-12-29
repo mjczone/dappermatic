@@ -10,6 +10,26 @@ namespace MJCZone.DapperMatic.Providers.PostgreSql;
 public interface IPostgreSqlMethods : IDatabaseMethods
 {
     /// <summary>
+    /// Creates an index if it does not exist, and can build it while other connections keep writing to the table.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="index">The index: a <see cref="DmPostgreSqlIndex"/>, or a <see cref="DmIndex"/>.</param>
+    /// <param name="isConcurrent">
+    /// Whether to build the index with <c>CONCURRENTLY</c>. That takes longer, but does not block writes. PostgreSQL refuses it in a
+    /// transaction. When the build fails, DapperMatic drops the incomplete index that PostgreSQL leaves.
+    /// </param>
+    /// <param name="tx">The database transaction, which must be null when <paramref name="isConcurrent"/> is true.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the index was created; otherwise, <c>false</c>.</returns>
+    Task<bool> CreateIndexIfNotExistsAsync(
+        IDbConnection db,
+        DmIndex index,
+        bool isConcurrent,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Checks whether a table has a policy.
     /// </summary>
     /// <param name="db">The database connection.</param>

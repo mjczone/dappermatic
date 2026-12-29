@@ -585,6 +585,11 @@ public partial class SqlServerMethods
         var whereTableLike = string.IsNullOrWhiteSpace(tableNameFilter) ? null : ToLikeString(tableNameFilter);
         var whereIndexLike = string.IsNullOrWhiteSpace(indexNameFilter) ? null : ToLikeString(indexNameFilter);
 
+        // SQL Server 2019 and 2022 added these
+        var version = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
+        var optimizesForSequentialKey = version >= new Version(15, 0) ? "ind.optimize_for_sequential_key" : "0";
+        var columnstoreOrder = version >= new Version(16, 0) ? "ic.column_store_order_ordinal" : "0";
+
         var sql = $"""
             SELECT
                 SCHEMA_NAME(t.schema_id) as schema_name,
@@ -595,21 +600,36 @@ public partial class SqlServerMethods
                 ic.is_included_column as is_included_column,
                 ic.is_descending_key as is_descending_key,
                 ind.filter_definition as condition,
-                -- what DmIndex cannot describe
+                CAST(ind.type AS int) as index_type,
+                CAST({columnstoreOrder} AS int) as columnstore_order,
+                CAST(ind.fill_factor AS int) as fill_factor,
+                COALESCE((
+                    SELECT CAST(MAX(p.data_compression) AS int) FROM sys.partitions p
+                    WHERE p.object_id = ind.object_id AND p.index_id = ind.index_id
+                ), 0) as compression,
+                ind.ignore_dup_key as ignores_duplicate_keys,
+                -- what DmSqlServerIndex cannot describe
                 CASE
-                    WHEN ind.type <> 2 THEN LOWER(ind.type_desc)
+                    WHEN ind.type NOT IN (1, 2, 5, 6) THEN LOWER(ind.type_desc)
                     WHEN ind.is_disabled = 1 THEN 'disabled'
-                    WHEN ind.ignore_dup_key = 1 THEN 'ignore_dup_key'
-                    WHEN ind.fill_factor NOT IN (0, 100) THEN 'fill factor'
-                    WHEN EXISTS (
-                        SELECT 1 FROM sys.partitions p
-                        WHERE p.object_id = ind.object_id AND p.index_id = ind.index_id AND p.data_compression <> 0
-                    ) THEN 'compression'
+                    WHEN ind.is_padded = 1 THEN 'padded'
+                    WHEN ind.type IN (1, 2) AND (ind.allow_row_locks = 0 OR ind.allow_page_locks = 0) THEN 'lock settings'
+                    WHEN {optimizesForSequentialKey} = 1 THEN 'optimized for sequential keys'
+                    WHEN ds.is_default = 0 THEN 'filegroup or partitions'
+                    WHEN ind.type = 6 AND EXISTS (
+                        SELECT 1 FROM sys.index_columns ic
+                        WHERE ic.object_id = ind.object_id AND ic.index_id = ind.index_id AND {columnstoreOrder} > 0
+                    ) THEN 'order of a nonclustered columnstore index'
+                    WHEN 1 < (
+                        SELECT COUNT(DISTINCT p.data_compression) FROM sys.partitions p
+                        WHERE p.object_id = ind.object_id AND p.index_id = ind.index_id
+                    ) THEN 'different compression in each partition'
                 END as other_features
             FROM sys.indexes ind
                 INNER JOIN sys.tables t ON ind.object_id = t.object_id
                 INNER JOIN sys.index_columns ic ON  ind.object_id = ic.object_id and ind.index_id = ic.index_id
                 INNER JOIN sys.columns col ON ic.object_id = col.object_id and ic.column_id = col.column_id
+                LEFT JOIN sys.data_spaces ds ON ds.data_space_id = ind.data_space_id
             WHERE
                 ind.is_primary_key = 0 AND ind.is_unique_constraint = 0 AND t.is_ms_shipped = 0
                 -- the partition column is neither a key nor included; a columnstore index has no key
@@ -621,7 +641,7 @@ public partial class SqlServerMethods
             )}
                 {(string.IsNullOrWhiteSpace(whereTableLike) ? null : " AND t.name LIKE @whereTableLike")}
                 {(string.IsNullOrWhiteSpace(whereIndexLike) ? null : " AND ind.name LIKE @whereIndexLike")}
-            ORDER BY schema_name, table_name, index_name, ic.key_ordinal, ic.index_column_id
+            ORDER BY schema_name, table_name, index_name, ic.key_ordinal, columnstore_order, ic.index_column_id
             """;
 
         var results = await QueryAsync<(
@@ -633,6 +653,11 @@ public partial class SqlServerMethods
             bool is_included_column,
             bool is_descending_key,
             string? condition,
+            int index_type,
+            int columnstore_order,
+            int fill_factor,
+            int compression,
+            bool ignores_duplicate_keys,
             string? other_features
         )>(
                 db,
@@ -654,28 +679,51 @@ public partial class SqlServerMethods
                 .GroupBy(r => (r.schema_name, r.table_name, r.index_name))
                 .Select(g =>
                 {
-                    // A columnstore index has no key, and reports its columns as included
-                    var (hasKey, first) = (g.Any(r => !r.is_included_column), g.First());
-                    return new DmIndex(
+                    var first = g.First();
+                    var isColumnstore = first.index_type is 5 or 6;
+
+                    // A columnstore index has no key, and reports its columns as included. A clustered one has every column, and
+                    // only those that it is ordered by are in the model.
+                    var hasKey = g.Any(r => !r.is_included_column);
+                    var keys = first.index_type == 5
+                        ? g.Where(r => r.columnstore_order > 0)
+                        : g.Where(r => !hasKey || !r.is_included_column);
+                    var index = new DmSqlServerIndex(
                         g.Key.schema_name,
                         g.Key.table_name,
                         g.Key.index_name,
                         [
-                            .. g.Where(r => !hasKey || !r.is_included_column)
-                                .Select(r => new DmOrderedColumn(
-                                    r.column_name,
-                                    r.is_descending_key ? DmColumnOrder.Descending : DmColumnOrder.Ascending
-                                )),
+                            .. keys.Select(r => new DmOrderedColumn(
+                                r.column_name,
+                                r.is_descending_key ? DmColumnOrder.Descending : DmColumnOrder.Ascending
+                            )),
                         ],
-                        first.is_unique
+                        first.is_unique,
+                        isClustered: first.index_type is 1 or 5,
+                        isColumnstore
                     )
                     {
-                        IncludedColumns = [.. g.Where(r => hasKey && r.is_included_column).Select(r => r.column_name)],
+                        IncludedColumns =
+                        [
+                            .. g.Where(r => hasKey && !isColumnstore && r.is_included_column).Select(r => r.column_name),
+                        ],
                         Condition = first.condition is { } condition
                             ? SqlExpressionText.StripParentheses(condition)
                             : null,
+                        FillFactor = first.fill_factor,
+                        Compression = first.compression switch
+                        {
+                            1 => DmSqlServerCompression.Row,
+                            2 => DmSqlServerCompression.Page,
+                            4 => DmSqlServerCompression.ColumnstoreArchive,
+                            _ => DmSqlServerCompression.Default,
+                        },
+                        IgnoreDuplicateKeys = first.ignores_duplicate_keys,
                         OtherFeatures = first.other_features,
                     };
+
+                    // An index that every database can have is not one for SQL Server only
+                    return index.GetFeatures().Any() ? index : index.ToShared();
                 }),
         ];
     }

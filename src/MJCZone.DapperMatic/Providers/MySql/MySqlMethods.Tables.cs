@@ -376,15 +376,18 @@ public partial class MySqlMethods
             var defaultConstraints = allDefaultConstraints
                 .Where(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
+            var indexes = allIndexes
+                .Where(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
             var uniqueConstraints = allUniqueConstraints
                 .Where(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
+                // MySQL has a constraint for every unique index. That of a special one, such as an index on the first characters
+                // of a column, says too much.
+                .Where(t => !indexes.Any(x => x is DmMySqlIndex && x.IndexName == t.ConstraintName))
                 .ToArray();
             var primaryKeyConstraint = allPrimaryKeyConstraints.SingleOrDefault(t =>
                 t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase)
             );
-            var indexes = allIndexes
-                .Where(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
 
             var columns = new List<DmColumn>();
             foreach (var tableColumn in tableColumns)
@@ -397,7 +400,7 @@ public partial class MySqlMethods
                         )
                     )
                     || indexes.Any(i =>
-                        i is { IsUnique: true, Condition: null, Columns.Count: 1 }
+                        i is { IsUnique: true, Condition: null, Columns.Count: 1 } and not DmMySqlIndex { PrefixLengths.Count: > 0 }
                         && i.Columns.Any(c =>
                             c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
@@ -564,11 +567,12 @@ public partial class MySqlMethods
                             COLUMN_NAME AS column_name,
                             {expression} AS expression,
                             COALESCE(COLLATION, 'A') = 'D' AS is_descending,
-                            -- what DmIndex cannot describe
+                            INDEX_TYPE AS index_type,
+                            CASE WHEN INDEX_TYPE = 'SPATIAL' THEN NULL ELSE CAST(SUB_PART AS SIGNED) END AS prefix_length,
+                            {isIgnored} AS is_invisible,
+                            -- what DmMySqlIndex cannot describe
                             CASE
-                                WHEN INDEX_TYPE NOT IN ('BTREE', 'HASH') THEN LOWER(INDEX_TYPE)
-                                WHEN SUB_PART IS NOT NULL THEN 'part of a column'
-                                WHEN {isIgnored} THEN 'not used by queries'
+                                WHEN INDEX_TYPE NOT IN ('BTREE', 'HASH', 'FULLTEXT', 'SPATIAL', 'VECTOR') THEN LOWER(INDEX_TYPE)
                             END AS other_features
                         FROM
                             INFORMATION_SCHEMA.STATISTICS stats
@@ -592,31 +596,68 @@ public partial class MySqlMethods
             string? column_name,
             string? expression,
             bool is_descending,
+            string index_type,
+            long? prefix_length,
+            bool is_invisible,
             string? other_features
         )>(db, sql, new { whereTableLike, whereIndexLike }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+
+        // Only the statement that creates the table has the parser and the options
+        var options = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (
+            var table in results.Where(r => r.index_type is "FULLTEXT" or "VECTOR").Select(r => r.table_name).Distinct()
+        )
+        {
+            options[table] = await GetIndexOptionsAsync(db, table, tx, cancellationToken).ConfigureAwait(false);
+        }
 
         return
         [
             .. results
                 .GroupBy(r => (r.table_name, r.index_name))
-                .Select(g => new DmIndex(
-                    DefaultSchema,
-                    g.Key.table_name,
-                    g.Key.index_name,
-                    [
-                        .. g.Select(r =>
-                        {
-                            var order = r.is_descending ? DmColumnOrder.Descending : DmColumnOrder.Ascending;
-                            return r.column_name is null
-                                ? DmOrderedColumn.FromExpression(ReadExpression(r.expression!), order)
-                                : new DmOrderedColumn(r.column_name, order);
-                        }),
-                    ],
-                    g.First().is_unique
-                )
+                .Select(g =>
                 {
-                    OtherFeatures = g.Select(r => r.other_features).FirstOrDefault(o => o is not null),
+                    var first = g.First();
+                    var text = options.GetValueOrDefault(first.table_name)?.GetValueOrDefault(first.index_name) ?? string.Empty;
+                    var indexType = first.index_type switch
+                    {
+                        "FULLTEXT" => DmMySqlIndexType.FullText,
+                        "SPATIAL" => DmMySqlIndexType.Spatial,
+                        "VECTOR" => DmMySqlIndexType.Vector,
+                        _ => DmMySqlIndexType.Default,
+                    };
+                    var index = new DmMySqlIndex(
+                        DefaultSchema,
+                        g.Key.table_name,
+                        g.Key.index_name,
+                        [
+                            .. g.Select(r =>
+                            {
+                                var order = r.is_descending ? DmColumnOrder.Descending : DmColumnOrder.Ascending;
+                                return r.column_name is null
+                                    ? DmOrderedColumn.FromExpression(ReadExpression(r.expression!), order)
+                                    : new DmOrderedColumn(r.column_name, order);
+                            }),
+                        ],
+                        first.is_unique,
+                        indexType
+                    )
+                    {
+                        PrefixLengths = g.Any(r => r.prefix_length is not null)
+                            ? [.. g.Select(r => (int)(r.prefix_length ?? 0))]
+                            : [],
+                        IsInvisible = first.is_invisible,
+                        Parser = StoredParser().Match(text) is { Success: true } parser ? parser.Groups["parser"].Value : null,
+                        Options =
+                            indexType == DmMySqlIndexType.Vector
+                                ? [.. StoredOption().Matches(text).Select(o => $"{o.Groups["name"]}={o.Groups["value"]}")]
+                                : [],
+                        OtherFeatures = g.Select(r => r.other_features).FirstOrDefault(o => o is not null),
+                    };
+
+                    // An index that every database can have is not one for MySQL only
+                    return index.GetFeatures().Any() ? index : index.ToShared();
                 }),
         ];
     }

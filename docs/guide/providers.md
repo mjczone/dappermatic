@@ -65,7 +65,7 @@ await connection.CreateTableIfNotExistsAsync(table);
 **Key Features:**
 
 - Auto-increment columns via `AUTO_INCREMENT`
-- Full-text search indexes
+- [Full-text and spatial indexes](./extension-methods/index-methods#mysql-and-mariadb-indexes)
 - Spatial data types and functions
 - JSON column type support
 - Partitioning support
@@ -98,7 +98,7 @@ await connection.CreateTableIfNotExistsAsync(table);
 - Advanced data types (arrays, JSON, UUID, etc.)
 - Full ACID compliance
 - Excellent performance with large datasets
-- Rich indexing options (GiST, GIN, SP-GiST, BRIN)
+- [GIN, GiST, SP-GiST, BRIN and hash indexes](./extension-methods/index-methods#postgresql-indexes)
 - Native array support in DapperMatic
 
 **Limitations:**

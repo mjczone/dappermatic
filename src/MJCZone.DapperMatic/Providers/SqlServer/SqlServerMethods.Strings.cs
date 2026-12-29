@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Security;
@@ -202,7 +203,75 @@ public partial class SqlServerMethods
     /// </summary>
     /// <param name="index">The new index, which has the name of the old one.</param>
     /// <returns>The SQL statement.</returns>
-    protected virtual string SqlReplaceIndex(DmIndex index) => $"{SqlCreateIndex(index)} WITH (DROP_EXISTING = ON)";
+    protected virtual string SqlReplaceIndex(DmIndex index) => SqlCreateIndex(index, "DROP_EXISTING = ON");
+
+    /// <inheritdoc/>
+    protected override string SqlCreateIndex(DmIndex index) => SqlCreateIndex(index, null);
+
+    /// <summary>
+    /// Generates an SQL statement to create an index.
+    /// </summary>
+    /// <param name="index">The index, which has only what the database supports.</param>
+    /// <param name="option">One more option for the statement, such as the one that replaces an index.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlCreateIndex(DmIndex index, string? option)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        var own = index as DmSqlServerIndex ?? new DmSqlServerIndex(index.IndexName, []);
+        ValidateIndexFeatures(index);
+
+        // A clustered columnstore index has every column, so it names only the ones that it is ordered by
+        var hasEveryColumn = own is { IsClustered: true, IsColumnstore: true };
+        var definition =
+            !hasEveryColumn ? $" {SqlIndexDefinition(index)}"
+            : index.Columns.Count > 0 ? $" ORDER ({string.Join(", ", index.Columns.Select(c => QuoteName(c.ColumnName)))})"
+            : string.Empty;
+        List<string?> options =
+        [
+            own.FillFactor is 0 or 100 ? null : string.Create(CultureInfo.InvariantCulture, $"FILLFACTOR = {own.FillFactor}"),
+            own.Compression switch
+            {
+                DmSqlServerCompression.Row => "DATA_COMPRESSION = ROW",
+                DmSqlServerCompression.Page => "DATA_COMPRESSION = PAGE",
+                DmSqlServerCompression.ColumnstoreArchive => "DATA_COMPRESSION = COLUMNSTORE_ARCHIVE",
+                _ => null,
+            },
+            own.IgnoreDuplicateKeys ? "IGNORE_DUP_KEY = ON" : null,
+            option,
+        ];
+        options.RemoveAll(o => o is null);
+
+        return $"CREATE {(index.IsUnique ? "UNIQUE " : string.Empty)}{(own.IsClustered ? "CLUSTERED " : string.Empty)}"
+            + $"{(own.IsColumnstore ? "COLUMNSTORE " : string.Empty)}INDEX {QuoteName(index.IndexName)}"
+            + $" ON {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)}{definition}"
+            + (options.Count == 0 ? string.Empty : $" WITH ({string.Join(", ", options)})");
+    }
+
+    /// <summary>
+    /// Generates the words that make a constraint a primary key. It is nonclustered when an index of the table is clustered,
+    /// because a table can have only one.
+    /// </summary>
+    /// <param name="table">The table, with its indexes.</param>
+    /// <returns>The part of the statement.</returns>
+    protected override string SqlPrimaryKey(DmTable table)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return table.Indexes.Exists(i => i is DmSqlServerIndex { IsClustered: true })
+            ? "PRIMARY KEY NONCLUSTERED"
+            : base.SqlPrimaryKey(table);
+    }
+
+    /// <summary>
+    /// Generates SQL that returns the name of the clustered index of a table, which can be its primary key.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <returns>The SQL statement and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetClusteredIndexName(string? schemaName, string tableName) =>
+        (
+            "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(@TableName) AND type IN (1, 5)",
+            new { TableName = GetSchemaQualifiedIdentifierName(schemaName, tableName) }
+        );
 
     /// <summary>
     /// Generates SQL that returns the condition of an index as SQL Server stores it.

@@ -842,6 +842,38 @@ public class User
 
 Not every database supports all of these. See [what each database supports](./extension-methods/index-methods#what-each-database-supports), and what DapperMatic does if it does not.
 
+#### Indexes for one database
+
+Each database has an attribute for what only that database supports. It has everything that `[DmIndex]` has, and more:
+
+| Attribute | For example |
+|-----------|-------------|
+| [`[DmPostgreSqlIndex]`](./extension-methods/index-methods#postgresql-indexes) | GIN, GiST and BRIN indexes, operator classes |
+| [`[DmSqlServerIndex]`](./extension-methods/index-methods#sql-server-indexes) | Clustered and columnstore indexes, fill factor, compression |
+| [`[DmMySqlIndex]`](./extension-methods/index-methods#mysql-and-mariadb-indexes), also for MariaDB | Full-text, spatial and vector indexes, prefix lengths |
+| [`[DmSqliteIndex]`](./extension-methods/index-methods#sqlite-indexes) | Collations |
+
+
+```csharp
+[DmTable("app", "documents")]
+[DmPostgreSqlIndex(columnNames: ["data"], indexName: "ix_documents_data",
+    Method = "gin", OperatorClasses = ["jsonb_path_ops"])]
+public class Document
+{
+    // ...
+}
+```
+
+The other databases ignore this index. To have an index there too, give all of them the same name. Each database then uses the attribute that is for it. If there is none, it uses the `[DmIndex]`:
+
+```csharp
+[DmIndex(columnNames: ["title"], indexName: "ix_documents_title")]
+[DmPostgreSqlIndex(columnNames: ["title"], indexName: "ix_documents_title",
+    Method = "gin", OperatorClasses = ["gin_trgm_ops"])]
+[DmMySqlIndex(columnNames: ["title"], indexName: "ix_documents_title",
+    IndexType = DmMySqlIndexType.FullText)]
+```
+
 ## Renaming with PreviousNames
 
 To rename a table, column, index or constraint, change its name in the attribute and add the old name to `PreviousNames`. [Reconciliation](./extension-methods/reconciliation-methods#renames) and the [migrator](./migrations#renaming-tables-and-columns) then rename the existing element and keep its data. Without `PreviousNames`, they create a new, empty element.
@@ -888,10 +920,11 @@ The attributes do nothing on their own. The [migrator](./migrations#dropping-col
 
 ## Attributes for One Database
 
-Some attributes are for one database only. For example, the attributes for PostgreSQL start with `DmPostgreSql`, those for SQL Server with `DmSqlServer`, and those for MySQL and MariaDB with `DmMySql`. The other databases ignore them, so you can use the same model everywhere.
+Some attributes are for one database only. For example, the attributes for PostgreSQL start with `DmPostgreSql`, those for SQL Server with `DmSqlServer`, those for MySQL and MariaDB with `DmMySql`, and those for SQLite with `DmSqlite`. The other databases ignore them, so you can use the same model everywhere.
 
 | Attribute | Purpose |
 |-----------|---------|
+| `[DmPostgreSqlIndex]`, `[DmSqlServerIndex]`, `[DmMySqlIndex]`, `[DmSqliteIndex]` | An [index](#indexes-for-one-database) with what only that database supports |
 | `[DmPostgreSqlPolicy]` | A row-level security policy |
 | `[DmPostgreSqlRowSecurity]` | Row-level security without a policy, or for the owner too |
 | `[DmPostgreSqlGrant]` | Permissions for a role |
@@ -903,9 +936,9 @@ Some attributes are for one database only. For example, the attributes for Postg
 | `[DmMySqlGrant]` | Permissions for a role or user, on the table or on a view |
 | `[DmMySqlDroppedFilteredViews]` | Filtered views to drop |
 
-See [Row-Level Security](./row-level-security#policies-on-your-models) for examples.
+See [Row-Level Security](./row-level-security#policies-on-your-models) for examples of policies, permissions and views.
 
-If you build your models in code, add the same elements to `DmTable.ProviderElements`, such as `new DmPostgreSqlPolicy("org_member", "organization_id = app.current_org_id()")`.
+If you build your models in code, add an index such as `DmPostgreSqlIndex` to `DmTable.Indexes`. Add the other elements to `DmTable.ProviderElements`, such as `new DmPostgreSqlPolicy("org_member", "organization_id = app.current_org_id()")`.
 
 ## Complete Example
 

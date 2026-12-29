@@ -118,6 +118,11 @@ public sealed class DmTableReconciliationPlan
     public IReadOnlyList<DmProviderElement> IgnoredProviderElements { get; init; } = [];
 
     /// <summary>
+    /// Gets the indexes of the model that this database ignores, because they are only for another one.
+    /// </summary>
+    public IReadOnlyList<DmIndex> IgnoredIndexes { get; init; } = [];
+
+    /// <summary>
     /// Gets the elements that the model describes but that cannot be created yet, because a column
     /// they depend on is absent from the database and is not being added by this plan.
     /// </summary>

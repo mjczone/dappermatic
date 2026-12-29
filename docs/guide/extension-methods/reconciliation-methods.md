@@ -244,7 +244,7 @@ foreach (var r in result.ReplacedIndexes)
 
 See [the rules for changing an index](../migrations#changing-an-index). The migrator replaces indexes by default.
 
-`ReducedIndexes` lists the indexes that the database has without a part that it [does not support](./index-methods#what-each-database-supports).
+`ReducedIndexes` lists the indexes that the database has without a part that it [does not support](./index-methods#what-each-database-supports). `IgnoredIndexes` lists the indexes that are [for another database](../data-annotations#indexes-for-one-database).
 
 ## Drops
 
