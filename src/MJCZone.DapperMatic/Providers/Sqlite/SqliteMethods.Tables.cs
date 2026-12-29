@@ -448,14 +448,14 @@ public partial class SqliteMethods
             // create a temporary table from the existing table's data
             await ExecuteAsync(
                     db,
-                    $"CREATE TEMP TABLE {GetQuotedIdentifier(tempTableName)} AS SELECT * FROM {GetQuotedIdentifier(tableName)}",
+                    SqlCopyToTemporaryTable(tableName, tempTableName),
                     tx: innerTx,
                     cancellationToken: cancellationToken
                 )
                 .ConfigureAwait(false);
 
             // drop the old table
-            await ExecuteAsync(db, $"DROP TABLE {GetQuotedIdentifier(tableName)}", tx: innerTx, cancellationToken: cancellationToken)
+            await ExecuteAsync(db, SqlDropStoredTable(tableName), tx: innerTx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
 
             var created = await CreateTableIfNotExistsAsync(db, updatedTable, innerTx, cancellationToken)
@@ -475,10 +475,9 @@ public partial class SqliteMethods
 
                 if (columnNamesInBothTables.Length > 0)
                 {
-                    var columnsToCopyString = string.Join(", ", columnNamesInBothTables.Select(GetQuotedIdentifier));
                     await ExecuteAsync(
                             db,
-                            $"INSERT INTO {QuoteName(updatedTable.TableName)} ({columnsToCopyString}) SELECT {columnsToCopyString} FROM {GetQuotedIdentifier(tempTableName)}",
+                            SqlCopyRows(tempTableName, updatedTable.TableName, columnNamesInBothTables),
                             tx: innerTx,
                             cancellationToken: cancellationToken
                         )
@@ -505,7 +504,7 @@ public partial class SqliteMethods
                 }
 
                 // drop the temp table
-                await ExecuteAsync(db, $"DROP TABLE {GetQuotedIdentifier(tempTableName)}", tx: innerTx, cancellationToken: cancellationToken)
+                await ExecuteAsync(db, SqlDropStoredTable(tempTableName), tx: innerTx, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
 
                 // commit the transaction only if we created it

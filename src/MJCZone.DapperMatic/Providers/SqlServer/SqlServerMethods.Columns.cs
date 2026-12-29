@@ -83,7 +83,7 @@ public partial class SqlServerMethods
             {
                 await ExecuteAsync(
                         db,
-                        $"ALTER TABLE {schemaQualifiedTableName} DROP CONSTRAINT {GetQuotedIdentifier(check.name)}",
+                        SqlDropStoredCheckConstraint(schemaName, tableName, check.name),
                         tx: activeTx,
                         cancellationToken: cancellationToken
                     )
@@ -91,18 +91,7 @@ public partial class SqlServerMethods
             }
 
             // sp_rename 'schema.table.oldcolumn', 'newcolumn', 'COLUMN'
-            await ExecuteAsync(
-                    db,
-                    "sp_rename @objname, @newname, @objtype",
-                    new
-                    {
-                        objname = fullColumnName,
-                        newname = newColumnName,
-                        objtype = "COLUMN",
-                    },
-                    tx: activeTx,
-                    cancellationToken: cancellationToken
-                )
+            await SpRenameAsync(db, fullColumnName, newColumnName, "COLUMN", activeTx, cancellationToken)
                 .ConfigureAwait(false);
 
             foreach (var check in checks)
@@ -115,7 +104,7 @@ public partial class SqlServerMethods
 
                 await ExecuteAsync(
                         db,
-                        $"ALTER TABLE {schemaQualifiedTableName} WITH CHECK ADD CONSTRAINT {GetQuotedIdentifier(check.name)} CHECK {definition}",
+                        SqlRestoreCheckConstraint(schemaName, tableName, check.name, definition),
                         tx: activeTx,
                         cancellationToken: cancellationToken
                     )
@@ -194,11 +183,16 @@ public partial class SqlServerMethods
             baseType.Contains("char", StringComparison.OrdinalIgnoreCase)
             || baseType.Contains("text", StringComparison.OrdinalIgnoreCase);
 
-        var collateClause = isCharacterType && !string.IsNullOrWhiteSpace(collation) ? $" COLLATE {collation}" : string.Empty;
-
         await ExecuteAsync(
                 db,
-                $"ALTER TABLE {schemaQualifiedTableName} ALTER COLUMN {GetQuotedIdentifier(columnName)} {sqlType}{collateClause} {(isNullable ? "NULL" : "NOT NULL")}",
+                SqlAlterColumn(
+                    schemaName,
+                    tableName,
+                    columnName,
+                    sqlType,
+                    isCharacterType && !string.IsNullOrWhiteSpace(collation) ? collation : null,
+                    isNullable
+                ),
                 tx: tx,
                 cancellationToken: cancellationToken
             )

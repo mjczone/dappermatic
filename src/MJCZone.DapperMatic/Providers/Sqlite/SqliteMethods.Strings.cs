@@ -66,6 +66,41 @@ public partial class SqliteMethods
 
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
     }
+
+    /// <summary>
+    /// Generates an SQL statement to copy a table and its rows to a new temporary table.
+    /// </summary>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="temporaryTableName">The name of the temporary table.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlCopyToTemporaryTable(string tableName, string temporaryTableName)
+    {
+        return $"CREATE TEMP TABLE {GetQuotedIdentifier(temporaryTableName)} AS SELECT * FROM {GetQuotedIdentifier(tableName)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to copy rows from one table to another.
+    /// </summary>
+    /// <param name="fromTableName">The table to copy the rows from.</param>
+    /// <param name="toTableName">The table to copy the rows to.</param>
+    /// <param name="columnNames">The columns to copy, which both tables have.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlCopyRows(string fromTableName, string toTableName, IEnumerable<string> columnNames)
+    {
+        var columns = string.Join(", ", columnNames.Select(GetQuotedIdentifier));
+        return $"INSERT INTO {QuoteName(toTableName)} ({columns}) SELECT {columns} FROM {GetQuotedIdentifier(fromTableName)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to drop a table by its exact name.
+    /// </summary>
+    /// <param name="tableName">The name of the table, exactly as the database has it.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlDropStoredTable(string tableName)
+    {
+        return $"DROP TABLE {GetQuotedIdentifier(tableName)}";
+    }
+
     #endregion // Table Strings
 
     #region Column Strings

@@ -142,9 +142,74 @@ public partial class PostgreSqlMethods
     {
         return $"DROP TABLE IF EXISTS {GetSchemaQualifiedIdentifierName(schemaName, tableName)} CASCADE";
     }
+
+    /// <summary>
+    /// Generates an SQL statement to drop a table, but none of the objects that depend on it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlDropOnlyTable(string? schemaName, string tableName)
+    {
+        return $"DROP TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to rename a constraint. Renaming a unique constraint also renames its index.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The current name of the constraint.</param>
+    /// <param name="newConstraintName">The new name of the constraint.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlRenameConstraint(
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        string newConstraintName
+    )
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} RENAME CONSTRAINT {QuoteName(constraintName)} TO {QuoteName(newConstraintName)}";
+    }
+
     #endregion // Table Strings
 
     #region Column Strings
+
+    /// <summary>
+    /// Generates an SQL statement to change the data type of a column, its nullability, or both.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="sqlType">The new data type, or null to leave it as it is.</param>
+    /// <param name="collation">The collation to keep, already quoted, or null for the default of the type.</param>
+    /// <param name="isNullable">Whether the column allows nulls, or null to leave that as it is.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlAlterColumn(
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string? sqlType,
+        string? collation,
+        bool? isNullable
+    )
+    {
+        var column = GetQuotedIdentifier(columnName);
+        var clauses = new List<string>();
+        if (sqlType is not null)
+        {
+            clauses.Add($"ALTER COLUMN {column} TYPE {sqlType}{(collation is null ? string.Empty : $" COLLATE {collation}")}");
+        }
+
+        if (isNullable is { } nullable)
+        {
+            clauses.Add($"ALTER COLUMN {column} {(nullable ? "DROP" : "SET")} NOT NULL");
+        }
+
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} {string.Join(", ", clauses)}";
+    }
+
     #endregion // Column Strings
 
     #region Check Constraint Strings
@@ -220,6 +285,30 @@ public partial class PostgreSqlMethods
     {
         return $"DROP INDEX {GetSchemaQualifiedIdentifierName(schemaName, indexName)} CASCADE";
     }
+
+    /// <summary>
+    /// Generates an SQL statement to drop an index, but none of the objects that depend on it.
+    /// </summary>
+    /// <param name="schemaName">The schema name, which is the table's.</param>
+    /// <param name="indexName">The index name.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlDropOnlyIndex(string? schemaName, string indexName)
+    {
+        return $"DROP INDEX {GetSchemaQualifiedIdentifierName(schemaName, indexName)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to rename an index.
+    /// </summary>
+    /// <param name="schemaName">The schema name, which is the table's.</param>
+    /// <param name="indexName">The current name of the index.</param>
+    /// <param name="newIndexName">The new name of the index.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlRenameIndex(string? schemaName, string indexName, string newIndexName)
+    {
+        return $"ALTER INDEX {GetSchemaQualifiedIdentifierName(schemaName, indexName)} RENAME TO {QuoteName(newIndexName)}";
+    }
+
     #endregion // Index Strings
 
     #region View Strings

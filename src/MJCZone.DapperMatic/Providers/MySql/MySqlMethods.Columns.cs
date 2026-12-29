@@ -50,8 +50,6 @@ public partial class MySqlMethods
         (schemaName, tableName, columnName) = NormalizeNames(schemaName, tableName, columnName);
         newColumnName = NormalizeName(newColumnName);
 
-        var schemaQualifiedTableName = GetSchemaQualifiedIdentifierName(schemaName, tableName);
-
         // Check MySQL version to determine syntax
         var version = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
 
@@ -73,18 +71,9 @@ public partial class MySqlMethods
                         .ToList()
                     : [];
 
-            var clauses = new List<string>();
-            clauses.AddRange(checks.Select(c => $"DROP CHECK {GetQuotedIdentifier(c.Name)}"));
-            clauses.Add($"RENAME COLUMN {GetQuotedIdentifier(columnName)} TO {GetQuotedIdentifier(newColumnName)}");
-            clauses.AddRange(
-                checks.Select(c =>
-                    $"ADD CONSTRAINT {GetQuotedIdentifier(c.Name)} CHECK {c.Clause.Replace($"`{columnName}`", $"`{newColumnName}`", StringComparison.OrdinalIgnoreCase)}"
-                )
-            );
-
             await ExecuteAsync(
                     db,
-                    $"ALTER TABLE {schemaQualifiedTableName} {string.Join(", ", clauses)}",
+                    SqlRenameColumn(schemaName, tableName, columnName, newColumnName, checks),
                     tx: tx,
                     cancellationToken: cancellationToken
                 )
@@ -104,12 +93,7 @@ public partial class MySqlMethods
 
             await ExecuteAsync(
                     db,
-                    $"""
-                    ALTER TABLE {schemaQualifiedTableName}
-                                        CHANGE {GetQuotedIdentifier(
-                        columnName
-                    )} {GetQuotedIdentifier(newColumnName)} {columnDefinition}
-                    """,
+                    SqlChangeColumn(schemaName, tableName, columnName, newColumnName, columnDefinition),
                     tx: tx,
                     cancellationToken: cancellationToken
                 )
@@ -173,10 +157,12 @@ public partial class MySqlMethods
 
         await ExecuteAsync(
                 db,
-                $"""
-                ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}
-                    MODIFY COLUMN {GetQuotedIdentifier(columnName)} {RestateColumnDefinition(definition, sqlType, isNullable)}
-                """,
+                SqlModifyColumn(
+                    schemaName,
+                    tableName,
+                    columnName,
+                    RestateColumnDefinition(definition, sqlType, isNullable)
+                ),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -286,7 +272,7 @@ public partial class MySqlMethods
     {
         var results = await QueryAsync<(string Table, string CreateTable)>(
                 db,
-                $"SHOW CREATE TABLE {GetQuotedIdentifier(tableName)}",
+                SqlShowCreateTable(tableName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )

@@ -131,7 +131,6 @@ public abstract partial class DatabaseMethodsBase
         var (schemaName, tableName, _) = NormalizeNames(table.SchemaName, table.TableName);
 
         var sql = new StringBuilder();
-        sql.Append($"CREATE TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} (");
 
         var tableConstraints = new DmTable(
             schemaName,
@@ -273,18 +272,7 @@ public abstract partial class DatabaseMethodsBase
             }
         }
 
-        sql.AppendLine();
-        sql.Append(')');
-
-        // TODO: for MySQL, we need to add the ENGINE=InnoDB; at the end of the CREATE TABLE statement
-        if (ProviderType == DbProviderType.MySql)
-        {
-            sql.Append(" DEFAULT CHARACTER SET utf8mb4 COLLATE `utf8mb4_unicode_ci` ENGINE = InnoDB");
-        }
-
-        sql.Append(';');
-
-        var createTableSqlStatement = sql.ToString();
+        var createTableSqlStatement = SqlCreateTable(schemaName, tableName, sql.ToString());
 
         await ExecuteAsync(db, createTableSqlStatement, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);

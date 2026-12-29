@@ -42,7 +42,7 @@ public partial class PostgreSqlMethods
         (schemaName, tableName, _) = NormalizeNames(schemaName, tableName);
         await ExecuteAsync(
                 db,
-                $"DROP TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}",
+                SqlDropOnlyTable(schemaName, tableName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -71,7 +71,7 @@ public partial class PostgreSqlMethods
         (schemaName, _, indexName) = NormalizeNames(schemaName, tableName, indexName);
         await ExecuteAsync(
                 db,
-                $"DROP INDEX {GetSchemaQualifiedIdentifierName(schemaName, indexName)}",
+                SqlDropOnlyIndex(schemaName, indexName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )

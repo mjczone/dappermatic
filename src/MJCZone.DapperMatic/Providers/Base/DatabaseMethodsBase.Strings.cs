@@ -731,6 +731,27 @@ public abstract partial class DatabaseMethodsBase
             """.Trim();
     }
 
+    /// <summary>
+    /// Generates an SQL statement to create a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="definitions">The definitions of the columns and constraints, separated by commas.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlCreateTable(string? schemaName, string tableName, string definitions)
+    {
+        return $"CREATE TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} ({definitions}{Environment.NewLine}){SqlCreateTableOptions()};";
+    }
+
+    /// <summary>
+    /// Generates the table options that follow the definitions in a CREATE TABLE statement.
+    /// </summary>
+    /// <returns>The options with a leading space, or an empty string.</returns>
+    protected virtual string SqlCreateTableOptions()
+    {
+        return string.Empty;
+    }
+
     #endregion // Table Strings
 
     #region Column Strings
@@ -746,6 +767,32 @@ public abstract partial class DatabaseMethodsBase
     {
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} DROP COLUMN {QuoteName(columnName)}";
     }
+
+    /// <summary>
+    /// Generates an SQL statement to add a column to a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnDefinition">The definition of the column, with its name.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlAddColumn(string? schemaName, string tableName, string columnDefinition)
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} ADD {columnDefinition}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to rename a column.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The current name of the column.</param>
+    /// <param name="newColumnName">The new name of the column.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlRenameColumn(string? schemaName, string tableName, string columnName, string newColumnName)
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} RENAME COLUMN {GetQuotedIdentifier(columnName)} TO {QuoteName(newColumnName)}";
+    }
+
     #endregion // Column Strings
 
     #region Check Constraint Strings

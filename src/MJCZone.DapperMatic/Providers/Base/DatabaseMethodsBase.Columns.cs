@@ -79,12 +79,13 @@ public abstract partial class DatabaseMethodsBase
 
         var columnDefinitionSql = SqlInlineColumnDefinition(table, column, tableConstraints, dbVersion);
 
-        var sql = new StringBuilder();
-        sql.Append(
-            $"ALTER TABLE {GetSchemaQualifiedIdentifierName(column.SchemaName, column.TableName)} ADD {columnDefinitionSql}"
-        );
-
-        await ExecuteAsync(db, sql.ToString(), tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await ExecuteAsync(
+                db,
+                SqlAddColumn(column.SchemaName, column.TableName, columnDefinitionSql),
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
 
         // ONLY add the primary key constraint if it didn't exist before and if it wasn't
         // already added as part of the column definition (in which case that tableConstraints.PrimaryKeyConstraint will be null)
@@ -458,16 +459,10 @@ public abstract partial class DatabaseMethodsBase
 
         (schemaName, tableName, columnName) = NormalizeNames(schemaName, tableName, columnName);
 
-        var schemaQualifiedTableName = GetSchemaQualifiedIdentifierName(schemaName, tableName);
-
         // As of version 3.25.0 released September 2018, SQLite supports renaming columns
         await ExecuteAsync(
                 db,
-                $"""
-                ALTER TABLE {schemaQualifiedTableName}
-                                    RENAME COLUMN {GetQuotedIdentifier(columnName)}
-                                            TO {QuoteName(newColumnName)}
-                """,
+                SqlRenameColumn(schemaName, tableName, columnName, newColumnName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )

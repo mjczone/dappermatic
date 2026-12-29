@@ -196,12 +196,121 @@ public partial class MySqlMethods
 
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
     }
+
+    /// <inheritdoc/>
+    protected override string SqlCreateTableOptions()
+    {
+        return " DEFAULT CHARACTER SET utf8mb4 COLLATE `utf8mb4_unicode_ci` ENGINE = InnoDB";
+    }
+
+    /// <summary>
+    /// Generates an SQL query for the statement that would create a table, as MySQL writes it.
+    /// </summary>
+    /// <param name="tableName">The table name, already normalized.</param>
+    /// <returns>The SQL query.</returns>
+    protected virtual string SqlShowCreateTable(string tableName)
+    {
+        return $"SHOW CREATE TABLE {GetQuotedIdentifier(tableName)}";
+    }
+
     #endregion // Table Strings
 
     #region Column Strings
+
+    /// <summary>
+    /// Generates an SQL statement to rename a column together with the check constraints that use it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The current name of the column.</param>
+    /// <param name="newColumnName">The new name of the column.</param>
+    /// <param name="checks">The check constraints that use the column, with their current expressions in parentheses.</param>
+    /// <returns>The SQL statement.</returns>
+    /// <remarks>
+    /// MySQL refuses to rename a column that a check constraint uses. MySQL writes the names of columns in an expression
+    /// between backquotes, so the column is found, and replaced, as <c>`name`</c>.
+    /// </remarks>
+    protected virtual string SqlRenameColumn(
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string newColumnName,
+        IReadOnlyCollection<(string Name, string Clause)> checks
+    )
+    {
+        var clauses = new List<string>();
+        clauses.AddRange(checks.Select(c => $"DROP CHECK {GetQuotedIdentifier(c.Name)}"));
+        clauses.Add($"RENAME COLUMN {GetQuotedIdentifier(columnName)} TO {GetQuotedIdentifier(newColumnName)}");
+        clauses.AddRange(
+            checks.Select(c =>
+                $"ADD CONSTRAINT {GetQuotedIdentifier(c.Name)} CHECK {c.Clause.Replace($"`{columnName}`", $"`{newColumnName}`", StringComparison.OrdinalIgnoreCase)}"
+            )
+        );
+
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} {string.Join(", ", clauses)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to rename a column on MySQL 5.7, which has to restate its definition.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The current name of the column.</param>
+    /// <param name="newColumnName">The new name of the column.</param>
+    /// <param name="columnDefinition">The definition of the column, without its name.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlChangeColumn(
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string newColumnName,
+        string columnDefinition
+    )
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} CHANGE {GetQuotedIdentifier(columnName)} {GetQuotedIdentifier(newColumnName)} {columnDefinition}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to replace the definition of a column.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="columnDefinition">The whole new definition, without the name. What it leaves out is lost.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlModifyColumn(string? schemaName, string tableName, string columnName, string columnDefinition)
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} MODIFY COLUMN {GetQuotedIdentifier(columnName)} {columnDefinition}";
+    }
+
     #endregion // Column Strings
 
     #region Check Constraint Strings
+
+    /// <summary>
+    /// Generates an SQL statement to replace a check constraint with the same one under a new name.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The current name of the constraint.</param>
+    /// <param name="newConstraintName">The new name of the constraint.</param>
+    /// <param name="expression">The condition in parentheses, as SHOW CREATE TABLE writes it.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlRenameCheckConstraint(
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        string newConstraintName,
+        string expression
+    )
+    {
+        return $"""
+            ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}
+                DROP CONSTRAINT {QuoteName(constraintName)},
+                ADD CONSTRAINT {QuoteName(newConstraintName)} CHECK {expression}
+            """;
+    }
+
     #endregion // Check Constraint Strings
 
     #region Default Constraint Strings
@@ -303,9 +412,60 @@ public partial class MySqlMethods
     {
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} DROP FOREIGN KEY {QuoteName(constraintName)}";
     }
+
+    /// <summary>
+    /// Generates an SQL statement to replace a foreign key with the same one under a new name.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="foreignKey">The foreign key as it is in the database.</param>
+    /// <param name="newConstraintName">The new name of the constraint.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlRenameForeignKeyConstraint(
+        string? schemaName,
+        string tableName,
+        DmForeignKeyConstraint foreignKey,
+        string newConstraintName
+    )
+    {
+        // The foreign key may reference a table in another database, and has to keep doing so.
+        var referencedTable = GetSchemaQualifiedIdentifierName(schemaName, foreignKey.ReferencedTableName);
+        if (foreignKey.ReferencedSchemaName is { } database)
+        {
+            referencedTable = $"`{database.Replace("`", "``", StringComparison.Ordinal)}`.{referencedTable}";
+        }
+
+        var columns = string.Join(", ", foreignKey.SourceColumns.Select(c => QuoteName(c.ColumnName)));
+        var referencedColumns = string.Join(", ", foreignKey.ReferencedColumns.Select(c => QuoteName(c.ColumnName)));
+
+        return $"""
+            ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}
+                DROP FOREIGN KEY {QuoteName(foreignKey.ConstraintName)},
+                ADD CONSTRAINT {QuoteName(newConstraintName)}
+                    FOREIGN KEY ({columns})
+                    REFERENCES {referencedTable} ({referencedColumns})
+                    ON DELETE {foreignKey.OnDelete.ToSql()}
+                    ON UPDATE {foreignKey.OnUpdate.ToSql()}
+            """;
+    }
+
     #endregion // Foreign Key Constraint Strings
 
     #region Index Strings
+
+    /// <summary>
+    /// Generates an SQL statement to rename an index.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="indexName">The current name of the index.</param>
+    /// <param name="newIndexName">The new name of the index.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlRenameIndex(string? schemaName, string tableName, string indexName, string newIndexName)
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} RENAME INDEX {QuoteName(indexName)} TO {QuoteName(newIndexName)}";
+    }
+
     #endregion // Index Strings
 
     #region View Strings

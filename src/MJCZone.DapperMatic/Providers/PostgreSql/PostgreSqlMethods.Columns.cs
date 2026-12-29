@@ -68,34 +68,32 @@ public partial class PostgreSqlMethods
             return false;
         }
 
-        var quotedColumnName = GetQuotedIdentifier(columnName);
-        var clauses = new List<string>();
+        var changesType = !IsSameSqlType(current[0].data_type, sqlType);
+        var changesNullability = current[0].not_null == isNullable;
+        string? collation = null;
 
-        if (!IsSameSqlType(current[0].data_type, sqlType))
+        if (changesType)
         {
             var baseType = sqlType.DiscardLengthPrecisionAndScaleFromSqlTypeName();
             var isCharacterType =
                 baseType.Contains("char", StringComparison.OrdinalIgnoreCase)
                 || baseType.Contains("text", StringComparison.OrdinalIgnoreCase);
 
-            var collateClause =
-                isCharacterType && !string.IsNullOrWhiteSpace(current[0].collation)
-                    ? $" COLLATE {current[0].collation}"
-                    : string.Empty;
-
-            clauses.Add($"ALTER COLUMN {quotedColumnName} TYPE {sqlType}{collateClause}");
+            collation = isCharacterType && !string.IsNullOrWhiteSpace(current[0].collation) ? current[0].collation : null;
         }
 
-        if (current[0].not_null == isNullable)
-        {
-            clauses.Add($"ALTER COLUMN {quotedColumnName} {(isNullable ? "DROP" : "SET")} NOT NULL");
-        }
-
-        if (clauses.Count > 0)
+        if (changesType || changesNullability)
         {
             await ExecuteAsync(
                     db,
-                    $"ALTER TABLE {schemaQualifiedTableName} {string.Join(", ", clauses)}",
+                    SqlAlterColumn(
+                        schemaName,
+                        tableName,
+                        columnName,
+                        changesType ? sqlType : null,
+                        collation,
+                        changesNullability ? isNullable : null
+                    ),
                     tx: tx,
                     cancellationToken: cancellationToken
                 )
