@@ -129,7 +129,10 @@ public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
         ];
         foreach (var step in steps)
         {
-            Assert.Single((await db.ReconcileTableAsync(Model(step))).Drift);
+            // The primary key stays nonclustered when the clustered index is gone, which is reported too
+            var drift = (await db.ReconcileTableAsync(Model(step))).Drift;
+            Assert.Single(drift, d => d.ElementType == DmSchemaElementType.Index);
+            Assert.All(drift, d => Assert.Contains(d.Name, (string[])["ixs_c", "primary key"]));
             using (var tx = db.BeginTransaction())
             {
                 var result = await db.ReconcileTableAsync(Model(step), replaceIndexes: true, tx: tx);

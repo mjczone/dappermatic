@@ -27,6 +27,11 @@ public abstract class DmProviderElement
     public virtual bool IsDrop => false;
 
     /// <summary>
+    /// Gets a value indicating whether the element is written in <c>CREATE TABLE</c>, so that it cannot be added afterwards.
+    /// </summary>
+    internal virtual bool IsPartOfTable => false;
+
+    /// <summary>
     /// Gets everything about the element that the database should match. The fingerprint of the model covers these values,
     /// so a value that is missing here can change without the migrator noticing.
     /// </summary>

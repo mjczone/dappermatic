@@ -784,7 +784,7 @@ public static partial class DbConnectionExtensions
             )
             .ConfigureAwait(false);
 
-        var actual = await db.GetTableAsync(table.SchemaName, table.TableName, tx, cancellationToken)
+        var actual = await Database(db).GetTableAsync(db, table.SchemaName, table.TableName, tx, cancellationToken)
             .ConfigureAwait(false);
 
         var renames = new List<DmSchemaRename>();
@@ -842,7 +842,9 @@ public static partial class DbConnectionExtensions
             }
             else if (found.Count == 1)
             {
-                actual = await db.GetTableAsync(table.SchemaName, found[0], tx, cancellationToken).ConfigureAwait(false);
+                actual = await Database(db)
+                    .GetTableAsync(db, table.SchemaName, found[0], tx, cancellationToken)
+                    .ConfigureAwait(false);
 
                 // The rename is planned for any filter but None: the alternative, creating the table afresh,
                 // would leave the data behind under the old name.

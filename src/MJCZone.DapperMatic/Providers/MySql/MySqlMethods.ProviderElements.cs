@@ -24,6 +24,47 @@ public partial class MySqlMethods
     }
 
     /// <inheritdoc/>
+    public override async Task ReadProviderElementsAsync(
+        IDbConnection db,
+        string? schemaName,
+        IReadOnlyList<DmTable> tables,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(tables);
+        if (tables.Count == 0)
+        {
+            return;
+        }
+
+        var views = await GetStoredFilteredViewsAsync(db, schemaName, null, tx, cancellationToken).ConfigureAwait(false);
+        var withGrants = await QueryAsync<string>(
+                db,
+                SqlGetTablesWithPermissions(),
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        foreach (var table in tables)
+        {
+            var own = views
+                .Where(v => v.View is not null && table.TableName.Equals(v.TableName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            table.ProviderElements.AddRange(own.Select(v => v.View!));
+
+            // Permissions on a filtered view belong to the table too
+            foreach (var name in own.Select(v => v.Name).Prepend(table.TableName).Where(withGrants.Contains))
+            {
+                var grants = await GetGrantsAsync(db, schemaName, name, tx, cancellationToken).ConfigureAwait(false);
+                table.ProviderElements.AddRange(
+                    name == table.TableName ? grants : grants.Select(g => new DmMySqlGrant(g.Role, g.Privileges, name))
+                );
+            }
+        }
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// Neither database can roll these statements back. The order keeps a failure safe: a view is there before the permissions
     /// on it are given.

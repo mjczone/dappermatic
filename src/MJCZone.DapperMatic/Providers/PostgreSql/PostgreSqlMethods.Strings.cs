@@ -540,6 +540,121 @@ public partial class PostgreSqlMethods
     }
 
     /// <summary>
+    /// Creates SQL that gets the tables of a schema with something that only PostgreSQL has.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetTablesWithElements(string? schemaName)
+    {
+        const string sql = """
+            SELECT
+                t.relname::text AS table_name,
+                pg_catalog.pg_get_userbyid(t.relowner)::text AS owner_name,
+                t.relrowsecurity AS is_enabled,
+                t.relforcerowsecurity AS is_forced,
+                EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = t.oid) AS has_policies,
+                t.relacl IS NOT NULL AS has_grants,
+                EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conrelid = t.oid AND c.contype = 'x'
+                ) AS has_exclusion_constraints
+            FROM pg_catalog.pg_class t
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+            WHERE t.relkind IN ('r', 'p') AND lower(s.nspname) = lower(@schemaName)
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the exclusion constraints on a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="constraintNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetExclusionConstraints(
+        string? schemaName,
+        string tableName,
+        string? constraintNameFilter = null
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(constraintNameFilter) ? null : ToLikeString(constraintNameFilter);
+        var sql = $"""
+            SELECT
+                c.conname::text AS constraint_name,
+                substr(pg_catalog.pg_get_constraintdef(c.oid), length('EXCLUDE ') + 1) AS definition
+            FROM pg_catalog.pg_constraint c
+                INNER JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+            WHERE c.contype = 'x' AND lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
+                {(where is null ? string.Empty : "AND lower(c.conname) LIKE @where")}
+            ORDER BY c.conname
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that adds an exclusion constraint to a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="constraint">The constraint.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateExclusionConstraint(
+        string? schemaName,
+        string tableName,
+        DmPostgreSqlExclusionConstraint constraint
+    )
+    {
+        ArgumentNullException.ThrowIfNull(constraint);
+        RequireSupportedName("exclusion constraint", constraint.Name, tableName);
+        SqlExpressionValidator.ValidateConstraintDefinition(constraint.Definition, nameof(constraint));
+
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+            + $" ADD CONSTRAINT {QuoteName(constraint.Name)} EXCLUDE {constraint.Definition}";
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the definition of the exclusion constraint on the temporary table.
+    /// </summary>
+    /// <param name="temporaryTableName">The name of the temporary table.</param>
+    /// <returns>SQL query.</returns>
+    protected virtual string SqlGetComparedExclusionConstraint(string temporaryTableName) =>
+        "SELECT substr(pg_catalog.pg_get_constraintdef(oid), length('EXCLUDE ') + 1) FROM pg_catalog.pg_constraint"
+        + $" WHERE contype = 'x' AND conrelid = '{GetSchemaQualifiedIdentifierName(TemporarySchema, temporaryTableName)}'::regclass";
+
+    /// <summary>
+    /// Creates SQL that renames an exclusion constraint.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="storedConstraintName">The name of the constraint, exactly as it is stored.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameExclusionConstraint(
+        string? schemaName,
+        string tableName,
+        string storedConstraintName,
+        string newConstraintName
+    ) =>
+        $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+        + $" RENAME CONSTRAINT {QuoteStoredName(storedConstraintName)} TO {QuoteName(newConstraintName)}";
+
+    /// <summary>
+    /// Creates SQL that drops an exclusion constraint.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="storedConstraintName">The name of the constraint, exactly as it is stored.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropExclusionConstraint(
+        string? schemaName,
+        string tableName,
+        string storedConstraintName
+    ) =>
+        $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+        + $" DROP CONSTRAINT {QuoteStoredName(storedConstraintName)}";
+
+    /// <summary>
     /// Creates SQL that adds a policy to a table.
     /// </summary>
     /// <param name="schemaName">Schema name.</param>

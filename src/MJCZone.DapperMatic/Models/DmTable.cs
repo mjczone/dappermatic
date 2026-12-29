@@ -163,18 +163,18 @@ public class DmTable
     public List<DmProviderElement> ProviderElements { get; set; } = [];
 
     /// <summary>
-    /// Returns a table that shares everything with this one except the provider elements, which it does not have.
+    /// Returns a table that shares everything with this one except the provider elements that can be added afterwards.
     /// </summary>
-    /// <returns>This table when it has none, otherwise a copy.</returns>
+    /// <returns>This table when it has no such elements, otherwise a copy.</returns>
     internal DmTable WithoutProviderElements()
     {
-        if (ProviderElements.Count == 0)
+        if (ProviderElements.TrueForAll(e => e.IsPartOfTable))
         {
             return this;
         }
 
         var copy = (DmTable)MemberwiseClone();
-        copy.ProviderElements = [];
+        copy.ProviderElements = [.. ProviderElements.Where(e => e.IsPartOfTable)];
         return copy;
     }
 

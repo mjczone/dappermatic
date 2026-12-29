@@ -256,7 +256,7 @@ public partial class SqlServerMethods
     protected override string SqlPrimaryKey(DmTable table)
     {
         ArgumentNullException.ThrowIfNull(table);
-        return table.Indexes.Exists(i => i is DmSqlServerIndex { IsClustered: true })
+        return HasNonclusteredPrimaryKey(table)
             ? "PRIMARY KEY NONCLUSTERED"
             : base.SqlPrimaryKey(table);
     }
@@ -272,6 +272,38 @@ public partial class SqlServerMethods
             "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(@TableName) AND type IN (1, 5)",
             new { TableName = GetSchemaQualifiedIdentifierName(schemaName, tableName) }
         );
+
+    /// <summary>
+    /// Generates SQL that finds the tables of a schema with something that only SQL Server has.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">A table, or null for every table.</param>
+    /// <returns>The SQL query and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetTablesWithElements(string? schemaName, string? tableName = null)
+    {
+        const string sql = """
+            SELECT
+                t.name AS table_name,
+                CAST(CASE WHEN EXISTS (
+                    SELECT 1 FROM sys.security_predicates p WHERE p.target_object_id = t.object_id
+                ) THEN 1 ELSE 0 END AS bit) AS has_policies,
+                CAST(CASE WHEN EXISTS (
+                    SELECT 1 FROM sys.database_permissions p WHERE p.class = 1 AND p.major_id = t.object_id AND p.minor_id = 0
+                ) THEN 1 ELSE 0 END AS bit) AS has_grants,
+                CAST(CASE WHEN EXISTS (
+                    SELECT 1 FROM sys.indexes i WHERE i.object_id = t.object_id AND i.is_primary_key = 1 AND i.type = 2
+                ) AND NOT EXISTS (
+                    -- With another clustered index, the key cannot be clustered
+                    SELECT 1 FROM sys.indexes i WHERE i.object_id = t.object_id AND i.type IN (1, 5)
+                ) THEN 1 ELSE 0 END AS bit) AS has_nonclustered_key,
+                CAST(CASE WHEN EXISTS (
+                    SELECT 1 FROM sys.indexes i WHERE i.object_id = t.object_id AND i.is_primary_key = 1 AND i.type = 1
+                ) THEN 1 ELSE 0 END AS bit) AS has_clustered_key
+            FROM sys.tables t
+            WHERE SCHEMA_NAME(t.schema_id) = @schemaName AND (@tableName IS NULL OR t.name = @tableName)
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName });
+    }
 
     /// <summary>
     /// Generates SQL that returns the condition of an index as SQL Server stores it.

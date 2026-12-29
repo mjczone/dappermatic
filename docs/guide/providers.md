@@ -965,7 +965,7 @@ This gives you consistent `Geometry`, `Point`, `LineString`, etc. types regardle
 | `geometry` | `Geometry` or `MySqlGeometry` or `string` | | | | | Spatial geometry type (NetTopologySuite or MySql.Data) |
 | `geometrycollection` | `GeometryCollection` or `MySqlGeometry` or `string` | | | | | Spatial collection (NetTopologySuite or MySql.Data) |
 | `int` | `int` | | | | | 32-bit integer |
-| `json` | MySQL: `JsonDocument`<br/>MariaDB: `string` | | | | Yes | JSON type (MySQL 5.7+) / TEXT with validation (MariaDB 10.x) |
+| `json` | `JsonDocument` | | | | Yes | JSON type (MySQL 5.7+) / TEXT with validation (MariaDB 10.x) |
 | `linestring` | `LineString` or `MySqlGeometry` or `string` | | | | | Spatial linestring (NetTopologySuite or MySql.Data) |
 | `longblob` | `byte[]` | | | | Yes | Large binary object (up to 4GB) |
 | `longtext` | `string` | | | | Yes | Large text (up to 4GB) |
@@ -991,7 +991,7 @@ This gives you consistent `Geometry`, `Point`, `LineString`, etc. types regardle
 
 ::: info MySQL vs MariaDB
 - **MySQL 5.7+**: `JSON` type is true binary JSON (`JsonDocument`)
-- **MariaDB 10.x**: `JSON` is an alias for `LONGTEXT` with JSON validation constraints (maps to `string`)
+- **MariaDB 10.x**: `JSON` is an alias for `LONGTEXT` with a check that the text is valid JSON. DapperMatic reads such a column as `json` (`JsonDocument`)
 :::
 
 ### PostgreSQL Types → .NET Types

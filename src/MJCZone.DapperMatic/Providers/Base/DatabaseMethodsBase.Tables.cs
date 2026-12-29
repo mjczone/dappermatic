@@ -409,9 +409,11 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Table name is required.", nameof(tableName));
         }
 
-        return (
-            await GetTablesAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false)
-        ).SingleOrDefault();
+        // The name is a pattern here, in which an underscore stands for any character
+        var tables = await GetTablesAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        return tables.Find(t => t.TableName == tableName)
+            ?? tables.Find(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
+            ?? tables.Find(t => t.TableName.Equals(NormalizeName(tableName), StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

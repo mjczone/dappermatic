@@ -91,6 +91,470 @@ public sealed class PostgreSqlConnectionMethods
     ) => _methods.CreateIndexIfNotExistsAsync(_db, index, isConcurrent, tx, cancellationToken);
 
     /// <summary>
+    /// Checks whether a table has an exclusion constraint.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesExclusionConstraintExistAsync<T>(
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => DoesExclusionConstraintExistAsync(typeof(T), constraintName, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether a table has an exclusion constraint.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesExclusionConstraintExistAsync(
+        Type type,
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return DoesExclusionConstraintExistAsync(schemaName, tableName, constraintName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Checks whether a table has an exclusion constraint.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesExclusionConstraintExistAsync(
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DoesExclusionConstraintExistAsync(_db, schemaName, tableName, constraintName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the names of the exclusion constraints on a table.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="constraintNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names, as they are stored.</returns>
+    public Task<List<string>> GetExclusionConstraintNamesAsync<T>(
+        string? constraintNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => GetExclusionConstraintNamesAsync(typeof(T), constraintNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the names of the exclusion constraints on a table.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="constraintNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names, as they are stored.</returns>
+    public Task<List<string>> GetExclusionConstraintNamesAsync(
+        Type type,
+        string? constraintNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return GetExclusionConstraintNamesAsync(schemaName, tableName, constraintNameFilter, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets the names of the exclusion constraints on a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names, as they are stored.</returns>
+    [OverloadResolutionPriority(1)]
+    public Task<List<string>> GetExclusionConstraintNamesAsync(
+        string? schemaName,
+        string tableName,
+        string? constraintNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetExclusionConstraintNamesAsync(_db, schemaName, tableName, constraintNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the exclusion constraints on a table.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="constraintNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The constraints, as PostgreSQL writes them.</returns>
+    public Task<List<DmPostgreSqlExclusionConstraint>> GetExclusionConstraintsAsync<T>(
+        string? constraintNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => GetExclusionConstraintsAsync(typeof(T), constraintNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the exclusion constraints on a table.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="constraintNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The constraints, as PostgreSQL writes them.</returns>
+    public Task<List<DmPostgreSqlExclusionConstraint>> GetExclusionConstraintsAsync(
+        Type type,
+        string? constraintNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return GetExclusionConstraintsAsync(schemaName, tableName, constraintNameFilter, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets the exclusion constraints on a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The constraints, as PostgreSQL writes them.</returns>
+    [OverloadResolutionPriority(1)]
+    public Task<List<DmPostgreSqlExclusionConstraint>> GetExclusionConstraintsAsync(
+        string? schemaName,
+        string tableName,
+        string? constraintNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetExclusionConstraintsAsync(_db, schemaName, tableName, constraintNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets an exclusion constraint.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The constraint, as PostgreSQL writes it, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlExclusionConstraint?> GetExclusionConstraintAsync<T>(
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => GetExclusionConstraintAsync(typeof(T), constraintName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets an exclusion constraint.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The constraint, as PostgreSQL writes it, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlExclusionConstraint?> GetExclusionConstraintAsync(
+        Type type,
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return GetExclusionConstraintAsync(schemaName, tableName, constraintName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets an exclusion constraint.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The constraint, as PostgreSQL writes it, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlExclusionConstraint?> GetExclusionConstraintAsync(
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetExclusionConstraintAsync(_db, schemaName, tableName, constraintName, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates an exclusion constraint. PostgreSQL refuses it when rows in the table break it.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="constraint">The constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateExclusionConstraintIfNotExistsAsync<T>(
+        DmPostgreSqlExclusionConstraint constraint,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => CreateExclusionConstraintIfNotExistsAsync(typeof(T), constraint, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates an exclusion constraint. PostgreSQL refuses it when rows in the table break it.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="constraint">The constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateExclusionConstraintIfNotExistsAsync(
+        Type type,
+        DmPostgreSqlExclusionConstraint constraint,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return CreateExclusionConstraintIfNotExistsAsync(schemaName, tableName, constraint, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates an exclusion constraint. PostgreSQL refuses it when rows in the table break it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraint">The constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateExclusionConstraintIfNotExistsAsync(
+        string? schemaName,
+        string tableName,
+        DmPostgreSqlExclusionConstraint constraint,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateExclusionConstraintIfNotExistsAsync(_db, schemaName, tableName, constraint, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates an exclusion constraint. PostgreSQL refuses it when rows in the table break it.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="definition">What follows <c>EXCLUDE</c> in SQL, such as <c>USING gist (room_id WITH =, during WITH &amp;&amp;)</c>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateExclusionConstraintIfNotExistsAsync<T>(
+        string constraintName,
+        string definition,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => CreateExclusionConstraintIfNotExistsAsync(typeof(T), constraintName, definition, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates an exclusion constraint. PostgreSQL refuses it when rows in the table break it.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="definition">What follows <c>EXCLUDE</c> in SQL, such as <c>USING gist (room_id WITH =, during WITH &amp;&amp;)</c>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateExclusionConstraintIfNotExistsAsync(
+        Type type,
+        string constraintName,
+        string definition,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return CreateExclusionConstraintIfNotExistsAsync(schemaName, tableName, constraintName, definition, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates an exclusion constraint. PostgreSQL refuses it when rows in the table break it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="definition">What follows <c>EXCLUDE</c> in SQL, such as <c>USING gist (room_id WITH =, during WITH &amp;&amp;)</c>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateExclusionConstraintIfNotExistsAsync(
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        string definition,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateExclusionConstraintIfNotExistsAsync(_db, schemaName, tableName, constraintName, definition, tx, cancellationToken);
+
+    /// <summary>
+    /// Replaces the exclusion constraint with the same name, in one transaction.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="constraint">The constraint as it should be.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> AlterExclusionConstraintIfExistsAsync<T>(
+        DmPostgreSqlExclusionConstraint constraint,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => AlterExclusionConstraintIfExistsAsync(typeof(T), constraint, tx, cancellationToken);
+
+    /// <summary>
+    /// Replaces the exclusion constraint with the same name, in one transaction.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="constraint">The constraint as it should be.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> AlterExclusionConstraintIfExistsAsync(
+        Type type,
+        DmPostgreSqlExclusionConstraint constraint,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return AlterExclusionConstraintIfExistsAsync(schemaName, tableName, constraint, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Replaces the exclusion constraint with the same name, in one transaction.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraint">The constraint as it should be.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> AlterExclusionConstraintIfExistsAsync(
+        string? schemaName,
+        string tableName,
+        DmPostgreSqlExclusionConstraint constraint,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.AlterExclusionConstraintIfExistsAsync(_db, schemaName, tableName, constraint, tx, cancellationToken);
+
+    /// <summary>
+    /// Renames an exclusion constraint.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameExclusionConstraintIfExistsAsync<T>(
+        string constraintName,
+        string newConstraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => RenameExclusionConstraintIfExistsAsync(typeof(T), constraintName, newConstraintName, tx, cancellationToken);
+
+    /// <summary>
+    /// Renames an exclusion constraint.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameExclusionConstraintIfExistsAsync(
+        Type type,
+        string constraintName,
+        string newConstraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return RenameExclusionConstraintIfExistsAsync(schemaName, tableName, constraintName, newConstraintName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Renames an exclusion constraint.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameExclusionConstraintIfExistsAsync(
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        string newConstraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.RenameExclusionConstraintIfExistsAsync(_db, schemaName, tableName, constraintName, newConstraintName, tx, cancellationToken);
+
+    /// <summary>
+    /// Drops an exclusion constraint.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropExclusionConstraintIfExistsAsync<T>(
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => DropExclusionConstraintIfExistsAsync(typeof(T), constraintName, tx, cancellationToken);
+
+    /// <summary>
+    /// Drops an exclusion constraint.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropExclusionConstraintIfExistsAsync(
+        Type type,
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return DropExclusionConstraintIfExistsAsync(schemaName, tableName, constraintName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Drops an exclusion constraint.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropExclusionConstraintIfExistsAsync(
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DropExclusionConstraintIfExistsAsync(_db, schemaName, tableName, constraintName, tx, cancellationToken);
+
+    /// <summary>
     /// Checks whether a table has a policy.
     /// </summary>
     /// <typeparam name="T">The type representing the table.</typeparam>

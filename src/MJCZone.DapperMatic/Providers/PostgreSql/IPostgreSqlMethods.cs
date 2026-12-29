@@ -30,6 +30,181 @@ public interface IPostgreSqlMethods : IDatabaseMethods
     );
 
     /// <summary>
+    /// Checks whether a table has an exclusion constraint.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint exists; otherwise, <c>false</c>.</returns>
+    Task<bool> DoesExclusionConstraintExistAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Gets the names of the exclusion constraints on a table.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names, as they are stored.</returns>
+    Task<List<string>> GetExclusionConstraintNamesAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string? constraintNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Gets the exclusion constraints on a table.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The constraints, as PostgreSQL writes them.</returns>
+    Task<List<DmPostgreSqlExclusionConstraint>> GetExclusionConstraintsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string? constraintNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Gets an exclusion constraint.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The constraint, as PostgreSQL writes it, or null if it does not exist.</returns>
+    Task<DmPostgreSqlExclusionConstraint?> GetExclusionConstraintAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Creates an exclusion constraint. PostgreSQL refuses it when rows in the table break it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraint">The constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was created; otherwise, <c>false</c>.</returns>
+    Task<bool> CreateExclusionConstraintIfNotExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        DmPostgreSqlExclusionConstraint constraint,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Creates an exclusion constraint. PostgreSQL refuses it when rows in the table break it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="definition">What follows <c>EXCLUDE</c> in SQL, such as <c>USING gist (room_id WITH =, during WITH &amp;&amp;)</c>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was created; otherwise, <c>false</c>.</returns>
+    Task<bool> CreateExclusionConstraintIfNotExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        string definition,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Replaces the exclusion constraint with the same name, in one transaction.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraint">The constraint as it should be.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint exists; otherwise, <c>false</c>.</returns>
+    Task<bool> AlterExclusionConstraintIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        DmPostgreSqlExclusionConstraint constraint,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Renames an exclusion constraint.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was renamed; otherwise, <c>false</c>.</returns>
+    Task<bool> RenameExclusionConstraintIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        string newConstraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Drops an exclusion constraint.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The name of the constraint.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the constraint was dropped; otherwise, <c>false</c>.</returns>
+    Task<bool> DropExclusionConstraintIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Checks whether a table has a policy.
     /// </summary>
     /// <param name="db">The database connection.</param>

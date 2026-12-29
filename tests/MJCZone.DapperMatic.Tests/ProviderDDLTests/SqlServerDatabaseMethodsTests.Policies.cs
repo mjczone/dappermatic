@@ -77,6 +77,13 @@ public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
 
         var forced = await PolicyMigrator(tables).MigrateAsync(db, force: true);
         Assert.All(forced.Tables, t => Assert.False(t.Reconciliation!.Changed));
+
+        // What was read creates the same tables again. The policies of other tables use the two that are left out.
+        foreach (var name in tables.Select(t => t.TableName).Where(n => n is not ("orders" or "memberships")))
+        {
+            var read = await AssertCreatesTheSameAgainAsync(db, "rls", name);
+            Assert.NotEmpty(read.ProviderElements);
+        }
     }
 
     [Fact]
@@ -207,6 +214,72 @@ public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
     }
 
     [Fact]
+    public async Task What_was_not_created_by_dappermatic_is_read_back_too_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        await ExecuteEachAsync(
+            db,
+            "CREATE FUNCTION rls.by_hand(@id int) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @id > 1"
+        );
+        await PolicyMigrator(Guide("foreign_policy", new DmSqlServerGrant("dm_app", DmSqlServerTablePrivileges.ReadWrite)))
+            .MigrateAsync(db);
+        await db.ExecuteAsync("CREATE SECURITY POLICY rls.made_by_hand ADD FILTER PREDICATE rls.by_hand(id) ON rls.foreign_policy");
+
+        var read = (await db.GetTableAsync("rls", "foreign_policy"))!;
+        Assert.Equal(["dm_app", "made_by_hand"], read.ProviderElements.Select(e => e.Name).Order(StringComparer.Ordinal));
+        var plan = await db.GetTableReconciliationPlanAsync(read, applySafeAlterations: true, applyDrops: true);
+        Assert.False(plan.HasChanges, string.Join("; ", plan.ProviderElementChanges));
+        Assert.Empty(plan.Drift);
+
+        await db.DropTableIfExistsAsync("rls", "foreign_policy");
+        Assert.True(await db.CreateTableIfNotExistsAsync(read));
+        await db.ExecuteAsync("INSERT INTO rls.foreign_policy (id) VALUES (1), (2)");
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT MAX(id) * COUNT(*) FROM rls.foreign_policy"));
+        Assert.False((await db.ReconcileTableAsync(read, applySafeAlterations: true)).Changed);
+        await db.DropTableIfExistsAsync("rls", "foreign_policy");
+    }
+
+    [Fact]
+    public async Task A_nonclustered_primary_key_survives_a_round_trip_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        var onColumn = Guide("heap", new DmSqlServerNonclusteredPrimaryKey());
+        var named = Guide("heap_too", new DmSqlServerNonclusteredPrimaryKey());
+        named.Columns[0].IsPrimaryKey = false;
+        named.PrimaryKeyConstraint = new DmPrimaryKeyConstraint("pk_two", [new("id"), new("title")]);
+        named.Columns.Single(c => c.ColumnName == "title").IsNullable = false;
+        await PolicyMigrator(onColumn).MigrateAsync(db);
+        await db.ReconcileTableAsync(named);
+
+        const string types = "SELECT type_desc FROM sys.indexes WHERE is_primary_key = 1 AND object_id = OBJECT_ID(@name)";
+        foreach (var table in new[] { onColumn, named })
+        {
+            Assert.Equal("NONCLUSTERED", await db.ExecuteScalarAsync<string>(types, new { name = $"rls.{table.TableName}" }));
+            var read = await AssertCreatesTheSameAgainAsync(db, "rls", table.TableName);
+            Assert.IsType<DmSqlServerNonclusteredPrimaryKey>(Assert.Single(read.ProviderElements));
+            Assert.Empty((await db.GetTableReconciliationPlanAsync(table)).Drift);
+
+            // An existing key does not change. It is reported.
+            table.ProviderElements.Clear();
+            var plan = await db.GetTableReconciliationPlanAsync(table, applySafeAlterations: true);
+            Assert.False(plan.HasChanges);
+            Assert.Contains("nonclustered", Assert.Single(plan.Drift).Description, StringComparison.Ordinal);
+        }
+
+        await db.CreateTableIfNotExistsAsync(Guide("in_order"));
+        Assert.Empty((await db.GetTableAsync("rls", "in_order"))!.ProviderElements);
+        var other = Guide("in_order", new DmSqlServerNonclusteredPrimaryKey());
+        Assert.Contains("is clustered", Assert.Single((await db.ReconcileTableAsync(other)).Drift).Description, StringComparison.Ordinal);
+
+        // A clustered index says it already
+        var clustered = Guide("by_title");
+        clustered.Indexes.Add(new DmSqlServerIndex("ix_title", [new("title")]) { IsClustered = true });
+        await db.CreateTableIfNotExistsAsync(clustered);
+        await AssertCreatesTheSameAgainAsync(db, "rls", "by_title");
+        Assert.Empty((await db.GetTableReconciliationPlanAsync(clustered)).Drift);
+    }
+
+    [Fact]
     public async Task A_declared_rename_renames_the_policy_Async()
     {
         using var db = await OpenPolicyDatabaseAsync();
@@ -290,7 +363,7 @@ public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
         Assert.False(migrated.IsComplete);
         Assert.Contains(migrated.Tables[0].Reconciliation!.Blocked, b => b.Name == "is_shared");
         Assert.Equal(["by_hand"], await db.SqlServer().GetPolicyNamesAsync("rls", "columns2"));
-        Assert.Equal("[rls].[shared_only]([is_shared])", (await db.SqlServer().GetPolicyAsync("rls", "columns2", "by_hand"))!.Filter);
+        Assert.Equal("EXISTS (SELECT 1 FROM [rls].[shared_only]([is_shared]))", (await db.SqlServer().GetPolicyAsync("rls", "columns2", "by_hand"))!.Filter);
     }
 
     [Fact]

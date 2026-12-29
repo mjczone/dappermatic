@@ -928,9 +928,12 @@ Some attributes are for one database only. For example, the attributes for Postg
 | `[DmPostgreSqlPolicy]` | A row-level security policy |
 | `[DmPostgreSqlRowSecurity]` | Row-level security without a policy, or for the owner too |
 | `[DmPostgreSqlGrant]` | Permissions for a role |
+| `[DmPostgreSqlExclusionConstraint]` | An [exclusion constraint](#exclusion-constraints-on-postgresql) |
+| `[DmPostgreSqlDroppedExclusionConstraints]` | Exclusion constraints to drop |
 | `[DmPostgreSqlDroppedPolicies]` | Policies to drop |
 | `[DmSqlServerPolicy]` | The security policy of the table |
 | `[DmSqlServerGrant]` | Permissions for a role or user |
+| `[DmSqlServerNonclusteredPrimaryKey]` | A [nonclustered primary key](#nonclustered-primary-keys-on-sql-server) |
 | `[DmSqlServerDroppedPolicies]` | Policies to drop |
 | `[DmMySqlFilteredView]` | A view that shows some of the rows, in place of a policy |
 | `[DmMySqlGrant]` | Permissions for a role or user, on the table or on a view |
@@ -939,6 +942,45 @@ Some attributes are for one database only. For example, the attributes for Postg
 See [Row-Level Security](./row-level-security#policies-on-your-models) for examples of policies, permissions and views.
 
 If you build your models in code, add an index such as `DmPostgreSqlIndex` to `DmTable.Indexes`. Add the other elements to `DmTable.ProviderElements`, such as `new DmPostgreSqlPolicy("org_member", "organization_id = app.current_org_id()")`.
+
+### Exclusion Constraints on PostgreSQL
+
+An exclusion constraint makes sure that no two rows match. For example, no two bookings of the same room can overlap:
+
+```csharp
+[DmPostgreSqlExclusionConstraint("ex_bookings_room", "USING gist (room_id WITH =, during WITH &&)")]
+public class Booking
+{
+    [DmColumn("room_id")]
+    public int RoomId { get; set; }
+
+    [DmColumn("during", providerDataType: "{postgresql:tstzrange}")]
+    public NpgsqlRange<DateTimeOffset> During { get; set; }
+}
+```
+
+The second argument is the SQL that follows `EXCLUDE`. It uses the names of columns, and can end with `WHERE (...)` or `DEFERRABLE`. To use `=` in a `gist` constraint, install the `btree_gist` extension first.
+
+The migrator creates the constraint, and replaces it when the definition in your model changes. If existing rows break the constraint, PostgreSQL refuses it, and the run stops and rolls back. To compare the definitions, the migrator needs the `TEMPORARY` permission on the database, which every role has by default. Without it, the migrator only reports the difference. To rename a constraint, set `PreviousNames`. To drop one, add its name to `[DmPostgreSqlDroppedExclusionConstraints]`. When you drop a column, PostgreSQL also drops the exclusion constraints that use it.
+
+`db.PostgreSql()` has [methods for exclusion constraints](./extension-methods/postgresql-methods#exclusion-constraints) too.
+
+### Nonclustered Primary Keys on SQL Server
+
+SQL Server stores the rows of a table in the order of its primary key. To store them without an order, make the key nonclustered:
+
+```csharp
+[DmSqlServerNonclusteredPrimaryKey]
+public class ImportedRow
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public Guid Id { get; set; }
+}
+```
+
+To store the rows in another order, add a [clustered index](#indexes-for-one-database) instead. The primary key is then nonclustered without this attribute.
+
+DapperMatic uses the attribute only when it creates the table. If the key of an existing table differs, DapperMatic reports it as drift and does not change it.
 
 ## Complete Example
 

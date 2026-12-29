@@ -1,6 +1,6 @@
 # PostgreSQL Methods
 
-`db.PostgreSql()` has the methods for features that only PostgreSQL has: policies, grants, roles, session value functions and security-invoker views. On any other database it throws `NotSupportedException`.
+`db.PostgreSql()` has the methods for features that only PostgreSQL has: policies, exclusion constraints, grants, roles, session value functions and security-invoker views. On any other database it throws `NotSupportedException`.
 
 ```csharp
 var pg = db.PostgreSql();
@@ -48,6 +48,30 @@ if (!await pg.CreatePolicyIfNotExistsAsync<Project>(policy))
 ```
 
 PostgreSQL stores each condition in its own words. The text that you read back can therefore be different from the text that you wrote.
+
+## Exclusion constraints
+
+| Method | What it does |
+|--------|--------------|
+| `DoesExclusionConstraintExistAsync` | Checks whether an exclusion constraint exists. |
+| `GetExclusionConstraintAsync` | Gets one constraint, or `null`. |
+| `GetExclusionConstraintsAsync` | Gets the exclusion constraints of a table. The name filter accepts `*`. |
+| `GetExclusionConstraintNamesAsync` | Gets their names. |
+| `CreateExclusionConstraintIfNotExistsAsync` | Creates a constraint. |
+| `AlterExclusionConstraintIfExistsAsync` | Replaces a constraint with the one you give, in one transaction. |
+| `RenameExclusionConstraintIfExistsAsync` | Renames a constraint. |
+| `DropExclusionConstraintIfExistsAsync` | Drops a constraint. |
+
+Give the SQL that follows `EXCLUDE`:
+
+```csharp
+await pg.CreateExclusionConstraintIfNotExistsAsync<Booking>(
+    "ex_bookings_room",
+    "USING gist (room_id WITH =, during WITH &&)"
+);
+```
+
+PostgreSQL refuses to create the constraint when existing rows break it. You can also [declare the constraint on your model](../data-annotations#exclusion-constraints-on-postgresql).
 
 ## Grants
 

@@ -119,6 +119,40 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
 
         var forced = await PolicyMigrator(tables).MigrateAsync(db, force: true);
         Assert.All(forced.Tables, t => Assert.False(t.Reconciliation!.Changed));
+
+        // What was read creates the same tables again. The policies of other tables use the two that are left out.
+        foreach (var name in tables.Select(t => t.TableName).Where(n => n is not ("orders" or "memberships")))
+        {
+            var read = await AssertCreatesTheSameAgainAsync(db, "rls", name);
+            Assert.NotEmpty(read.ProviderElements);
+        }
+    }
+
+    /// <summary>
+    /// A table can be copied to a database that does not have its roles, once its provider elements are cleared.
+    /// </summary>
+    [Fact]
+    public async Task A_table_can_be_copied_without_the_roles_that_it_names_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        var pg = db.PostgreSql();
+        await pg.CreateRoleIfNotExistsAsync("dm_gone");
+        var table = new DmTable("rls", "copied", [new DmColumn("id", typeof(int), isPrimaryKey: true)])
+        {
+            ProviderElements = [new DmPostgreSqlPolicy("own", "id > 0", roles: ["dm_gone"])],
+        };
+        await db.CreateTableIfNotExistsAsync(table);
+        var read = (await db.GetTableAsync("rls", "copied"))!;
+        Assert.Contains(read.ProviderElements, e => e is DmPostgreSqlPolicy);
+        await db.DropTableIfExistsAsync("rls", "copied");
+        await pg.DropRoleIfExistsAsync("dm_gone");
+
+        // PostgreSQL refuses the policy, and the table goes with it
+        await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() => db.CreateTableIfNotExistsAsync(read));
+        Assert.False(await db.DoesTableExistAsync("rls", "copied"));
+
+        read.ProviderElements.Clear();
+        Assert.True(await db.CreateTableIfNotExistsAsync(read));
     }
 
     /// <summary>

@@ -138,7 +138,7 @@ internal static class SqliteSqlParser
 
     private static void AddCheckConstraint(DmTable table, DmColumn? column, SqliteClause clause)
     {
-        var expression = column is null ? clause.Expression : StripParentheses(clause.Expression);
+        var expression = StripParentheses(clause.Expression);
         if (string.IsNullOrWhiteSpace(expression))
         {
             return;

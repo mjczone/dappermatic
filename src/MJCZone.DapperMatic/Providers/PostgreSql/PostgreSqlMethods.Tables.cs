@@ -43,6 +43,7 @@ public partial class PostgreSqlMethods
                             case when (columns.attidentity = '') then 0 else 1 end as is_identity,
                             types.typname as data_type,
                         	format_type(columns.atttypid, columns.atttypmod) as data_type_ext,
+                            columns.attidentity = '' and pg_get_serial_sequence(quote_ident(schemas.nspname) || '.' || quote_ident(tables.relname), columns.attname) is not null as is_serial,
                             case
                                 when types.typtype = 'e' then 'text'
                                 when types.typtype = 'd' then format_type(types.typbasetype, types.typtypmod)
@@ -78,6 +79,7 @@ public partial class PostgreSqlMethods
             bool is_identity,
             string data_type,
             string data_type_ext,
+            bool is_serial,
             string? base_data_type
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
@@ -101,7 +103,7 @@ public partial class PostgreSqlMethods
                                 when r.contype = 'u' then 'UNIQUE'
                                 else 'OTHER'
                             end as constraint_type,
-                            pg_catalog.pg_get_constraintdef(r.oid, true) as constraint_definition,
+                            case when r.contype = 'c' then pg_catalog.pg_get_expr(r.conbin, r.conrelid, true) end as check_expression,
                             referenced_schemas.nspname as referenced_schema_name,
                             referenced_tables.relname as referenced_table_name,
                             array_to_string(r.conkey, ',') as column_ordinals_csv,
@@ -146,10 +148,10 @@ public partial class PostgreSqlMethods
             string supporting_index_name,
             /* CHECK, UNIQUE, FOREIGN KEY, PRIMARY KEY */
             string constraint_type,
-            string constraint_definition,
+            string? check_expression,
             string referenced_schema_name,
             string referenced_table_name,
-            string column_ordinals_csv,
+            string? column_ordinals_csv,
             string referenced_column_ordinals_csv,
             string delete_rule,
             string update_rule
@@ -213,7 +215,7 @@ public partial class PostgreSqlMethods
                 .Select(row =>
                 {
                     var sourceColumns = row
-                        .column_ordinals_csv.Split(',')
+                        .column_ordinals_csv!.Split(',')
                         .Select(r =>
                         {
                             return new DmOrderedColumn(
@@ -257,14 +259,12 @@ public partial class PostgreSqlMethods
                 .ToArray();
 
             var tableCheckConstraints = tableConstraintResults
-                .Where(t =>
-                    t.constraint_type.Equals("CHECK", StringComparison.OrdinalIgnoreCase)
-                    && t.constraint_definition.StartsWith("CHECK (", StringComparison.OrdinalIgnoreCase)
-                )
+                .Where(t => t.constraint_type.Equals("CHECK", StringComparison.OrdinalIgnoreCase))
                 .Select(c =>
                 {
-                    var columns = c
-                        .column_ordinals_csv.Split(',')
+                    // A check does not have to use a column
+                    var columns = (c.column_ordinals_csv ?? string.Empty)
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries)
                         .Select(r =>
                         {
                             return tableColumnResults.First(tcr => tcr.column_ordinal == int.Parse(r)).column_name;
@@ -275,17 +275,14 @@ public partial class PostgreSqlMethods
                         c.table_name,
                         columns.Length == 1 ? columns[0] : null,
                         c.constraint_name,
-                        c.constraint_definition.Substring(7).TrimEnd(')')
+                        c.check_expression!
                     );
                 })
                 .ToArray();
 
             var tableDefaultConstraints = tableColumnResults
                 // ignore default values that are sequences (from SERIAL columns)
-                .Where(t =>
-                    !string.IsNullOrWhiteSpace(t.column_default)
-                    && !t.column_default.StartsWith("nextval()", StringComparison.OrdinalIgnoreCase)
-                )
+                .Where(t => !string.IsNullOrWhiteSpace(t.column_default) && !IsSerial(t.is_serial, t.column_default))
                 .Select(c =>
                 {
                     return new DmDefaultConstraint(
@@ -303,7 +300,7 @@ public partial class PostgreSqlMethods
                 .Select(row =>
                 {
                     var columns = row
-                        .column_ordinals_csv.Split(',')
+                        .column_ordinals_csv!.Split(',')
                         .Select(r =>
                         {
                             return new DmOrderedColumn(
@@ -320,7 +317,7 @@ public partial class PostgreSqlMethods
                 .Select(row =>
                 {
                     var columns = row
-                        .column_ordinals_csv.Split(',')
+                        .column_ordinals_csv!.Split(',')
                         .Select(r =>
                         {
                             return new DmOrderedColumn(
@@ -349,14 +346,14 @@ public partial class PostgreSqlMethods
                             col.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                     )
-                    || indexes.Any(i =>
+                    || tableIndexes.Any(i =>
                         i is { IsUnique: true, Condition: null, Columns.Count: 1 }
                         && i.Columns.Any(c =>
                             c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                     );
 
-                var columnIsPartOfIndex = indexes.Any(i =>
+                var columnIsPartOfIndex = tableIndexes.Any(i =>
                     i.Columns.Any(c => c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase))
                 );
 
@@ -400,6 +397,18 @@ public partial class PostgreSqlMethods
                     normalizedLength = -1;
                 }
 
+                // PostgreSQL stores a serial column as an integer with a sequence that belongs to it
+                var dataType = tableColumn.data_type_ext ?? tableColumn.data_type;
+                if (IsSerial(tableColumn.is_serial, tableColumn.column_default))
+                {
+                    dataType = tableColumn.data_type switch
+                    {
+                        "int2" => PostgreSqlTypes.sql_smallserial,
+                        "int8" => PostgreSqlTypes.sql_bigserial,
+                        _ => PostgreSqlTypes.sql_serial,
+                    };
+                }
+
                 var column = new DmColumn(
                     tableColumn.schema_name,
                     tableColumn.table_name,
@@ -407,7 +416,7 @@ public partial class PostgreSqlMethods
                     dotnetTypeDescriptor.DotnetType,
                     new Dictionary<DbProviderType, string>
                     {
-                        { ProviderType, tableColumn.data_type_ext ?? tableColumn.data_type },
+                        { ProviderType, dataType },
                     },
                     normalizedLength,
                     dotnetTypeDescriptor.Precision,
@@ -445,7 +454,7 @@ public partial class PostgreSqlMethods
                 column.IsAutoIncrement = DetermineIsAutoIncrement(
                     column,
                     tableColumn.is_identity,
-                    tableColumn.data_type_ext ?? tableColumn.data_type
+                    dataType
                 );
 
                 columns.Add(column);
@@ -526,4 +535,7 @@ public partial class PostgreSqlMethods
             )
             .ConfigureAwait(false);
     }
+
+    private static bool IsSerial(bool ownsSequence, string? defaultExpression) =>
+        ownsSequence && defaultExpression?.StartsWith("nextval(", StringComparison.OrdinalIgnoreCase) == true;
 }

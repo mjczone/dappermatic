@@ -274,6 +274,39 @@ else
 
 **Returns:** `DmTable?` - Complete table model, or `null` if table doesn't exist
 
+### What a Table That You Read Contains
+
+`GetTableAsync` and `GetTablesAsync` read everything that a model can have. You can create the same table again from the result, for example in another database:
+
+```csharp
+DmTable table = (await source.GetTableAsync("app", "projects"))!;
+await target.CreateSchemaIfNotExistsAsync("app");
+await target.CreateTableIfNotExistsAsync(table);
+```
+
+`DmTable.ProviderElements` has the parts that only one database has:
+
+| Database | Provider elements |
+|----------|-------------------|
+| PostgreSQL | Row-level security, policies, exclusion constraints, and grants to roles other than the owner |
+| SQL Server | The security policy, permissions, and a nonclustered primary key |
+| MySQL and MariaDB | Filtered views, and permissions on the table and on these views |
+
+The roles and functions that these elements use must exist in the target database, or it refuses the table. To copy the table without them, clear the list:
+
+```csharp
+table.ProviderElements.Clear();
+```
+
+A few things look different from the model that you wrote, or are missing:
+
+- PostgreSQL and SQL Server store expressions in their own words. For example, `age > 0` can come back as `([age]>(0))`.
+- A security policy on SQL Server that you created by hand calls your own function. Its condition is read as `EXISTS (SELECT 1 FROM [schema].[function]([column]))`.
+- On MySQL and MariaDB, a unique constraint and a unique index are the same thing. An ordinary one is in both `UniqueConstraints` and `Indexes`.
+- Features that a model cannot describe are not read. Examples are computed columns, collations, triggers, partitions, and a `DENY` on SQL Server.
+
+You cannot write a `DmTable` as JSON, because its columns contain .NET types.
+
 ## Table Modification
 
 ### RenameTableIfExistsAsync

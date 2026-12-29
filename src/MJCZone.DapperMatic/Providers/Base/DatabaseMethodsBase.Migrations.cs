@@ -175,6 +175,15 @@ public abstract partial class DatabaseMethodsBase
     ) => Task.FromResult(IgnoreProviderElements(table));
 
     /// <inheritdoc/>
+    public virtual Task ReadProviderElementsAsync(
+        IDbConnection db,
+        string? schemaName,
+        IReadOnlyList<DmTable> tables,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.CompletedTask;
+
+    /// <inheritdoc/>
     public virtual Task<DmProviderElementPlan> ApplyProviderElementsAsync(
         IDbConnection db,
         DmTable table,

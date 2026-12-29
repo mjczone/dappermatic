@@ -24,6 +24,50 @@ public partial class SqlServerMethods
     }
 
     /// <inheritdoc/>
+    public override async Task ReadProviderElementsAsync(
+        IDbConnection db,
+        string? schemaName,
+        IReadOnlyList<DmTable> tables,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(tables);
+        var (sql, parameters) = SqlGetTablesWithElements(schemaName);
+        var rows = await QueryAsync<(
+            string Table,
+            bool HasPolicies,
+            bool HasGrants,
+            bool HasNonclusteredKey,
+            bool HasClusteredKey
+        )>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var table in tables)
+        {
+            var row = rows.Find(r => r.Table == table.TableName);
+            if (row.HasNonclusteredKey)
+            {
+                table.ProviderElements.Add(new DmSqlServerNonclusteredPrimaryKey());
+            }
+
+            if (row.HasPolicies)
+            {
+                table.ProviderElements.AddRange(
+                    await GetPoliciesAsync(db, schemaName, table.TableName, null, tx, cancellationToken)
+                        .ConfigureAwait(false)
+                );
+            }
+
+            if (row.HasGrants)
+            {
+                table.ProviderElements.AddRange(
+                    await GetGrantsAsync(db, schemaName, table.TableName, tx, cancellationToken).ConfigureAwait(false)
+                );
+            }
+        }
+    }
+
+    /// <inheritdoc/>
     public override Task<DmProviderElementPlan> ApplyProviderElementsAsync(
         IDbConnection db,
         DmTable table,
@@ -325,6 +369,30 @@ public partial class SqlServerMethods
             );
         }
 
+        var (keySql, keyParameters) = SqlGetTablesWithElements(schema, NormalizeName(existingTableName));
+        var key = (
+            await QueryAsync<(string Table, bool HasPolicies, bool HasGrants, bool IsNonclustered, bool IsClustered)>(
+                    db,
+                    keySql,
+                    keyParameters,
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false)
+        ).FirstOrDefault();
+        if (HasNonclusteredPrimaryKey(table) ? key.IsClustered : key.IsNonclustered)
+        {
+            var (expected, actual) = key.IsClustered ? ("nonclustered", "clustered") : ("clustered", "nonclustered");
+            drift.Add(
+                Drift(
+                    "primary key",
+                    expected,
+                    actual,
+                    $"The primary key is {actual}. SQL Server cannot change that: drop the key, and create it again."
+                )
+            );
+        }
+
         foreach (var group in own.OfType<DmSqlServerGrant>().GroupBy(g => g.Role, StringComparer.OrdinalIgnoreCase))
         {
             var grant = new DmSqlServerGrant(
@@ -403,7 +471,7 @@ public partial class SqlServerMethods
         {
             if (predicate.Condition is null)
             {
-                return false;
+                return condition == predicate.DeclarableCondition;
             }
 
             var used = GetColumnsInCondition(condition, columns);
@@ -442,7 +510,16 @@ public partial class SqlServerMethods
     {
         InvalidOperationException Refuse(string reason) => new($"The model for table '{table.TableName}' {reason}.");
 
-        if (own.Find(e => e is not DmSqlServerPolicy and not DmSqlServerDroppedPolicy and not DmSqlServerGrant) is { } unknown)
+        if (
+            own.Find(e =>
+                e
+                    is not DmSqlServerPolicy
+                        and not DmSqlServerDroppedPolicy
+                        and not DmSqlServerGrant
+                        and not DmSqlServerNonclusteredPrimaryKey
+            ) is
+            { } unknown
+        )
         {
             throw new NotSupportedException($"Table '{table.TableName}' has {unknown}, which the SQL Server provider does not know.");
         }
@@ -498,4 +575,11 @@ public partial class SqlServerMethods
 
     private DmProviderElementChange PolicyChange(string name, DmProviderElementChangeType type, string? description = null) =>
         new(ProviderType, "policy", name, type, description);
+
+    /// <summary>
+    /// Determines whether the primary key of a model is nonclustered, which it also is when an index is clustered.
+    /// </summary>
+    private static bool HasNonclusteredPrimaryKey(DmTable table) =>
+        table.ProviderElements.Exists(e => e is DmSqlServerNonclusteredPrimaryKey)
+        || table.Indexes.Exists(i => i is DmSqlServerIndex { IsClustered: true });
 }

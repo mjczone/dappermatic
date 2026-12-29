@@ -426,11 +426,7 @@ public partial class SqlServerMethods
                         DmSqlServerPolicy.FromDatabase(
                             policy.PolicyName,
                             [
-                                .. _predicates.Select(p =>
-                                    predicates.Find(s => s.Kind == p.Kind) is { } found
-                                        ? found.Condition ?? found.Definition
-                                        : null
-                                ),
+                                .. _predicates.Select(p => predicates.Find(s => s.Kind == p.Kind)?.DeclarableCondition),
                             ],
                             policy.IsEnabled
                         ),

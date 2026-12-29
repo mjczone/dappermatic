@@ -150,6 +150,12 @@ public class DmTableFingerprintTests
             new DmPostgreSqlGrant("r2", DmPostgreSqlTablePrivileges.Select),
             new DmPostgreSqlGrant("r", DmPostgreSqlTablePrivileges.ReadWrite),
             new DmPostgreSqlDroppedPolicy("p"),
+            new DmPostgreSqlExclusionConstraint("p", "a"),
+            new DmPostgreSqlExclusionConstraint("p2", "a"),
+            new DmPostgreSqlExclusionConstraint("p", "b"),
+            new DmPostgreSqlExclusionConstraint("p", "a", ["r"]),
+            new DmPostgreSqlDroppedExclusionConstraint("p"),
+            new DmSqlServerNonclusteredPrimaryKey(),
         ];
         var fingerprints = elements.Select(e =>
         {

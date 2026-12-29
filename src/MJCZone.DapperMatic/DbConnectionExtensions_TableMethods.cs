@@ -246,7 +246,7 @@ public static partial class DbConnectionExtensions
     {
         ArgumentNullException.ThrowIfNull(type);
         var (schemaName, tableName) = DmTableFactory.GetTableName(type);
-        return await Database(db).GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        return await db.GetTableAsync(schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -266,7 +266,16 @@ public static partial class DbConnectionExtensions
         CancellationToken cancellationToken = default
     )
     {
-        return await Database(db).GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        var methods = Database(db);
+        var table = await methods.GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        if (table is not null)
+        {
+            await methods
+                .ReadProviderElementsAsync(db, schemaName, [table], tx, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return table;
     }
 
     /// <summary>
@@ -286,9 +295,12 @@ public static partial class DbConnectionExtensions
         CancellationToken cancellationToken = default
     )
     {
-        return await Database(db)
+        var methods = Database(db);
+        var tables = await methods
             .GetTablesAsync(db, schemaName, tableNameFilter, tx, cancellationToken)
             .ConfigureAwait(false);
+        await methods.ReadProviderElementsAsync(db, schemaName, tables, tx, cancellationToken).ConfigureAwait(false);
+        return tables;
     }
 
     /// <summary>

@@ -59,6 +59,13 @@ public abstract class FilteredViewDatabaseMethodsTests(ITestOutputHelper output)
 
         var forced = await FilteredViewMigrator(tables).MigrateAsync(db, force: true);
         Assert.All(forced.Tables, t => Assert.False(t.Reconciliation!.Changed));
+
+        // What was read creates the same tables again. The view of another table uses the one that is left out.
+        foreach (var name in tables.Select(t => t.TableName).Where(n => n != "fv_orders"))
+        {
+            var read = await AssertCreatesTheSameAgainAsync(db, null, name);
+            Assert.NotEmpty(read.ProviderElements);
+        }
     }
 
     [Fact]
@@ -104,6 +111,22 @@ public abstract class FilteredViewDatabaseMethodsTests(ITestOutputHelper output)
         Assert.True(await db.CreateTableIfNotExistsAsync<FilteredProject>());
         Assert.True(await db.MySql().DoesFilteredViewExistAsync<FilteredProject>("fv_my_projects"));
         Assert.False((await db.ReconcileTableAsync<FilteredProject>()).Changed);
+    }
+
+    [Fact]
+    public async Task Filtered_views_and_permissions_are_read_back_Async()
+    {
+        using var db = await OpenFilteredViewDatabaseAsync();
+        await FilteredViewMigrator().AddTable<FilteredProject>().MigrateAsync(db);
+        await db.MySql().GrantAsync<FilteredProject>("fv_app", DmMySqlTablePrivileges.Insert);
+
+        var read = await AssertCreatesTheSameAgainAsync(db, null, "fv_projects");
+        Assert.Equal("fv_my_projects", Assert.Single(read.ProviderElements.OfType<DmMySqlFilteredView>()).Name);
+        Assert.Equal(
+            [(null, DmMySqlTablePrivileges.Insert), ("fv_my_projects", DmMySqlTablePrivileges.ReadWrite)],
+            read.ProviderElements.OfType<DmMySqlGrant>().Select(g => (g.On, g.Privileges)).OrderBy(g => g.On, StringComparer.Ordinal)
+        );
+        await db.MySql().RevokeAsync<FilteredProject>("fv_app", DmMySqlTablePrivileges.Insert);
     }
 
     [Fact]

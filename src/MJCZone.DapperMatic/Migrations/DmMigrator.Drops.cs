@@ -238,7 +238,7 @@ public sealed partial class DmMigrator
         var tables = new List<(TableDrop Drop, DmTable Table, List<string> ReferencedBy)>();
         foreach (var drop in drops)
         {
-            if (await db.GetTableAsync(drop.SchemaName, drop.TableName, tx, cancellationToken).ConfigureAwait(false) is not { } table)
+            if (await methods.GetTableAsync(db, drop.SchemaName, drop.TableName, tx, cancellationToken).ConfigureAwait(false) is not { } table)
             {
                 continue;
             }
@@ -298,7 +298,8 @@ public sealed partial class DmMigrator
     {
         DmTableDropResult Blocked(string reason) => new() { TableKey = drop.TableKey, Blocked = reason };
 
-        var table = await db.GetTableAsync(drop.SchemaName, drop.TableName, tx, cancellationToken).ConfigureAwait(false);
+        var methods = DatabaseMethodsProvider.GetMethods(db);
+        var table = await methods.GetTableAsync(db, drop.SchemaName, drop.TableName, tx, cancellationToken).ConfigureAwait(false);
         if (table is null)
         {
             return new DmTableDropResult { TableKey = drop.TableKey };
@@ -313,7 +314,6 @@ public sealed partial class DmMigrator
             return Blocked($"{reference} references it");
         }
 
-        var methods = DatabaseMethodsProvider.GetMethods(db);
         var refusals = await methods.GetChangeRefusalsAsync(db, table, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (refusals.ForTableDrop() is { } reason)
         {

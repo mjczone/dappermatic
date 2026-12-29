@@ -750,6 +750,14 @@ public partial class MySqlMethods
     #region Grant Strings
 
     /// <summary>
+    /// Creates SQL that gets the tables and views on which any role or user has permissions.
+    /// </summary>
+    /// <returns>SQL query.</returns>
+    protected virtual string SqlGetTablesWithPermissions() =>
+        "SELECT DISTINCT TABLE_NAME FROM INFORMATION_SCHEMA.TABLE_PRIVILEGES"
+        + " WHERE TABLE_SCHEMA = DATABASE() AND PRIVILEGE_TYPE <> 'USAGE'";
+
+    /// <summary>
     /// Creates SQL that lists the permissions on a table or view.
     /// </summary>
     /// <param name="schemaName">The schema name.</param>

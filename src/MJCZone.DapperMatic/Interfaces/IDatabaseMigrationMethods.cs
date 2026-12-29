@@ -193,6 +193,27 @@ public interface IDatabaseMigrationMethods
     );
 
     /// <summary>
+    /// Reads what tables have on this database only, such as policies, into <see cref="DmTable.ProviderElements"/>.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema of the tables.</param>
+    /// <param name="tables">The tables, as they were read.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
+    /// <remarks>
+    /// This is separate from <c>GetTablesAsync</c>, because it takes more queries, and most of the methods that read a table do
+    /// not need it.
+    /// </remarks>
+    Task ReadProviderElementsAsync(
+        IDbConnection db,
+        string? schemaName,
+        IReadOnlyList<DmTable> tables,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Brings what the model has for this database only in line with the model. The table exists.
     /// </summary>
     /// <param name="db">The database connection.</param>

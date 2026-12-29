@@ -72,12 +72,13 @@ var table = new DmTable(null /* or schemaName */, "Users")
 
 - `TableName` - Name of the table
 - `Columns` - Array of column definitions
-- `PrimaryKey` - Primary key constraint (optional)
-- `ForeignKeys` - Foreign key constraints
+- `PrimaryKeyConstraint` - Primary key constraint (optional)
+- `ForeignKeyConstraints` - Foreign key constraints
 - `CheckConstraints` - Check constraints
 - `DefaultConstraints` - Default value constraints
 - `UniqueConstraints` - Unique constraints
 - `Indexes` - Table indexes
+- `ProviderElements` - What only one database has, such as [policies and exclusion constraints](./data-annotations#attributes-for-one-database)
 
 ### DmColumn
 

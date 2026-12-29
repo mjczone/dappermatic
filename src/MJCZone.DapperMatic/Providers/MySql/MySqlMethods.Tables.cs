@@ -68,7 +68,7 @@ public partial class MySqlMethods
             string column_name,
             string table_collation,
             int column_ordinal,
-            string column_default,
+            string? column_default,
             bool is_primary_key,
             bool is_unique,
             bool is_indexed,
@@ -81,6 +81,8 @@ public partial class MySqlMethods
             string? extra
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+
+        var (isMariaDb, _, _) = await GetServerAsync(db, tx, cancellationToken).ConfigureAwait(false);
 
         // get primary key, unique key in a single query
         var constraintsSql = $"""
@@ -136,10 +138,10 @@ public partial class MySqlMethods
 
         var allDefaultConstraints = columnResults
             .Where(t =>
-                !string.IsNullOrWhiteSpace(t.column_default)
+                t.column_default is not null
                 &&
                 // MariaDB adds NULL as a default constraint, let's ignore it
-                !t.column_default.Equals("NULL", StringComparison.OrdinalIgnoreCase)
+                !(isMariaDb && t.column_default.Equals("NULL", StringComparison.OrdinalIgnoreCase))
             )
             .Select(c =>
             {
@@ -148,7 +150,7 @@ public partial class MySqlMethods
                     c.table_name,
                     c.column_name,
                     DbProviderUtils.GenerateDefaultConstraintName(c.table_name, c.column_name),
-                    c.column_default.Trim('(', ')')
+                    isMariaDb ? c.column_default! : ReadDefault(c.column_default!, c.data_type, c.extra)
                 );
             })
             .ToArray();
@@ -273,14 +275,11 @@ public partial class MySqlMethods
         // the table CHECK_CONSTRAINTS only exists starting MySQL 8.0.16 and MariaDB 10.2.1
         // resolve issue for MySQL 5.0.12+
         DmCheckConstraint[] allCheckConstraints = [];
+        var jsonColumns = new HashSet<(string TableName, string ColumnName)>();
         if (await SupportsCheckConstraintsAsync(db, tx, cancellationToken).ConfigureAwait(false))
         {
             // MariaDB names a check per table, and only its CHECK_CONSTRAINTS has TABLE_NAME: two tables' checks of one
             // name are told apart by it. MySQL names them per database.
-            var isMariaDb = (
-                await ExecuteScalarAsync<string>(db, "SELECT VERSION()", tx: tx, cancellationToken: cancellationToken)
-                    .ConfigureAwait(false) ?? string.Empty
-            ).Contains("MariaDB", StringComparison.OrdinalIgnoreCase);
             var checkConstraintsSql = $"""
 
                             SELECT
@@ -317,8 +316,14 @@ public partial class MySqlMethods
             )>(db, checkConstraintsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             allCheckConstraints = checkConstraintResults
+                .Where(t => !(isMariaDb && IsJsonCheck(t.table_name, t.constraint_name, t.check_expression)))
                 .Select(t =>
                 {
+                    if (!isMariaDb)
+                    {
+                        t.check_expression = ReadExpression(t.check_expression);
+                    }
+
                     if (string.IsNullOrWhiteSpace(t.column_name))
                     {
                         // try to associate the check constraint with a column
@@ -350,6 +355,18 @@ public partial class MySqlMethods
                     );
                 })
                 .ToArray();
+
+            // MariaDB has no type of its own for JSON: it is a longtext with this check, which it adds itself
+            bool IsJsonCheck(string tableName, string constraintName, string expression)
+            {
+                var isJson = expression == $"json_valid({QuoteStoredName(constraintName)})";
+                if (isJson)
+                {
+                    jsonColumns.Add((tableName, constraintName));
+                }
+
+                return isJson;
+            }
         }
 
         var allIndexes = await GetIndexesInternalAsync(
@@ -423,10 +440,15 @@ public partial class MySqlMethods
                     )
                     ?.i;
 
-                var dotnetTypeDescriptor = GetDotnetTypeOfStoredColumn(tableColumn.data_type_complete);
+                var dataType =
+                    tableColumn.data_type.Equals("longtext", StringComparison.OrdinalIgnoreCase)
+                    && jsonColumns.Contains((tableName, tableColumn.column_name))
+                        ? "json"
+                        : tableColumn.data_type_complete;
+                var dotnetTypeDescriptor = GetDotnetTypeOfStoredColumn(dataType);
 
                 // Parse the complete type to get display width for integer types
-                var sqlTypeDescriptor = new SqlTypeDescriptor(tableColumn.data_type_complete);
+                var sqlTypeDescriptor = new SqlTypeDescriptor(dataType);
 
                 var isUnicode =
                     dotnetTypeDescriptor.IsUnicode == true
@@ -470,7 +492,7 @@ public partial class MySqlMethods
                     tableColumn.table_name,
                     tableColumn.column_name,
                     dotnetTypeDescriptor.DotnetType,
-                    new Dictionary<DbProviderType, string> { { ProviderType, tableColumn.data_type_complete } },
+                    new Dictionary<DbProviderType, string> { { ProviderType, dataType } },
                     normalizedLength,
                     usePrecision,
                     tableColumn.numeric_scale,
@@ -660,5 +682,28 @@ public partial class MySqlMethods
                     return index.GetFeatures().Any() ? index : index.ToShared();
                 }),
         ];
+    }
+
+    /// <summary>
+    /// Reads a default as MySQL has to be given it again. MySQL returns only the value of a literal, without its quotes.
+    /// </summary>
+    private static string ReadDefault(string value, string dataType, string? extra)
+    {
+        var isCurrentTime = value.StartsWith("CURRENT_TIMESTAMP", StringComparison.OrdinalIgnoreCase);
+        if (extra?.Contains("DEFAULT_GENERATED", StringComparison.OrdinalIgnoreCase) == true && !isCurrentTime)
+        {
+            return $"({ReadExpression(value)})";
+        }
+
+        var isLiteral = dataType.ToLowerInvariant() switch
+        {
+            "tinyint" or "smallint" or "mediumint" or "int" or "bigint" or "decimal" or "float" or "double" or "bit" => false,
+            "datetime" or "timestamp" => !isCurrentTime,
+            "binary" or "varbinary" => !value.StartsWith("0x", StringComparison.Ordinal),
+            _ => true,
+        };
+        return isLiteral
+            ? $"'{value.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("'", "''", StringComparison.Ordinal)}'"
+            : value;
     }
 }

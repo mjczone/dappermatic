@@ -55,4 +55,9 @@ internal sealed class SqlServerStoredPredicate(
     /// Gets the condition in the function when DapperMatic created it; otherwise, null.
     /// </summary>
     public string? Condition { get; } = condition;
+
+    /// <summary>
+    /// Gets the condition that a policy can be created with again. A function that DapperMatic did not create can only be called.
+    /// </summary>
+    public string DeclarableCondition => Condition ?? $"EXISTS (SELECT 1 FROM {Definition})";
 }

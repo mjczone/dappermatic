@@ -241,6 +241,32 @@ internal static partial class SqlExpressionValidator
     }
 
     /// <summary>
+    /// Validates the definition of a constraint, which <c>ALTER TABLE</c> could follow with another change.
+    /// </summary>
+    /// <param name="definition">The definition, without the name of the constraint.</param>
+    /// <param name="parameterName">The parameter name for error reporting.</param>
+    /// <exception cref="ArgumentException">Thrown when the definition is invalid or could be more than a definition.</exception>
+    public static void ValidateConstraintDefinition(string definition, string parameterName = "definition")
+    {
+        ValidateCondition(definition, parameterName);
+
+        var depth = 0;
+        foreach (var c in QuotedTextRegex().Replace(definition, "''"))
+        {
+            depth += c switch
+            {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            if (c == ',' && depth == 0)
+            {
+                throw new ArgumentException("A definition cannot contain ',' outside parentheses", parameterName);
+            }
+        }
+    }
+
+    /// <summary>
     /// Performs basic validation on any SQL expression.
     /// </summary>
     /// <param name="expression">The expression to validate.</param>
