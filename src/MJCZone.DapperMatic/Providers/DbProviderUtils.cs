@@ -55,6 +55,16 @@ public static partial class DbProviderUtils
     }
 
     /// <summary>
+    /// Generates the name of a table's policy, for a database where a table has only one.
+    /// </summary>
+    /// <param name="tableName">The name of the table.</param>
+    /// <returns>The generated policy name.</returns>
+    public static string GeneratePolicyName(string tableName)
+    {
+        return tableName.ToRawIdentifier("policy");
+    }
+
+    /// <summary>
     /// Generates an index name.
     /// </summary>
     /// <param name="tableName">The name of the table.</param>

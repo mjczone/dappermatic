@@ -16,6 +16,7 @@ public partial class SqlServerMethods
     public override async Task<DmChangeRefusals> GetChangeRefusalsAsync(
         IDbConnection db,
         DmTable table,
+        DmChangeRelease? release = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )

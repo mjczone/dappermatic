@@ -24,5 +24,5 @@ public sealed class DmPostgreSqlDroppedPoliciesAttribute : DmProviderElementAttr
     public string[] PolicyNames { get; }
 
     /// <inheritdoc/>
-    public override IEnumerable<DmProviderElement> CreateElements() => PolicyNames.Select(n => new DmPostgreSqlDroppedPolicy(n));
+    public override IEnumerable<DmProviderElement> CreateElements(string tableName) => PolicyNames.Select(n => new DmPostgreSqlDroppedPolicy(n));
 }

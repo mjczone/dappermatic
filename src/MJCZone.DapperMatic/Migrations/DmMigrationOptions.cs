@@ -94,6 +94,13 @@ public sealed class DmMigrationOptions
     public Action<DmMigrationEvent>? Log { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the messages for <see cref="Log"/> name what a model declares for another
+    /// database, such as a PostgreSQL policy on SQL Server. When false, only
+    /// <see cref="Models.DmTableReconciliationResult.IgnoredProviderElements"/> lists it.
+    /// </summary>
+    public bool LogIgnoredProviderElements { get; set; } = true;
+
+    /// <summary>
     /// Copies the options for another schema's ledger.
     /// </summary>
     /// <param name="schemaName">The schema the copy's ledger lives in.</param>

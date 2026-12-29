@@ -12,6 +12,7 @@ public abstract class DmProviderElementAttribute : Attribute
     /// <summary>
     /// Creates the elements this attribute adds to the table's model.
     /// </summary>
+    /// <param name="tableName">The name of the table, for elements that are named after it.</param>
     /// <returns>The elements.</returns>
-    public abstract IEnumerable<DmProviderElement> CreateElements();
+    public abstract IEnumerable<DmProviderElement> CreateElements(string tableName);
 }

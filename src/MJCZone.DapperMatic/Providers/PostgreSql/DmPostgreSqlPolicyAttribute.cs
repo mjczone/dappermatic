@@ -64,6 +64,6 @@ public sealed class DmPostgreSqlPolicyAttribute : DmProviderElementAttribute
     public string[]? PreviousNames { get; set; }
 
     /// <inheritdoc/>
-    public override IEnumerable<DmProviderElement> CreateElements() =>
+    public override IEnumerable<DmProviderElement> CreateElements(string tableName) =>
         [new DmPostgreSqlPolicy(PolicyName, Using, WithCheck, Command, Roles, IsRestrictive, PreviousNames)];
 }

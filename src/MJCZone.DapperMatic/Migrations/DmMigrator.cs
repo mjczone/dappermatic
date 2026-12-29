@@ -383,7 +383,7 @@ public sealed partial class DmMigrator
         };
     }
 
-    private static string Describe(DmTableReconciliationResult result)
+    private string Describe(DmTableReconciliationResult result)
     {
         var parts = new List<string>();
         if (result.TableCreated)
@@ -418,7 +418,7 @@ public sealed partial class DmMigrator
             parts.Add(string.Join(", ", result.ProviderElementChanges));
         }
 
-        if (result.IgnoredProviderElements.Count > 0)
+        if (Options.LogIgnoredProviderElements && result.IgnoredProviderElements.Count > 0)
         {
             parts.Add($"ignored {string.Join(", ", result.IgnoredProviderElements)}, for another database");
         }

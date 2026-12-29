@@ -50,16 +50,37 @@ public interface IDatabaseMigrationMethods
     );
 
     /// <summary>
+    /// Runs work in the caller's transaction, or in one of its own when the caller has none. Work that fails is undone, where
+    /// the database can undo schema changes.
+    /// </summary>
+    /// <typeparam name="TResult">The type of the result.</typeparam>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The caller's transaction, or null.</param>
+    /// <param name="work">The work, given the transaction, which is null when the caller has one but did not pass it.</param>
+    /// <param name="commit">Whether to commit a transaction of its own. Otherwise it is rolled back.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The result of the work.</returns>
+    Task<TResult> InTransactionAsync<TResult>(
+        IDbConnection db,
+        IDbTransaction? tx,
+        Func<IDbTransaction?, Task<TResult>> work,
+        bool commit = true,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Gets the changes to a table that the database is known to refuse.
     /// </summary>
     /// <param name="db">The database connection.</param>
     /// <param name="table">The table as it exists in the database.</param>
+    /// <param name="release">The models whose elements step aside for a change, or null when none do.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The refusals.</returns>
     Task<DmChangeRefusals> GetChangeRefusalsAsync(
         IDbConnection db,
         DmTable table,
+        DmChangeRelease? release = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
@@ -174,6 +195,37 @@ public interface IDatabaseMigrationMethods
         bool applyChanges,
         bool applyDrops,
         IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Determines whether the elements that use a column have to be released before the column is altered.
+    /// </summary>
+    /// <param name="alteration">The alteration.</param>
+    /// <returns><c>true</c> if they do; otherwise, <c>false</c>.</returns>
+    bool NeedsRelease(DmColumnAlteration alteration);
+
+    /// <summary>
+    /// Drops the elements, such as SQL Server policies, that keep a table or its columns from being renamed. The caller
+    /// applies the provider elements of the models afterwards, which creates them again.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="table">The model of the table.</param>
+    /// <param name="existingTableName">The name the table has now. The table is about to be renamed when it differs from the model's.</param>
+    /// <param name="relatedTables">Other models whose elements can use the table.</param>
+    /// <param name="columnNames">The names, as they are now, of the columns that are about to be renamed.</param>
+    /// <param name="applyDrops">Whether the drops the model declares are made.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The elements that were dropped, each with its model.</returns>
+    Task<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>> ReleaseForRenamesAsync(
+        IDbConnection db,
+        DmTable table,
+        string existingTableName,
+        IReadOnlyList<DmTable> relatedTables,
+        IReadOnlyCollection<string> columnNames,
+        bool applyDrops,
+        IDbTransaction? tx,
         CancellationToken cancellationToken = default
     );
 

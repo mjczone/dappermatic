@@ -18,5 +18,5 @@ public sealed class DmPostgreSqlRowSecurityAttribute : DmProviderElementAttribut
     public bool Force { get; set; }
 
     /// <inheritdoc/>
-    public override IEnumerable<DmProviderElement> CreateElements() => [new DmPostgreSqlRowSecurity(Force)];
+    public override IEnumerable<DmProviderElement> CreateElements(string tableName) => [new DmPostgreSqlRowSecurity(Force)];
 }

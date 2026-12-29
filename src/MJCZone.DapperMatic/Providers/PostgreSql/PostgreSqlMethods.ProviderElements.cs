@@ -25,7 +25,7 @@ public partial class PostgreSqlMethods
             ).Plan;
 
         // Comparing a policy needs a temporary table, and with it a transaction, which is rolled back
-        return HasOwnElements(table) ? InTransactionAsync(db, tx, PlanAsync, commit: false) : PlanAsync(tx);
+        return HasOwnElements(table) ? InTransactionAsync(db, tx, PlanAsync, commit: false, cancellationToken) : PlanAsync(tx);
     }
 
     /// <inheritdoc/>
@@ -59,7 +59,7 @@ public partial class PostgreSqlMethods
             return plan;
         }
 
-        return HasOwnElements(table) ? InTransactionAsync(db, tx, ApplyAsync) : ApplyAsync(tx);
+        return HasOwnElements(table) ? InTransactionAsync(db, tx, ApplyAsync, cancellationToken: cancellationToken) : ApplyAsync(tx);
     }
 
     /// <inheritdoc/>
@@ -242,6 +242,18 @@ public partial class PostgreSqlMethods
             {
                 drift.Add(
                     Drift(policy.Name, "absent", Describe(policy), $"Policy '{policy.Name}' is declared as dropped but still exists.")
+                );
+            }
+        }
+
+        if (own.Count > 0 && policies.Count == 0 && rowSecurity.Count == 0 && stored.TrueForAll(p => dropped.Exists(d => IsNameOf(p.Name, d))))
+        {
+            // Left on, because turning it off would show every row
+            var (isEnabled, _) = await GetRowSecurityAsync(db, schema, existingTableName, tx, cancellationToken).ConfigureAwait(false);
+            if (isEnabled)
+            {
+                drift.Add(
+                    Drift("enabled", "off", "on", "Row-level security is on without any policy, so only the owner of the table sees rows.")
                 );
             }
         }

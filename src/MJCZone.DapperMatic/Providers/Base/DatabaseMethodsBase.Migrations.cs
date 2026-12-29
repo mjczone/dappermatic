@@ -9,15 +9,6 @@ namespace MJCZone.DapperMatic.Providers.Base;
 public abstract partial class DatabaseMethodsBase
 {
     /// <summary>
-    /// Gets the statements that create a savepoint, roll back to it and release it, or null when the provider has none.
-    /// </summary>
-    /// <remarks>
-    /// Savepoints are issued as SQL rather than through <see cref="DbTransaction"/>, which older drivers such as
-    /// System.Data.SqlClient do not implement.
-    /// </remarks>
-    protected virtual (string Save, string Rollback, string? Release)? SavepointSql => null;
-
-    /// <summary>
     /// Gets a value indicating whether a refused schema change leaves the connection usable without a savepoint.
     /// </summary>
     protected virtual bool SurvivesRefusalWithoutSavepoint => false;
@@ -64,7 +55,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        var savepoint = tx is null ? null : SavepointSql;
+        var savepoint = tx is null ? null : GetSavepointSql("dm_reconcile_alter");
         var canRecover = tx is null || savepoint is not null || SurvivesRefusalWithoutSavepoint;
 
         async Task RunAsync(string? sql)
@@ -104,12 +95,14 @@ public abstract partial class DatabaseMethodsBase
     /// </summary>
     /// <param name="db">The database connection.</param>
     /// <param name="table">The table as it exists in the database.</param>
+    /// <param name="release">The models whose elements step aside for a change, or null when none do.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The refusals.</returns>
     public virtual Task<DmChangeRefusals> GetChangeRefusalsAsync(
         IDbConnection db,
         DmTable table,
+        DmChangeRelease? release = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => Task.FromResult(DmChangeRefusals.None);
@@ -192,6 +185,25 @@ public abstract partial class DatabaseMethodsBase
     ) => Task.FromResult(IgnoreProviderElements(table));
 
     /// <inheritdoc/>
+    public virtual bool NeedsRelease(DmColumnAlteration alteration)
+    {
+        ArgumentNullException.ThrowIfNull(alteration);
+        return alteration.ChangesType;
+    }
+
+    /// <inheritdoc/>
+    public virtual Task<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>> ReleaseForRenamesAsync(
+        IDbConnection db,
+        DmTable table,
+        string existingTableName,
+        IReadOnlyList<DmTable> relatedTables,
+        IReadOnlyCollection<string> columnNames,
+        bool applyDrops,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>>([]);
+
+    /// <inheritdoc/>
     public virtual Task<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>> ReleaseColumnsAsync(
         IDbConnection db,
         DmTable table,
@@ -203,7 +215,8 @@ public abstract partial class DatabaseMethodsBase
     ) => Task.FromResult<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>>([]);
 
     /// <summary>
-    /// Runs work in the caller's transaction, or in one of its own when the caller has none.
+    /// Runs work in the caller's transaction, or in one of its own when the caller has none. Work that fails is undone, where
+    /// the database can undo schema changes.
     /// When the connection turns out to be in a transaction that was not passed on, the work runs in that one.
     /// </summary>
     /// <typeparam name="TResult">The type of the result.</typeparam>
@@ -211,17 +224,19 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="tx">The caller's transaction, or null.</param>
     /// <param name="work">The work, given the transaction, which is null when the caller has one but did not pass it.</param>
     /// <param name="commit">Whether to commit a transaction of its own. Otherwise it is rolled back.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The result of the work.</returns>
-    protected internal static async Task<TResult> InTransactionAsync<TResult>(
+    public virtual async Task<TResult> InTransactionAsync<TResult>(
         IDbConnection db,
         IDbTransaction? tx,
         Func<IDbTransaction?, Task<TResult>> work,
-        bool commit = true
+        bool commit = true,
+        CancellationToken cancellationToken = default
     )
     {
         if (tx is not null)
         {
-            return await work(tx).ConfigureAwait(false);
+            return await UnderSavepointAsync(db, tx, () => work(tx), cancellationToken).ConfigureAwait(false);
         }
 
         var opened = db.State != ConnectionState.Open;
@@ -266,6 +281,54 @@ public abstract partial class DatabaseMethodsBase
             }
         }
     }
+
+    /// <summary>
+    /// Gets the statements that create a savepoint, roll back to it and release it, or null when the provider has none.
+    /// </summary>
+    /// <remarks>
+    /// Savepoints are issued as SQL rather than through <see cref="DbTransaction"/>, which older drivers such as
+    /// System.Data.SqlClient do not implement.
+    /// </remarks>
+    /// <param name="name">The name of the savepoint.</param>
+    /// <returns>The statements, or null.</returns>
+    protected virtual (string Save, string Rollback, string? Release)? GetSavepointSql(string name) => null;
+
+    /// <summary>
+    /// Runs statements in one transaction.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="statements">The statements.</param>
+    /// <param name="tx">The caller's transaction, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
+    protected async Task ExecuteTogetherAsync(
+        IDbConnection db,
+        IReadOnlyList<string> statements,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        async Task<bool> RunAsync(IDbTransaction? transaction)
+        {
+            foreach (var sql in statements)
+            {
+                await ExecuteAsync(db, sql, tx: transaction, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            return true;
+        }
+
+        await (statements.Count > 1 ? InTransactionAsync(db, tx, RunAsync, cancellationToken: cancellationToken) : RunAsync(tx)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Creates the error for a table that does not exist.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <returns>The error.</returns>
+    protected InvalidOperationException TableNotFound(string? schemaName, string tableName) =>
+        new($"Table {GetSchemaQualifiedIdentifierName(schemaName, tableName)} does not exist.");
 
     /// <summary>
     /// Determines whether a model has elements for this database.
@@ -336,4 +399,49 @@ public abstract partial class DatabaseMethodsBase
         IDbTransaction tx,
         CancellationToken cancellationToken
     ) => Task.FromResult(true);
+
+    /// <summary>
+    /// Runs work in a transaction of the caller, and undoes it when it fails. SQL Server keeps the transaction open then, so a
+    /// caller that commits would otherwise keep half of the work, such as a table that lost its policy.
+    /// </summary>
+    private async Task<TResult> UnderSavepointAsync<TResult>(
+        IDbConnection db,
+        IDbTransaction tx,
+        Func<Task<TResult>> work,
+        CancellationToken cancellationToken
+    )
+    {
+        // SQL Server goes back to the last savepoint of a name, and this one can have others inside it
+        if (GetSavepointSql($"dm_{Guid.NewGuid().ToString("N")[..24]}") is not { } savepoint)
+        {
+            return await work().ConfigureAwait(false);
+        }
+
+        await ExecuteAsync(db, savepoint.Save, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+        TResult result;
+        try
+        {
+            result = await work().ConfigureAwait(false);
+        }
+        catch
+        {
+            try
+            {
+                await ExecuteAsync(db, savepoint.Rollback, tx: tx, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is DbException or InvalidOperationException)
+            {
+                // The database has ended the transaction, so there is nothing left to undo. The first error says why.
+            }
+
+            throw;
+        }
+
+        if (savepoint.Release is not null)
+        {
+            await ExecuteAsync(db, savepoint.Release, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
+    }
 }

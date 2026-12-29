@@ -56,7 +56,8 @@ public abstract partial class DatabaseMethodsBase
                     {
                         await CreateTablesAsync(db, tables, own, cancellationToken).ConfigureAwait(false);
                         return true;
-                    }
+                    },
+                    cancellationToken: cancellationToken
                 )
                 .ConfigureAwait(false);
             return;
@@ -99,7 +100,8 @@ public abstract partial class DatabaseMethodsBase
                     await ApplyProviderElementsAsync(db, table, applyChanges: true, applyDrops: false, own, cancellationToken)
                         .ConfigureAwait(false);
                     return true;
-                }
+                },
+                cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
     }

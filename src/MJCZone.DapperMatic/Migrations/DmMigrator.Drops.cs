@@ -240,7 +240,7 @@ public sealed partial class DmMigrator
                 continue;
             }
 
-            var refusals = await methods.GetChangeRefusalsAsync(db, table, tx, cancellationToken).ConfigureAwait(false);
+            var refusals = await methods.GetChangeRefusalsAsync(db, table, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (refusals.ForTableDrop() is null)
             {
                 var references = await DbConnectionExtensions
@@ -311,7 +311,7 @@ public sealed partial class DmMigrator
         }
 
         var methods = DatabaseMethodsProvider.GetMethods(db);
-        var refusals = await methods.GetChangeRefusalsAsync(db, table, tx, cancellationToken).ConfigureAwait(false);
+        var refusals = await methods.GetChangeRefusalsAsync(db, table, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (refusals.ForTableDrop() is { } reason)
         {
             return Blocked(reason);

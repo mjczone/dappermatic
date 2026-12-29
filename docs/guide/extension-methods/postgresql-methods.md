@@ -23,7 +23,7 @@ To learn what policies do, and to declare them on your models instead, see [Row-
 | `RenamePolicyIfExistsAsync` | Renames a policy. |
 | `DropPolicyIfExistsAsync` | Drops a policy. |
 | `GetRowSecurityAsync` | Tells you whether row-level security is on, and whether it also applies to the owner. |
-| `SetRowSecurityAsync` | Turns row-level security on or off. |
+| `SetRowSecurityAsync` | Turns row-level security on or off. With `isForced`, it also applies to the owner. |
 
 Name the table with its model, with a `Type`, or with a schema and a table name:
 
@@ -79,10 +79,15 @@ The get methods show only the permissions that the role was given itself. They d
 | `AlterRoleIfExistsAsync` | Changes a role. |
 | `RenameRoleIfExistsAsync` | Renames a role. |
 | `DropRoleIfExistsAsync` | Drops a role. |
+| `DoesRoleMemberExistAsync` | Checks whether a role is a member of another role. |
+| `GetRoleMemberNamesAsync` | Gets the names of the members. |
+| `AddRoleMemberIfNotExistsAsync` | Adds a member, which gets the permissions of the role. |
+| `RemoveRoleMemberIfExistsAsync` | Removes a member. |
 
 ```csharp
 await pg.CreateRoleIfNotExistsAsync("app", canLogin: true, password: password);
 await pg.AlterRoleIfExistsAsync(new DmPostgreSqlRole("app", canLogin: true)); // keeps the password
+await pg.AddRoleMemberIfNotExistsAsync("readers", "app");
 ```
 
 Note the following:

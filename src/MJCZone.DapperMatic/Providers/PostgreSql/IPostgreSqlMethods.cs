@@ -216,7 +216,7 @@ public interface IPostgreSqlMethods : IDatabaseMethods
     /// <param name="schemaName">The schema name.</param>
     /// <param name="tableName">The table name.</param>
     /// <param name="isEnabled">Whether the policies apply. When this is <c>false</c>, every role with permissions on the table sees every row.</param>
-    /// <param name="isForced">Whether the policies also apply to the owner of the table.</param>
+    /// <param name="isForced">Whether the policies also apply to the owner of the table, or null to leave that as it is.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns><c>true</c> if anything changed; otherwise, <c>false</c>.</returns>
@@ -225,7 +225,7 @@ public interface IPostgreSqlMethods : IDatabaseMethods
         string? schemaName,
         string tableName,
         bool isEnabled,
-        bool isForced = false,
+        bool? isForced = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
@@ -680,6 +680,72 @@ public interface IPostgreSqlMethods : IDatabaseMethods
         string? schemaName,
         string viewName,
         string definition,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Checks whether a role is a member of a role. Membership through another role does not count.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it is a member; otherwise, <c>false</c>.</returns>
+    Task<bool> DoesRoleMemberExistAsync(
+        IDbConnection db,
+        string roleName,
+        string memberName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Gets the names of the members of a role.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names.</returns>
+    Task<List<string>> GetRoleMemberNamesAsync(
+        IDbConnection db,
+        string roleName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Makes a role a member of a role, which gives it the permissions of the role.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the member was added; otherwise, <c>false</c>.</returns>
+    Task<bool> AddRoleMemberIfNotExistsAsync(
+        IDbConnection db,
+        string roleName,
+        string memberName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Removes a member from a role.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the member was removed; otherwise, <c>false</c>.</returns>
+    Task<bool> RemoveRoleMemberIfExistsAsync(
+        IDbConnection db,
+        string roleName,
+        string memberName,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );

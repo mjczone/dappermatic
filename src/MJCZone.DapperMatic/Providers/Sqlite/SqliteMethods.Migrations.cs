@@ -8,15 +8,15 @@ namespace MJCZone.DapperMatic.Providers.Sqlite;
 public partial class SqliteMethods
 {
     /// <inheritdoc/>
-    protected override (string Save, string Rollback, string? Release)? SavepointSql =>
-        ("SAVEPOINT dm_reconcile_alter", "ROLLBACK TO dm_reconcile_alter", "RELEASE dm_reconcile_alter");
-
-    /// <inheritdoc/>
     public override DatabaseMigrationScope CreateMigrationScope(IDbConnection db) =>
         new SqliteMigrationScope(db, tableName => GetSchemaQualifiedIdentifierName(null, tableName));
 
     /// <inheritdoc/>
     public override bool CanRenameInPlace(DmSchemaElementType elementType) => elementType is DmSchemaElementType.Index;
+
+    /// <inheritdoc/>
+    protected override (string Save, string Rollback, string? Release)? GetSavepointSql(string name) =>
+        ($"SAVEPOINT {name}", $"ROLLBACK TO {name}", $"RELEASE {name}");
 
     /// <inheritdoc/>
     /// <remarks>

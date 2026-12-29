@@ -119,6 +119,10 @@ public static partial class DbConnectionExtensions
                 applySafeAlterations,
                 applyDrops,
                 includeProviderElements: true,
+                release: elements.HasFlag(DmReconcileElements.ProviderElements)
+                && table.ProviderElements.Any(e => e.ProviderType == Database(db).ProviderType)
+                    ? new DmChangeRelease(table, [], applyDrops)
+                    : null,
                 tx,
                 cancellationToken
             )
@@ -308,10 +312,10 @@ public static partial class DbConnectionExtensions
     {
         var methods = Database(db);
         var ownsElements = table.ProviderElements.Any(e => e.ProviderType == methods.ProviderType);
-        if (tx is null && ownsElements && !providerElementsFollow && !inTransaction)
+        if (ownsElements && !providerElementsFollow && !inTransaction)
         {
-            // So that no other connection finds the table without its policies
-            return await DatabaseMethodsBase
+            // So that no other connection finds the table without its policies, and a failure does not leave it without them
+            return await methods
                 .InTransactionAsync(
                     db,
                     tx,
@@ -325,19 +329,30 @@ public static partial class DbConnectionExtensions
                             own,
                             cancellationToken,
                             inTransaction: true
-                        )
+                        ),
+                    cancellationToken: cancellationToken
                 )
                 .ConfigureAwait(false);
         }
 
         var appliesElements =
             !providerElementsFollow && elements.HasFlag(DmReconcileElements.ProviderElements);
+
+        // A policy keeps the database from dropping a column it uses, or changing its type. Those of the models step aside,
+        // and are created again below, or by the migrator.
+        var release =
+            (tx is not null || inTransaction)
+            && (ownsElements || relatedTables is { Count: > 0 })
+            && (appliesElements || providerElementsFollow)
+                ? new DmChangeRelease(table, relatedTables ?? [], applyDrops)
+                : null;
         var plan = await db.PlanTableAsync(
                 table,
                 elements,
                 applySafeAlterations,
                 applyDrops,
                 includeProviderElements: !appliesElements && !providerElementsFollow,
+                release,
                 tx,
                 cancellationToken
             )
@@ -371,6 +386,25 @@ public static partial class DbConnectionExtensions
                 );
         }
 
+        var released = new List<(DmTable Table, DmProviderElementChange Change)>();
+        if (release is not null && plan.Renames.Count > 0)
+        {
+            released.AddRange(
+                await methods
+                    .ReleaseForRenamesAsync(
+                        db,
+                        table,
+                        plan.Renames.FirstOrDefault(r => r.ElementType == DmSchemaElementType.Table)?.OldName ?? table.TableName,
+                        release.RelatedTables,
+                        [.. plan.Renames.Where(r => r.ElementType == DmSchemaElementType.Column).Select(r => r.OldName)],
+                        applyDrops,
+                        tx,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+            );
+        }
+
         // Renames come first: everything after them was planned against the table as it is once renamed. A
         // rename that fails here means the database moved since the plan was made, so nothing more is attempted.
         var renamed = new List<DmSchemaRename>();
@@ -388,25 +422,20 @@ public static partial class DbConnectionExtensions
             renamed.Add(rename);
         }
 
-        // A policy keeps the database from dropping a column it uses, or changing its type. It is created again below, or by
-        // the migrator.
-        IReadOnlyList<(DmTable Table, DmProviderElementChange Change)> released = [];
-        if (
-            (tx is not null || inTransaction)
-            && (ownsElements || relatedTables is { Count: > 0 })
-            && (appliesElements || providerElementsFollow)
-        )
+        if (release is not null)
         {
             List<string> columns =
             [
-                .. plan.Alterations.Where(a => a.ChangesType).Select(a => a.ColumnName),
+                .. plan.Alterations.Where(methods.NeedsRelease).Select(a => a.ColumnName),
                 .. plan.Drops.Where(d => d.ElementType == DmSchemaElementType.Column).Select(d => d.Name),
             ];
             if (columns.Count > 0)
             {
-                released = await methods
-                    .ReleaseColumnsAsync(db, table, relatedTables ?? [], columns, applyDrops, tx, cancellationToken)
-                    .ConfigureAwait(false);
+                released.AddRange(
+                    await methods
+                        .ReleaseColumnsAsync(db, table, release.RelatedTables, columns, applyDrops, tx, cancellationToken)
+                        .ConfigureAwait(false)
+                );
             }
         }
 
@@ -551,6 +580,7 @@ public static partial class DbConnectionExtensions
                         applySafeAlterations,
                         applyDrops,
                         includeProviderElements: false,
+                        release,
                         tx,
                         cancellationToken
                     )
@@ -611,6 +641,7 @@ public static partial class DbConnectionExtensions
         bool applySafeAlterations,
         bool applyDrops,
         bool includeProviderElements,
+        DmChangeRelease? release,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     )
@@ -704,7 +735,7 @@ public static partial class DbConnectionExtensions
             || renames.Count > 0
             || (applyDrops && table.DroppedColumns.Count > 0)
             || table.Columns.Any(c => c.PreviousNames.Count > 0)
-                ? await Database(db).GetChangeRefusalsAsync(db, actual, tx, cancellationToken).ConfigureAwait(false)
+                ? await Database(db).GetChangeRefusalsAsync(db, actual, release, tx, cancellationToken).ConfigureAwait(false)
                 : DmChangeRefusals.None;
 
         if (renames.Count > 0 && refusals.ForTableRename() is { } reason)

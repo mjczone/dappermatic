@@ -148,4 +148,81 @@ public partial class PostgreSqlMethods
         await ExecuteAsync(db, SqlDropRole(roleName), tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
         return true;
     }
+
+    /// <inheritdoc/>
+    public virtual async Task<bool> DoesRoleMemberExistAsync(
+        IDbConnection db,
+        string roleName,
+        string memberName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(memberName);
+        var members = await GetRoleMemberNamesAsync(db, roleName, tx, cancellationToken).ConfigureAwait(false);
+        return members.Contains(memberName, StringComparer.Ordinal);
+    }
+
+    /// <inheritdoc/>
+    public virtual async Task<List<string>> GetRoleMemberNamesAsync(
+        IDbConnection db,
+        string roleName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(roleName);
+        var (sql, parameters) = SqlGetRoleMembers(roleName);
+        return await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public virtual async Task<bool> AddRoleMemberIfNotExistsAsync(
+        IDbConnection db,
+        string roleName,
+        string memberName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (await DoesRoleMemberExistAsync(db, roleName, memberName, tx, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        await ExecuteAsync(db, SqlAddRoleMember(roleName, memberName), tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public virtual async Task<bool> RemoveRoleMemberIfExistsAsync(
+        IDbConnection db,
+        string roleName,
+        string memberName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (!await DoesRoleMemberExistAsync(db, roleName, memberName, tx, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        await ExecuteAsync(db, SqlRemoveRoleMember(roleName, memberName), tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+
+        // From version 16, that takes away only what one role granted, and gives a warning when others granted it too
+        var (sql, parameters) = SqlGetRoleMemberGrantors(roleName, memberName);
+        var grantors = await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        await ExecuteTogetherAsync(
+                db,
+                [.. grantors.Select(g => SqlRemoveRoleMember(roleName, memberName, g))],
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return true;
+    }
 }

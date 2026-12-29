@@ -77,7 +77,14 @@ public static class DmSession
         {
             null => null,
             string s => s,
-            IEnumerable list => string.Join(',', list.Cast<object?>().Select(v => Convert.ToString(v, CultureInfo.InvariantCulture))),
+            IEnumerable list => string.Join(',', list.Cast<object?>().Select(Text)),
+
+            // The invariant culture writes 12/28/2026, which MySQL refuses, and PostgreSQL and SQL Server can take for something else
+            // It writes no more digits than there are, because the type datetime of SQL Server reads three at most.
+            DateTime d => d.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture),
+            DateTimeOffset d => d.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture),
+            DateOnly d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            TimeOnly t => t.ToString("HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture),
             IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString(),
         };

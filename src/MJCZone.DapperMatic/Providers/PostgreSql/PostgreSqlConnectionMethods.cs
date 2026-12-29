@@ -1,4 +1,5 @@
 using System.Data;
+using System.Runtime.CompilerServices;
 using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Providers.PostgreSql;
@@ -114,6 +115,8 @@ public sealed class PostgreSqlConnectionMethods
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The names, as they are stored.</returns>
+    // Ahead of the (Type, filter) overload, so that GetPolicyNamesAsync(null, "table") is this one
+    [OverloadResolutionPriority(1)]
     public Task<List<string>> GetPolicyNamesAsync(
         string? schemaName,
         string tableName,
@@ -164,6 +167,8 @@ public sealed class PostgreSqlConnectionMethods
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The policies, with their conditions as PostgreSQL rewrote them.</returns>
+    // Ahead of the (Type, filter) overload, so that GetPoliciesAsync(null, "table") is this one
+    [OverloadResolutionPriority(1)]
     public Task<List<DmPostgreSqlPolicy>> GetPoliciesAsync(
         string? schemaName,
         string tableName,
@@ -557,13 +562,13 @@ public sealed class PostgreSqlConnectionMethods
     /// </summary>
     /// <typeparam name="T">The type representing the table.</typeparam>
     /// <param name="isEnabled">Whether the policies apply. When this is <c>false</c>, every role with permissions on the table sees every row.</param>
-    /// <param name="isForced">Whether the policies also apply to the owner of the table.</param>
+    /// <param name="isForced">Whether the policies also apply to the owner of the table, or null to leave that as it is.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns><c>true</c> if anything changed; otherwise, <c>false</c>.</returns>
     public Task<bool> SetRowSecurityAsync<T>(
         bool isEnabled,
-        bool isForced = false,
+        bool? isForced = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => SetRowSecurityAsync(typeof(T), isEnabled, isForced, tx, cancellationToken);
@@ -573,14 +578,14 @@ public sealed class PostgreSqlConnectionMethods
     /// </summary>
     /// <param name="type">The type representing the table.</param>
     /// <param name="isEnabled">Whether the policies apply. When this is <c>false</c>, every role with permissions on the table sees every row.</param>
-    /// <param name="isForced">Whether the policies also apply to the owner of the table.</param>
+    /// <param name="isForced">Whether the policies also apply to the owner of the table, or null to leave that as it is.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns><c>true</c> if anything changed; otherwise, <c>false</c>.</returns>
     public Task<bool> SetRowSecurityAsync(
         Type type,
         bool isEnabled,
-        bool isForced = false,
+        bool? isForced = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -595,7 +600,7 @@ public sealed class PostgreSqlConnectionMethods
     /// <param name="schemaName">The schema name.</param>
     /// <param name="tableName">The table name.</param>
     /// <param name="isEnabled">Whether the policies apply. When this is <c>false</c>, every role with permissions on the table sees every row.</param>
-    /// <param name="isForced">Whether the policies also apply to the owner of the table.</param>
+    /// <param name="isForced">Whether the policies also apply to the owner of the table, or null to leave that as it is.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns><c>true</c> if anything changed; otherwise, <c>false</c>.</returns>
@@ -603,7 +608,7 @@ public sealed class PostgreSqlConnectionMethods
         string? schemaName,
         string tableName,
         bool isEnabled,
-        bool isForced = false,
+        bool? isForced = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => _methods.SetRowSecurityAsync(_db, schemaName, tableName, isEnabled, isForced, tx, cancellationToken);
@@ -1182,4 +1187,62 @@ public sealed class PostgreSqlConnectionMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => _methods.CreateSecurityInvokerViewIfNotExistsAsync(_db, schemaName, viewName, definition, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether a role is a member of a role. Membership through another role does not count.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it is a member; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesRoleMemberExistAsync(
+        string roleName,
+        string memberName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DoesRoleMemberExistAsync(_db, roleName, memberName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the names of the members of a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names.</returns>
+    public Task<List<string>> GetRoleMemberNamesAsync(
+        string roleName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetRoleMemberNamesAsync(_db, roleName, tx, cancellationToken);
+
+    /// <summary>
+    /// Makes a role a member of a role, which gives it the permissions of the role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the member was added; otherwise, <c>false</c>.</returns>
+    public Task<bool> AddRoleMemberIfNotExistsAsync(
+        string roleName,
+        string memberName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.AddRoleMemberIfNotExistsAsync(_db, roleName, memberName, tx, cancellationToken);
+
+    /// <summary>
+    /// Removes a member from a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the member was removed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RemoveRoleMemberIfExistsAsync(
+        string roleName,
+        string memberName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.RemoveRoleMemberIfExistsAsync(_db, roleName, memberName, tx, cancellationToken);
 }

@@ -256,16 +256,16 @@ public partial class PostgreSqlMethods
         string? schemaName,
         string tableName,
         bool isEnabled,
-        bool isForced = false,
+        bool? isForced = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
     {
         var current = await GetRowSecurityAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
         var statements = new List<string>();
-        if (current.IsForced != isForced)
+        if (isForced is { } force && current.IsForced != force)
         {
-            statements.Add(SqlForceRowSecurity(schemaName, tableName, isForced));
+            statements.Add(SqlForceRowSecurity(schemaName, tableName, force));
         }
 
         if (current.IsEnabled != isEnabled)
@@ -314,32 +314,6 @@ public partial class PostgreSqlMethods
         stored.Find(p => p.Name == policyName)
         ?? stored.Find(p => p.Name.Equals(policyName, StringComparison.OrdinalIgnoreCase))
         ?? stored.Find(p => p.Name == NormalizeName(policyName));
-
-    /// <summary>
-    /// Runs statements in one transaction.
-    /// </summary>
-    private async Task ExecuteTogetherAsync(
-        IDbConnection db,
-        List<string> statements,
-        IDbTransaction? tx,
-        CancellationToken cancellationToken
-    )
-    {
-        async Task<bool> RunAsync(IDbTransaction? transaction)
-        {
-            foreach (var sql in statements)
-            {
-                await ExecuteAsync(db, sql, tx: transaction, cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
-
-            return true;
-        }
-
-        await (statements.Count > 1 ? InTransactionAsync(db, tx, RunAsync) : RunAsync(tx)).ConfigureAwait(false);
-    }
-
-    private InvalidOperationException TableNotFound(string? schemaName, string tableName) =>
-        new($"Table {GetSchemaQualifiedIdentifierName(schemaName, tableName)} does not exist.");
 
     /// <summary>
     /// Quotes a name exactly as it is stored. Unlike the names DapperMatic gives, it can have any character.

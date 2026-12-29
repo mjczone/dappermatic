@@ -10,10 +10,6 @@ namespace MJCZone.DapperMatic.Providers.SqlServer;
 public partial class SqlServerMethods
 {
     /// <inheritdoc/>
-    protected override (string Save, string Rollback, string? Release)? SavepointSql =>
-        ("SAVE TRANSACTION dm_reconcile_alter", "ROLLBACK TRANSACTION dm_reconcile_alter", null);
-
-    /// <inheritdoc/>
     public override DatabaseMigrationScope CreateMigrationScope(IDbConnection db) => new SqlServerMigrationScope(db);
 
     /// <inheritdoc/>
@@ -97,6 +93,10 @@ public partial class SqlServerMethods
             .ConfigureAwait(false);
         return await GetTablesByNameAsync(db, names, tx, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <inheritdoc/>
+    protected override (string Save, string Rollback, string? Release)? GetSavepointSql(string name) =>
+        ($"SAVE TRANSACTION {name}", $"ROLLBACK TRANSACTION {name}", null);
 
     /// <inheritdoc/>
     /// <remarks>

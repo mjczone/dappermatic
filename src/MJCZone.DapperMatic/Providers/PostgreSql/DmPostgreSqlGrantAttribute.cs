@@ -34,5 +34,5 @@ public sealed class DmPostgreSqlGrantAttribute : DmProviderElementAttribute
     public DmPostgreSqlTablePrivileges Privileges { get; }
 
     /// <inheritdoc/>
-    public override IEnumerable<DmProviderElement> CreateElements() => [new DmPostgreSqlGrant(Role, Privileges)];
+    public override IEnumerable<DmProviderElement> CreateElements(string tableName) => [new DmPostgreSqlGrant(Role, Privileges)];
 }

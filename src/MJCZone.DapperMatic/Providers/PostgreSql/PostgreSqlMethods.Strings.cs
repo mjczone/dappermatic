@@ -815,6 +815,65 @@ public partial class PostgreSqlMethods
     protected virtual string SqlRolePassword(DmPostgreSqlRole role) =>
         role.Password is null ? string.Empty : $" PASSWORD '{PostgreSqlPassword.Hash(role.Password)}'";
 
+    /// <summary>
+    /// Creates SQL that lists the members of a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetRoleMembers(string roleName)
+    {
+        // PostgreSQL 16 and later can have one membership more than once, each granted by another role
+        const string sql = """
+            SELECT DISTINCT m.rolname::text
+            FROM pg_catalog.pg_auth_members am
+                INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+                INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+            WHERE r.rolname = @roleName
+            ORDER BY 1
+            """;
+        return (sql, new { roleName });
+    }
+
+    /// <summary>
+    /// Creates SQL to add a member to a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlAddRoleMember(string roleName, string memberName) =>
+        $"GRANT {QuoteStoredName(roleName)} TO {QuoteStoredName(memberName)}";
+
+    /// <summary>
+    /// Creates SQL to remove a member from a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <param name="grantorName">The role that granted the membership, or null for the current one.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRemoveRoleMember(string roleName, string memberName, string? grantorName = null) =>
+        $"REVOKE {QuoteStoredName(roleName)} FROM {QuoteStoredName(memberName)}"
+        + (grantorName is null ? string.Empty : $" GRANTED BY {QuoteStoredName(grantorName)}");
+
+    /// <summary>
+    /// Creates SQL that lists the roles that granted a membership.
+    /// </summary>
+    /// <param name="roleName">The name of the role.</param>
+    /// <param name="memberName">The name of the member.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetRoleMemberGrantors(string roleName, string memberName)
+    {
+        const string sql = """
+            SELECT g.rolname::text
+            FROM pg_catalog.pg_auth_members am
+                INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+                INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+                INNER JOIN pg_catalog.pg_roles g ON g.oid = am.grantor
+            WHERE r.rolname = @roleName AND m.rolname = @memberName
+            ORDER BY 1
+            """;
+        return (sql, new { roleName, memberName });
+    }
+
     #endregion // Role Strings
 
     #region Function Strings

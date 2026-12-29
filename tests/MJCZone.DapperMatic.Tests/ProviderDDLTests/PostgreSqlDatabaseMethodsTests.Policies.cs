@@ -247,6 +247,12 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         // Row-level security that was turned off is turned on again
         await db.ExecuteAsync("ALTER TABLE rls.drifting DISABLE ROW LEVEL SECURITY");
         Assert.Equal("enabled", Assert.Single((await db.ReconcileTableAsync(table)).ProviderElementChanges).Name);
+
+        // It stays on after the last policy is dropped, and that is reported
+        var closed = Guide("drifting", new DmPostgreSqlDroppedPolicy("p"));
+        await db.ReconcileTableAsync(closed, applyDrops: true);
+        Assert.True((await db.PostgreSql().GetRowSecurityAsync("rls", "drifting")).IsEnabled);
+        Assert.Contains((await db.GetTableReconciliationPlanAsync(closed)).Drift, d => d.Name == "enabled");
     }
 
     [Fact]
@@ -450,6 +456,12 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         Assert.True(await pg.SetRowSecurityAsync("rls", "methods", isEnabled: true, isForced: true));
         Assert.False(await pg.SetRowSecurityAsync("rls", "methods", isEnabled: true, isForced: true));
         Assert.Equal((true, true), await pg.GetRowSecurityAsync("rls", "methods"));
+
+        // Without isForced, it stays as it is
+        Assert.False(await pg.SetRowSecurityAsync("rls", "methods", isEnabled: true));
+        Assert.Equal((true, true), await pg.GetRowSecurityAsync("rls", "methods"));
+        Assert.True(await pg.SetRowSecurityAsync("rls", "methods", isEnabled: true, isForced: false));
+        Assert.Equal((true, false), await pg.GetRowSecurityAsync("rls", "methods"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => pg.GetRowSecurityAsync("rls", "no_such_table"));
 
         const DmPostgreSqlTablePrivileges readAndAdd = DmPostgreSqlTablePrivileges.Select | DmPostgreSqlTablePrivileges.Insert;
@@ -608,6 +620,43 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         await db.ExecuteAsync("""CREATE ROLE "PUBLIC" """);
         Assert.True(await pg.DoesRoleExistAsync("PUBLIC"));
         Assert.True(await pg.DropRoleIfExistsAsync("PUBLIC"));
+    }
+
+    [Fact]
+    public async Task Role_members_get_the_permissions_of_the_role_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        var pg = db.PostgreSql();
+        await db.ExecuteAsync("""DROP ROLE IF EXISTS "Dm Readers"; DROP ROLE IF EXISTS "Dm Member" """);
+        await pg.CreateRoleIfNotExistsAsync("Dm Readers");
+        await pg.CreateRoleIfNotExistsAsync("Dm Member");
+
+        Assert.False(await pg.DoesRoleMemberExistAsync("Dm Readers", "Dm Member"));
+        Assert.True(await pg.AddRoleMemberIfNotExistsAsync("Dm Readers", "Dm Member"));
+        Assert.False(await pg.AddRoleMemberIfNotExistsAsync("Dm Readers", "Dm Member"));
+        Assert.True(await pg.DoesRoleMemberExistAsync("Dm Readers", "Dm Member"));
+        Assert.False(await pg.DoesRoleMemberExistAsync("Dm Member", "Dm Readers"));
+        Assert.Contains("Dm Member", await pg.GetRoleMemberNamesAsync("Dm Readers"));
+
+        await db.CreateTableIfNotExistsAsync(Guide("readable", new DmPostgreSqlGrant("Dm Readers", DmPostgreSqlTablePrivileges.Select)));
+        Task<bool> CanReadAsync() => db.ExecuteScalarAsync<bool>("SELECT has_table_privilege('Dm Member', 'rls.readable', 'SELECT')");
+        Assert.True(await CanReadAsync());
+
+        Assert.True(await pg.RemoveRoleMemberIfExistsAsync("Dm Readers", "Dm Member"));
+        Assert.False(await pg.RemoveRoleMemberIfExistsAsync("Dm Readers", "Dm Member"));
+        Assert.False(await CanReadAsync());
+
+        // Another role granted it, which PostgreSQL 16 and later keep apart
+        await db.ExecuteAsync("""DROP ROLE IF EXISTS "Dm Granter"; CREATE ROLE "Dm Granter" CREATEROLE""");
+        await db.ExecuteAsync("""GRANT "Dm Readers" TO "Dm Granter" WITH ADMIN OPTION""");
+        await db.ExecuteAsync("""SET ROLE "Dm Granter"; GRANT "Dm Readers" TO "Dm Member"; RESET ROLE""");
+        Assert.True(await pg.RemoveRoleMemberIfExistsAsync("Dm Readers", "Dm Member"));
+        Assert.False(await pg.DoesRoleMemberExistAsync("Dm Readers", "Dm Member"));
+        Assert.True(await pg.DropRoleIfExistsAsync("Dm Granter"));
+
+        await pg.RevokeAllInSchemaAsync("rls", "Dm Readers");
+        Assert.True(await pg.DropRoleIfExistsAsync("Dm Readers"));
+        Assert.True(await pg.DropRoleIfExistsAsync("Dm Member"));
     }
 
     /// <summary>
