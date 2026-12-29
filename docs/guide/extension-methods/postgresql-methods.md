@@ -90,8 +90,9 @@ Note the following:
 - **Every database on the server has the same roles.** A change here affects all of them.
 - **Role names are exact.** `App` and `app` are different roles.
 - **Your connection needs permission to manage roles.** This is `CREATEROLE`, or a superuser.
+- **A password cannot have control characters or invisible characters.** PostgreSQL clients do not all read them the same way.
 - **DapperMatic sends only the hash of a password.** The password is therefore not in the server log.
-- **PostgreSQL refuses to drop a role that still has permissions, owns something, or is in a policy.** Call `RevokeAllInSchemaAsync` for each schema first.
+- **PostgreSQL refuses to drop a role that still has permissions, owns something, or is in a policy.** Call `RevokeAllInSchemaAsync` for each schema first. If the role owns tables or is named in a policy, change those too.
 
 ## Session value functions
 
@@ -111,7 +112,7 @@ A session value function returns a value that you set with [DmSession](../row-le
 await pg.CreateSessionValueFunctionIfNotExistsAsync(null, "current_org_id", "app.organization_id", typeof(Guid));
 ```
 
-These methods see only functions that read a session value. They never change your other functions.
+These methods see only functions that do nothing except return one session value, in the way that DapperMatic writes them. They never rename or drop your other functions. If another function already has the name, the create method leaves it alone and returns `false`.
 
 ## Security-invoker views
 
@@ -127,4 +128,4 @@ A normal view uses the permissions of its owner, so it can show rows that a poli
 await pg.CreateSecurityInvokerViewIfNotExistsAsync(null, "open_projects", "SELECT id FROM projects WHERE is_open");
 ```
 
-For everything else, use the normal [view methods](./view-methods). When you update or rename a security-invoker view, it stays one.
+For everything else, use the normal [view methods](./view-methods). When you update or rename a security-invoker view, it stays one, and it keeps its permissions. `DmView` does not record whether a view is a security-invoker view, so use `CreateSecurityInvokerViewIfNotExistsAsync` to copy one.

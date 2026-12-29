@@ -351,6 +351,21 @@ public interface IPostgreSqlMethods : IDatabaseMethods
     );
 
     /// <summary>
+    /// Creates a function that returns a session value.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="function">The function.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the function was created; otherwise, <c>false</c>.</returns>
+    Task<bool> CreateSessionValueFunctionIfNotExistsAsync(
+        IDbConnection db,
+        DmPostgreSqlSessionValueFunction function,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Checks whether a function that returns a session value exists.
     /// </summary>
     /// <param name="db">The database connection.</param>

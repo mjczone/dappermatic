@@ -495,9 +495,26 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
 
         // An update or a rename does not turn it into a view that shows every row
         await pg.CreateSecurityInvokerViewIfNotExistsAsync("rls", "safe_view", "SELECT id FROM rls.policy_projects");
+        await db.ExecuteAsync(
+            """
+            ALTER VIEW rls.safe_view SET (security_barrier = true);
+            GRANT SELECT ON rls.safe_view TO dm_app WITH GRANT OPTION;
+            GRANT SELECT ON rls.safe_view TO PUBLIC
+            """
+        );
         Assert.True(await db.UpdateViewIfExistsAsync("rls", "safe_view", "SELECT id, title FROM rls.policy_projects"));
         Assert.True(await db.RenameViewIfExistsAsync("rls", "safe_view", "safer_view"));
         Assert.True(await pg.IsSecurityInvokerViewAsync("rls", "safer_view"));
+        Assert.Equal(
+            ("security_barrier=true,security_invoker=true", true, true),
+            await db.QuerySingleAsync<(string, bool, bool)>(
+                """
+                SELECT (SELECT string_agg(o, ',' ORDER BY o) FROM unnest(reloptions) o),
+                    has_table_privilege('dm_app', oid, 'SELECT WITH GRANT OPTION'), has_table_privilege('service', oid, 'SELECT')
+                FROM pg_class WHERE oid = 'rls.safer_view'::regclass
+                """
+            )
+        );
         Assert.Contains("title", (await db.GetViewAsync("rls", "safer_view"))!.Definition, StringComparison.Ordinal);
         Assert.True(await pg.SetSecurityInvokerIfViewExistsAsync("rls", "safer_view", isSecurityInvoker: false));
         Assert.False(await pg.IsSecurityInvokerViewAsync("rls", "safer_view"));
@@ -511,12 +528,29 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
     {
         using var db = await OpenPolicyDatabaseAsync();
         var pg = db.PostgreSql();
-        await db.ExecuteAsync("CREATE FUNCTION rls.other() RETURNS int LANGUAGE sql AS 'SELECT 1'");
+        await db.ExecuteAsync(
+            """
+            CREATE FUNCTION rls.other() RETURNS int LANGUAGE sql AS 'SELECT 1';
+            CREATE FUNCTION rls.zone() RETURNS text LANGUAGE sql AS $$ SELECT current_setting('TimeZone') $$;
+            CREATE FUNCTION rls.by_hand() RETURNS uuid LANGUAGE sql STABLE AS
+            $$ SELECT NULLIF(current_setting('app.by_hand', true), '')::uuid $$
+            """
+        );
+        Assert.Equal("app.by_hand", (await pg.GetSessionValueFunctionAsync("rls", "by_hand"))!.SessionValueName);
+        Assert.True(await pg.DropSessionValueFunctionIfExistsAsync("rls", "by_hand"));
+
+        // Another function with the name is left alone, and is no error
+        Assert.False(await pg.CreateSessionValueFunctionIfNotExistsAsync("rls", "other", "app.other", typeof(int)));
 
         Assert.Equal(["current_org_id", "current_org_ids", "current_user_id"], await pg.GetSessionValueFunctionNamesAsync("rls"));
         Assert.Equal(2, (await pg.GetSessionValueFunctionsAsync("rls", "current_org*")).Count);
         var function = await pg.GetSessionValueFunctionAsync("rls", "current_org_ids");
         Assert.Equal(("app.organization_ids", "uuid[]"), (function!.SessionValueName, function.SqlType));
+        var copy = new DmPostgreSqlSessionValueFunction("rls", "copy_of_ids", function.SessionValueName, function.SqlType);
+        Assert.True(await pg.CreateSessionValueFunctionIfNotExistsAsync(copy));
+        Assert.True(await pg.DropSessionValueFunctionIfExistsAsync("rls", "copy_of_ids"));
+        var wrong = new DmPostgreSqlSessionValueFunction("rls", "wrong", "app.x", "uuid AS 'x'");
+        await Assert.ThrowsAsync<ArgumentException>(() => pg.CreateSessionValueFunctionIfNotExistsAsync(wrong));
         Assert.False(await pg.DoesSessionValueFunctionExistAsync("rls", "other"));
         Assert.False(await pg.DropSessionValueFunctionIfExistsAsync("rls", "other"));
 
@@ -568,6 +602,12 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         Assert.False(await pg.DropRoleIfExistsAsync("dm_renamed"));
         Assert.False(await pg.RevokeAllInSchemaAsync("rls", "dm_renamed"));
         Assert.Throws<ArgumentException>(() => new DmPostgreSqlRole("public"));
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlRole("x", password: "soft\u00ADhyphen"));
+
+        // Names that are not allowed here can still exist
+        await db.ExecuteAsync("""CREATE ROLE "PUBLIC" """);
+        Assert.True(await pg.DoesRoleExistAsync("PUBLIC"));
+        Assert.True(await pg.DropRoleIfExistsAsync("PUBLIC"));
     }
 
     /// <summary>
@@ -594,6 +634,9 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         var result = await PolicyMigrator(Members(40), Papers()).MigrateAsync(db);
         Assert.True(result.IsComplete);
         Assert.Single(result.Tables[0].Reconciliation!.Altered);
+        Assert.Equal(DmTableMigrationOutcome.Unchanged, result.Tables[1].Outcome);
+        var again = Assert.Single(result.Tables[1].Reconciliation!.ProviderElementChanges);
+        Assert.Equal(("admins", DmProviderElementChangeType.Changed), (again.Name, again.ChangeType));
         Assert.True(Assert.Single(await db.PostgreSql().GetPoliciesAsync("rls", "papers")).IsRestrictive);
 
         // Both change

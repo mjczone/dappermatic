@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MJCZone.DapperMatic.Models;
 
 /// <summary>
@@ -28,10 +30,29 @@ public sealed class DmPostgreSqlRole
             throw new ArgumentException("The password is empty.", nameof(password));
         }
 
+        if (password is not null && password.Any(IsReadDifferently))
+        {
+            throw new ArgumentException(
+                "The password has a control character or an invisible character, which not every PostgreSQL client reads the same way.",
+                nameof(password)
+            );
+        }
+
         Name = roleName;
         CanLogin = canLogin;
         Password = password;
         BypassesRowSecurity = bypassesRowSecurity;
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DmPostgreSqlRole"/> class for a role that exists, whatever its name is.
+    /// </summary>
+    private DmPostgreSqlRole(string storedName, bool canLogin, bool bypassesRowSecurity, bool isSuperuser)
+    {
+        Name = storedName;
+        CanLogin = canLogin;
+        BypassesRowSecurity = bypassesRowSecurity;
+        IsSuperuser = isSuperuser;
     }
 
     /// <summary>
@@ -57,8 +78,27 @@ public sealed class DmPostgreSqlRole
     /// <summary>
     /// Gets a value indicating whether the role is a superuser, to whom no policy or permission applies. It is only read.
     /// </summary>
-    public bool IsSuperuser { get; internal init; }
+    public bool IsSuperuser { get; }
 
     /// <inheritdoc/>
     public override string ToString() => $"role '{Name}'";
+
+    /// <summary>
+    /// Creates a role as it was read from the database.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <param name="canLogin">Whether the role can connect to the server.</param>
+    /// <param name="bypassesRowSecurity">Whether no policy applies to the role.</param>
+    /// <param name="isSuperuser">Whether the role is a superuser.</param>
+    /// <returns>The role.</returns>
+    internal static DmPostgreSqlRole FromDatabase(string name, bool canLogin, bool bypassesRowSecurity, bool isSuperuser) =>
+        new(name, canLogin, bypassesRowSecurity, isSuperuser);
+
+    // SASLprep, which clients apply to a password before they hash it, leaves these out. Npgsql keeps them.
+    private static bool IsReadDifferently(char c) =>
+        char.IsControl(c)
+        || char.GetUnicodeCategory(c) == UnicodeCategory.Format
+        || c is '\u034F' or '\u1680' or '\u1806'
+        || c is >= '\u180B' and <= '\u180E'
+        || c is >= '\uFE00' and <= '\uFE0F';
 }

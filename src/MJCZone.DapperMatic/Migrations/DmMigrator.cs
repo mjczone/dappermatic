@@ -325,7 +325,7 @@ public sealed partial class DmMigrator
             var rows = await ledger.ReadAsync(db, null, cancellationToken).ConfigureAwait(false);
             var states = Classify(db, fingerprints, rows, force: false);
             var drops = PendingDrops(db, ledger, fingerprints, rows);
-            return drops.Count > 0 || states.Any(s => s.NeedsReconcile) ? null : new DmMigrationResult { Tables = [.. states.Select(NotReconciled)] };
+            return drops.Count > 0 || states.Any(s => s.NeedsReconcile) ? null : new DmMigrationResult { Tables = [.. states.Select(s => NotReconciled(s))] };
         }
     }
 
@@ -348,7 +348,7 @@ public sealed partial class DmMigrator
         return true;
     }
 
-    private static DmTableMigrationResult NotReconciled(DmTableState state) =>
+    private static DmTableMigrationResult NotReconciled(DmTableState state, DmTableReconciliationResult? reconciliation = null) =>
         new()
         {
             State = state,
@@ -356,6 +356,7 @@ public sealed partial class DmMigrator
                 state.Status == DmTableStatus.Superseded
                     ? DmTableMigrationOutcome.Superseded
                     : DmTableMigrationOutcome.Unchanged,
+            Reconciliation = reconciliation,
         };
 
     /// <summary>
@@ -801,10 +802,15 @@ public sealed partial class DmMigrator
             .ToList();
         foreach (var table in releasedElsewhere.Select(r => r.Table).Distinct().Where(t => !applied.Contains(t)))
         {
-            await DatabaseMethodsProvider
+            var elements = await DatabaseMethodsProvider
                 .GetMethods(db)
                 .ApplyProviderElementsAsync(db, table, applyChanges: false, applyDrops: false, tx, cancellationToken)
                 .ConfigureAwait(false);
+            var key = states.First(s => ReferenceEquals(s.Model, table)).TableKey;
+            reconciliations[key] = (
+                reconciliations.GetValueOrDefault(key)
+                ?? new DmTableReconciliationResult { SchemaName = table.SchemaName, TableName = table.TableName }
+            ).With(elements, releasedElsewhere.Where(r => ReferenceEquals(r.Table, table)).Select(r => r.Change));
         }
 
         // Before anything is recorded: on MySQL nothing is rolled back, and a table already recorded would be skipped by
@@ -816,7 +822,7 @@ public sealed partial class DmMigrator
         {
             if (!state.NeedsReconcile)
             {
-                results.Add(NotReconciled(state));
+                results.Add(NotReconciled(state, reconciliations.GetValueOrDefault(state.TableKey)));
                 continue;
             }
 
@@ -1113,7 +1119,16 @@ public sealed partial class DmMigrator
             switch (table.Outcome)
             {
                 case DmTableMigrationOutcome.Unchanged:
-                    Emit(DmMigrationEventKind.TableUnchanged, DmMigrationEventLevel.Debug, $"Table {key} is unchanged.", key);
+                    var recreated = table.Reconciliation?.ProviderElementChanges ?? [];
+                    Emit(
+                        DmMigrationEventKind.TableUnchanged,
+                        recreated.Count > 0 ? DmMigrationEventLevel.Information : DmMigrationEventLevel.Debug,
+                        recreated.Count > 0
+                            ? $"Table {key} is unchanged. Another table's column changed, so these were created again from the model: "
+                                + $"{string.Join(", ", recreated.Select(c => $"{c.Kind} {c.Name}"))}."
+                            : $"Table {key} is unchanged.",
+                        key
+                    );
                     break;
 
                 case DmTableMigrationOutcome.Superseded:

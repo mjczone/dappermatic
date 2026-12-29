@@ -73,7 +73,10 @@ public partial class PostgreSqlMethods
     }
 
     /// <inheritdoc/>
-    /// <remarks>A security-invoker view stays one. As an ordinary view, it would show the rows that policies hide.</remarks>
+    /// <remarks>
+    /// The view keeps its options and permissions. Without its options, a security-invoker view would show the rows that
+    /// policies hide.
+    /// </remarks>
     public override async Task<bool> UpdateViewIfExistsAsync(
         IDbConnection db,
         string? schemaName,
@@ -83,15 +86,41 @@ public partial class PostgreSqlMethods
         CancellationToken cancellationToken = default
     )
     {
-        if (!await IsSecurityInvokerViewAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
+        ArgumentException.ThrowIfNullOrWhiteSpace(definition);
+        if (!await DoesViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
         {
-            return await base.UpdateViewIfExistsAsync(db, schemaName, viewName, definition, tx, cancellationToken)
-                .ConfigureAwait(false);
+            return false;
         }
+
+        var (optionsSql, optionsParameters) = SqlGetViewOptions(schemaName, viewName);
+        var options = await QueryAsync<(string name, string value)>(
+                db,
+                optionsSql,
+                optionsParameters,
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        var (permissionsSql, permissionsParameters) = SqlGetViewPermissions(schemaName, viewName);
+        var permissions = await QueryAsync<(string? role_name, string privilege, bool is_grantable)>(
+                db,
+                permissionsSql,
+                permissionsParameters,
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
 
         await ExecuteTogetherAsync(
                 db,
-                [SqlDropView(schemaName, viewName), SqlCreateSecurityInvokerView(schemaName, viewName, definition)],
+                [
+                    SqlDropView(schemaName, viewName),
+                    SqlCreateView(schemaName, viewName, definition),
+                    .. options.Select(o => SqlSetViewOption(schemaName, viewName, o.name, o.value)),
+                    .. permissions.Select(p =>
+                        SqlGrantOnView(schemaName, viewName, p.role_name, p.privilege, p.is_grantable)
+                    ),
+                ],
                 tx,
                 cancellationToken
             )

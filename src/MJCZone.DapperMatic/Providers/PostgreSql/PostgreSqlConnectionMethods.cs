@@ -890,6 +890,19 @@ public sealed class PostgreSqlConnectionMethods
     ) => _methods.CreateSessionValueFunctionIfNotExistsAsync(_db, schemaName, functionName, sessionValueName, valueType, tx, cancellationToken);
 
     /// <summary>
+    /// Creates a function that returns a session value.
+    /// </summary>
+    /// <param name="function">The function.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the function was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateSessionValueFunctionIfNotExistsAsync(
+        DmPostgreSqlSessionValueFunction function,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateSessionValueFunctionIfNotExistsAsync(_db, function, tx, cancellationToken);
+
+    /// <summary>
     /// Checks whether a function that returns a session value exists.
     /// </summary>
     /// <param name="schemaName">The schema of the function.</param>

@@ -830,21 +830,42 @@ public partial class PostgreSqlMethods
         string? functionNameFilter = null
     )
     {
+        // Only a function that does nothing else, also when it was written by hand
+        const string sessionValueBody =
+            @"(?i)^\s*SELECT\s+(?:(?:pg_catalog\.)?string_to_array\(\s*)?NULLIF\(\s*(?:pg_catalog\.)?current_setting\("
+            + @"\s*''([^'']+)''\s*,\s*true\s*\)\s*,\s*''''\s*\)(?:\s*,\s*'',''\s*\))?\s*::\s*[a-z ]+(?:\[\])?\s*;?\s*$";
         var where = string.IsNullOrWhiteSpace(functionNameFilter) ? null : ToLikeString(functionNameFilter);
         var sql = $"""
             SELECT
                 f.proname::text AS function_name,
-                substring(f.prosrc FROM 'current_setting\(\s*''([^'']+)''') AS session_value_name,
+                substring(f.prosrc FROM '{sessionValueBody}') AS session_value_name,
                 pg_catalog.format_type(f.prorettype, NULL) AS sql_type
             FROM pg_catalog.pg_proc f
                 INNER JOIN pg_catalog.pg_namespace s ON s.oid = f.pronamespace
                 INNER JOIN pg_catalog.pg_language l ON l.oid = f.prolang AND l.lanname = 'sql'
             WHERE lower(s.nspname) = lower(@schemaName) AND f.pronargs = 0
-                AND f.prosrc ~ 'current_setting\(\s*''[^'']+'''
+                AND f.prosrc ~ '{sessionValueBody}'
                 {(where is null ? string.Empty : "AND lower(f.proname) LIKE @where")}
             ORDER BY f.proname
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that counts the functions without parameters that have a name, whatever they do.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="functionName">Function name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlDoesFunctionExist(string? schemaName, string functionName)
+    {
+        const string sql = """
+            SELECT COUNT(*)
+            FROM pg_catalog.pg_proc f
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = f.pronamespace
+            WHERE lower(s.nspname) = lower(@schemaName) AND lower(f.proname) = lower(@functionName) AND f.pronargs = 0
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), functionName = NormalizeName(functionName) });
     }
 
     /// <summary>
@@ -872,13 +893,13 @@ public partial class PostgreSqlMethods
     /// <param name="schemaName">Schema name.</param>
     /// <param name="functionName">Function name.</param>
     /// <param name="sessionValueName">The name of the session value, such as <c>app.organization_id</c>.</param>
-    /// <param name="valueType">The .NET type of the value. An array is a list, separated by commas.</param>
+    /// <param name="sqlType">The PostgreSQL type of the value. An array is a list, separated by commas.</param>
     /// <returns>SQL statement.</returns>
     protected virtual string SqlCreateSessionValueFunction(
         string? schemaName,
         string functionName,
         string sessionValueName,
-        Type valueType
+        string sqlType
     )
     {
         if (!SessionValueName().IsMatch(sessionValueName))
@@ -890,9 +911,8 @@ public partial class PostgreSqlMethods
         }
 
         // On a reused connection, a value that is not set is an empty string and not null
-        var sqlType = GetSessionValueSqlType(valueType);
         var value = $"NULLIF(pg_catalog.current_setting('{sessionValueName}', true), '')";
-        var body = valueType.IsArray ? $"pg_catalog.string_to_array({value}, ',')::{sqlType}" : $"{value}::{sqlType}";
+        var body = sqlType.EndsWith("[]", StringComparison.Ordinal) ? $"pg_catalog.string_to_array({value}, ',')::{sqlType}" : $"{value}::{sqlType}";
         return $"CREATE FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}() RETURNS {sqlType}"
             + $" LANGUAGE sql STABLE AS $dm$ SELECT {body} $dm$";
     }
@@ -919,6 +939,77 @@ public partial class PostgreSqlMethods
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), viewName = NormalizeName(viewName) });
     }
+
+    /// <summary>
+    /// Creates SQL that reads the options of a view, such as <c>security_barrier</c>.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetViewOptions(string? schemaName, string viewName)
+    {
+        const string sql = """
+            SELECT o.option_name::text AS name, o.option_value::text AS value
+            FROM pg_catalog.pg_class v
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = v.relnamespace
+                CROSS JOIN LATERAL pg_catalog.pg_options_to_table(v.reloptions) o
+            WHERE v.relkind = 'v' AND lower(s.nspname) = lower(@schemaName) AND lower(v.relname) = lower(@viewName)
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), viewName = NormalizeName(viewName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that sets an option of a view.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <param name="name">The option.</param>
+    /// <param name="value">The value.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlSetViewOption(string? schemaName, string viewName, string name, string value) =>
+        $"ALTER VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)}"
+        + $" SET ({QuoteStoredName(name)} = '{value.Replace("'", "''", StringComparison.Ordinal)}')";
+
+    /// <summary>
+    /// Creates SQL that reads the permissions on a view, except those of its owner.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <returns>SQL query and parameters. The role of a permission for everyone is null.</returns>
+    protected virtual (string sql, object parameters) SqlGetViewPermissions(string? schemaName, string viewName)
+    {
+        const string sql = """
+            SELECT r.rolname::text AS role_name, a.privilege_type::text AS privilege, bool_or(a.is_grantable) AS is_grantable
+            FROM pg_catalog.pg_class v
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = v.relnamespace
+                CROSS JOIN LATERAL pg_catalog.aclexplode(v.relacl) a
+                LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+            WHERE v.relkind = 'v' AND lower(s.nspname) = lower(@schemaName) AND lower(v.relname) = lower(@viewName)
+                AND a.grantee <> v.relowner
+            GROUP BY r.rolname, a.privilege_type
+            ORDER BY r.rolname, a.privilege_type
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), viewName = NormalizeName(viewName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that gives a permission on a view, as it was read from the database.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <param name="role">The role, or null for everyone.</param>
+    /// <param name="privilege">The permission.</param>
+    /// <param name="isGrantable">Whether the role can pass it on.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlGrantOnView(
+        string? schemaName,
+        string viewName,
+        string? role,
+        string privilege,
+        bool isGrantable
+    ) =>
+        $"GRANT {privilege} ON {GetSchemaQualifiedIdentifierName(schemaName, viewName)}"
+        + $" TO {(role is null ? "PUBLIC" : QuoteStoredName(role))}{(isGrantable ? " WITH GRANT OPTION" : string.Empty)}";
 
     /// <summary>
     /// Creates SQL that makes a view use the permissions of the role that queries it, or those of its owner.

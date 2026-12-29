@@ -5,6 +5,18 @@ namespace MJCZone.DapperMatic.Providers.PostgreSql;
 
 public partial class PostgreSqlMethods
 {
+    private static readonly Dictionary<Type, string> _sessionValueSqlTypes = new()
+    {
+        [typeof(Guid)] = "uuid",
+        [typeof(string)] = "text",
+        [typeof(short)] = "smallint",
+        [typeof(int)] = "integer",
+        [typeof(long)] = "bigint",
+        [typeof(decimal)] = "numeric",
+        [typeof(bool)] = "boolean",
+        [typeof(DateOnly)] = "date",
+    };
+
     /// <inheritdoc/>
     public virtual async Task<bool> DoesSessionValueFunctionExistAsync(
         IDbConnection db,
@@ -85,9 +97,47 @@ public partial class PostgreSqlMethods
         ArgumentException.ThrowIfNullOrWhiteSpace(functionName);
         ArgumentNullException.ThrowIfNull(sessionValueName);
         ArgumentNullException.ThrowIfNull(valueType);
+        var function = new DmPostgreSqlSessionValueFunction(
+            schemaName,
+            functionName,
+            sessionValueName,
+            GetSessionValueSqlType(valueType)
+        );
+        return await CreateSessionValueFunctionIfNotExistsAsync(db, function, tx, cancellationToken).ConfigureAwait(false);
+    }
 
-        var create = SqlCreateSessionValueFunction(schemaName, functionName, sessionValueName, valueType);
-        if (await DoesSessionValueFunctionExistAsync(db, schemaName, functionName, tx, cancellationToken).ConfigureAwait(false))
+    /// <inheritdoc/>
+    public virtual async Task<bool> CreateSessionValueFunctionIfNotExistsAsync(
+        IDbConnection db,
+        DmPostgreSqlSessionValueFunction function,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        ArgumentException.ThrowIfNullOrWhiteSpace(function.FunctionName);
+        var elementType = function.SqlType.EndsWith("[]", StringComparison.Ordinal) ? function.SqlType[..^2] : function.SqlType;
+        if (!_sessionValueSqlTypes.ContainsValue(elementType))
+        {
+            throw new ArgumentException(
+                $"A session value cannot be a {function.SqlType}. Use {string.Join(", ", _sessionValueSqlTypes.Values)}, or an array of one.",
+                nameof(function)
+            );
+        }
+
+        var create = SqlCreateSessionValueFunction(
+            function.SchemaName,
+            function.FunctionName,
+            function.SessionValueName,
+            function.SqlType
+        );
+
+        // Any function with this name stands in the way, also one that does something else
+        var (sql, parameters) = SqlDoesFunctionExist(function.SchemaName, function.FunctionName);
+        if (
+            await ExecuteScalarAsync<int>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false) > 0
+        )
         {
             return false;
         }
@@ -156,20 +206,11 @@ public partial class PostgreSqlMethods
         }
 
         var type = Nullable.GetUnderlyingType(valueType) ?? valueType;
-        return type switch
-        {
-            _ when type == typeof(Guid) => "uuid",
-            _ when type == typeof(string) => "text",
-            _ when type == typeof(short) => "smallint",
-            _ when type == typeof(int) => "integer",
-            _ when type == typeof(long) => "bigint",
-            _ when type == typeof(decimal) => "numeric",
-            _ when type == typeof(bool) => "boolean",
-            _ when type == typeof(DateOnly) => "date",
-            _ => throw new ArgumentException(
+        return _sessionValueSqlTypes.TryGetValue(type, out var sqlType)
+            ? sqlType
+            : throw new ArgumentException(
                 $"A session value cannot be a {valueType}. Use Guid, string, short, int, long, decimal, bool or DateOnly, or an array of one.",
                 nameof(valueType)
-            ),
-        };
+            );
     }
 }

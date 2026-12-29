@@ -45,10 +45,9 @@ public partial class PostgreSqlMethods
             .ConfigureAwait(false);
         return
         [
-            .. rows.Select(r => new DmPostgreSqlRole(r.role_name, r.can_login, null, r.bypasses_row_security)
-            {
-                IsSuperuser = r.is_superuser,
-            }),
+            .. rows.Select(r =>
+                DmPostgreSqlRole.FromDatabase(r.role_name, r.can_login, r.bypasses_row_security, r.is_superuser)
+            ),
         ];
     }
 
