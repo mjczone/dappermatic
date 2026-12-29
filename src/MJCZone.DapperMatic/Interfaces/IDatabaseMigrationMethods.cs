@@ -183,17 +183,19 @@ public interface IDatabaseMigrationMethods
     /// </summary>
     /// <param name="db">The database connection.</param>
     /// <param name="table">The model.</param>
+    /// <param name="relatedTables">The models of other tables, whose elements can use the columns too.</param>
     /// <param name="columnNames">The columns, as they are named in the database.</param>
     /// <param name="applyDrops">Whether to also drop the elements that the model declares as dropped. Those stay away.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The dropped elements.</returns>
-    Task<IReadOnlyList<DmProviderElementChange>> ReleaseColumnsAsync(
+    /// <returns>The dropped elements, each with the model it is in.</returns>
+    Task<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>> ReleaseColumnsAsync(
         IDbConnection db,
         DmTable table,
+        IReadOnlyList<DmTable> relatedTables,
         IReadOnlyCollection<string> columnNames,
         bool applyDrops,
-        IDbTransaction tx,
+        IDbTransaction? tx,
         CancellationToken cancellationToken = default
     );
 }

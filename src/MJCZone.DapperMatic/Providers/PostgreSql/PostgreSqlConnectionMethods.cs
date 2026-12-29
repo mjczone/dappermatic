@@ -173,6 +173,56 @@ public sealed class PostgreSqlConnectionMethods
     ) => _methods.GetPoliciesAsync(_db, schemaName, tableName, policyNameFilter, tx, cancellationToken);
 
     /// <summary>
+    /// Gets a policy.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="policyName">The name of the policy.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The policy, with its conditions as PostgreSQL rewrote them, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlPolicy?> GetPolicyAsync<T>(
+        string policyName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => GetPolicyAsync(typeof(T), policyName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets a policy.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="policyName">The name of the policy.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The policy, with its conditions as PostgreSQL rewrote them, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlPolicy?> GetPolicyAsync(
+        Type type,
+        string policyName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return GetPolicyAsync(schemaName, tableName, policyName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets a policy.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="policyName">The name of the policy.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The policy, with its conditions as PostgreSQL rewrote them, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlPolicy?> GetPolicyAsync(
+        string? schemaName,
+        string tableName,
+        string policyName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetPolicyAsync(_db, schemaName, tableName, policyName, tx, cancellationToken);
+
+    /// <summary>
     /// Creates a policy, and turns on row-level security for the table if it is off.
     /// </summary>
     /// <typeparam name="T">The type representing the table.</typeparam>
@@ -221,6 +271,86 @@ public sealed class PostgreSqlConnectionMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => _methods.CreatePolicyIfNotExistsAsync(_db, schemaName, tableName, policy, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a policy, and turns on row-level security for the table if it is off.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="policyName">The name of the policy.</param>
+    /// <param name="using">The condition that decides which existing rows a command can see.</param>
+    /// <param name="withCheck">The condition that decides which new or changed rows a command can write.</param>
+    /// <param name="command">The commands the policy applies to.</param>
+    /// <param name="roles">The roles the policy applies to. None means every role.</param>
+    /// <param name="isRestrictive">Whether the condition always applies.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the policy was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreatePolicyIfNotExistsAsync<T>(
+        string policyName,
+        string? @using,
+        string? withCheck = null,
+        DmPostgreSqlPolicyCommand command = DmPostgreSqlPolicyCommand.All,
+        IEnumerable<string>? roles = null,
+        bool isRestrictive = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => CreatePolicyIfNotExistsAsync(typeof(T), policyName, @using, withCheck, command, roles, isRestrictive, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a policy, and turns on row-level security for the table if it is off.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="policyName">The name of the policy.</param>
+    /// <param name="using">The condition that decides which existing rows a command can see.</param>
+    /// <param name="withCheck">The condition that decides which new or changed rows a command can write.</param>
+    /// <param name="command">The commands the policy applies to.</param>
+    /// <param name="roles">The roles the policy applies to. None means every role.</param>
+    /// <param name="isRestrictive">Whether the condition always applies.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the policy was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreatePolicyIfNotExistsAsync(
+        Type type,
+        string policyName,
+        string? @using,
+        string? withCheck = null,
+        DmPostgreSqlPolicyCommand command = DmPostgreSqlPolicyCommand.All,
+        IEnumerable<string>? roles = null,
+        bool isRestrictive = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return CreatePolicyIfNotExistsAsync(schemaName, tableName, policyName, @using, withCheck, command, roles, isRestrictive, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates a policy, and turns on row-level security for the table if it is off.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="policyName">The name of the policy.</param>
+    /// <param name="using">The condition that decides which existing rows a command can see.</param>
+    /// <param name="withCheck">The condition that decides which new or changed rows a command can write.</param>
+    /// <param name="command">The commands the policy applies to.</param>
+    /// <param name="roles">The roles the policy applies to. None means every role.</param>
+    /// <param name="isRestrictive">Whether the condition always applies.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the policy was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreatePolicyIfNotExistsAsync(
+        string? schemaName,
+        string tableName,
+        string policyName,
+        string? @using,
+        string? withCheck = null,
+        DmPostgreSqlPolicyCommand command = DmPostgreSqlPolicyCommand.All,
+        IEnumerable<string>? roles = null,
+        bool isRestrictive = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreatePolicyIfNotExistsAsync(_db, schemaName, tableName, policyName, @using, withCheck, command, roles, isRestrictive, tx, cancellationToken);
 
     /// <summary>
     /// Changes the policy with the same name. A change that PostgreSQL has no command for drops the policy and creates it again, in one transaction.
@@ -535,6 +665,156 @@ public sealed class PostgreSqlConnectionMethods
     ) => _methods.GrantAsync(_db, schemaName, tableName, role, privileges, tx, cancellationToken);
 
     /// <summary>
+    /// Checks whether a role was given permissions on a table. Permissions through another role do not count.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="role">The role, exactly as it is named, or <c>PUBLIC</c> for every role.</param>
+    /// <param name="privileges">The permissions.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the role has all of the permissions; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesGrantExistAsync<T>(
+        string role,
+        DmPostgreSqlTablePrivileges privileges,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => DoesGrantExistAsync(typeof(T), role, privileges, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether a role was given permissions on a table. Permissions through another role do not count.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="role">The role, exactly as it is named, or <c>PUBLIC</c> for every role.</param>
+    /// <param name="privileges">The permissions.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the role has all of the permissions; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesGrantExistAsync(
+        Type type,
+        string role,
+        DmPostgreSqlTablePrivileges privileges,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return DoesGrantExistAsync(schemaName, tableName, role, privileges, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Checks whether a role was given permissions on a table. Permissions through another role do not count.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="role">The role, exactly as it is named, or <c>PUBLIC</c> for every role.</param>
+    /// <param name="privileges">The permissions.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the role has all of the permissions; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesGrantExistAsync(
+        string? schemaName,
+        string tableName,
+        string role,
+        DmPostgreSqlTablePrivileges privileges,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DoesGrantExistAsync(_db, schemaName, tableName, role, privileges, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the permissions of a role on a table.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="role">The role, exactly as it is named, or <c>PUBLIC</c> for every role.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The permissions, or null if the role has none.</returns>
+    public Task<DmPostgreSqlGrant?> GetGrantAsync<T>(
+        string role,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => GetGrantAsync(typeof(T), role, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the permissions of a role on a table.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="role">The role, exactly as it is named, or <c>PUBLIC</c> for every role.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The permissions, or null if the role has none.</returns>
+    public Task<DmPostgreSqlGrant?> GetGrantAsync(
+        Type type,
+        string role,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return GetGrantAsync(schemaName, tableName, role, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets the permissions of a role on a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="role">The role, exactly as it is named, or <c>PUBLIC</c> for every role.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The permissions, or null if the role has none.</returns>
+    public Task<DmPostgreSqlGrant?> GetGrantAsync(
+        string? schemaName,
+        string tableName,
+        string role,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetGrantAsync(_db, schemaName, tableName, role, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the permissions on a table.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The permissions of each role that has any, the owner included.</returns>
+    public Task<List<DmPostgreSqlGrant>> GetGrantsAsync<T>(
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => GetGrantsAsync(typeof(T), tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the permissions on a table.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The permissions of each role that has any, the owner included.</returns>
+    public Task<List<DmPostgreSqlGrant>> GetGrantsAsync(
+        Type type,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return GetGrantsAsync(schemaName, tableName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets the permissions on a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The permissions of each role that has any, the owner included.</returns>
+    public Task<List<DmPostgreSqlGrant>> GetGrantsAsync(
+        string? schemaName,
+        string tableName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetGrantsAsync(_db, schemaName, tableName, tx, cancellationToken);
+
+    /// <summary>
     /// Takes permissions on a table away from a role. Its use of the schema and the sequences stays.
     /// </summary>
     /// <typeparam name="T">The type representing the table.</typeparam>
@@ -608,6 +888,270 @@ public sealed class PostgreSqlConnectionMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => _methods.CreateSessionValueFunctionIfNotExistsAsync(_db, schemaName, functionName, sessionValueName, valueType, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether a function that returns a session value exists.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the function exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesSessionValueFunctionExistAsync(
+        string? schemaName,
+        string functionName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DoesSessionValueFunctionExistAsync(_db, schemaName, functionName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets a function that returns a session value.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The function, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlSessionValueFunction?> GetSessionValueFunctionAsync(
+        string? schemaName,
+        string functionName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetSessionValueFunctionAsync(_db, schemaName, functionName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the functions of a schema that return a session value.
+    /// </summary>
+    /// <param name="schemaName">The schema.</param>
+    /// <param name="functionNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The functions.</returns>
+    public Task<List<DmPostgreSqlSessionValueFunction>> GetSessionValueFunctionsAsync(
+        string? schemaName,
+        string? functionNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetSessionValueFunctionsAsync(_db, schemaName, functionNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the names of the functions of a schema that return a session value.
+    /// </summary>
+    /// <param name="schemaName">The schema.</param>
+    /// <param name="functionNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names.</returns>
+    public Task<List<string>> GetSessionValueFunctionNamesAsync(
+        string? schemaName,
+        string? functionNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetSessionValueFunctionNamesAsync(_db, schemaName, functionNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Renames a function that returns a session value. Policies that use it follow the new name.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <param name="newFunctionName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the function was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameSessionValueFunctionIfExistsAsync(
+        string? schemaName,
+        string functionName,
+        string newFunctionName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.RenameSessionValueFunctionIfExistsAsync(_db, schemaName, functionName, newFunctionName, tx, cancellationToken);
+
+    /// <summary>
+    /// Drops a function that returns a session value. PostgreSQL refuses while a policy uses it.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the function was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropSessionValueFunctionIfExistsAsync(
+        string? schemaName,
+        string functionName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DropSessionValueFunctionIfExistsAsync(_db, schemaName, functionName, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether a view reads its tables with the permissions and policies of the role that queries it.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it does; <c>false</c> if it uses those of its owner, or does not exist.</returns>
+    public Task<bool> IsSecurityInvokerViewAsync(
+        string? schemaName,
+        string viewName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.IsSecurityInvokerViewAsync(_db, schemaName, viewName, tx, cancellationToken);
+
+    /// <summary>
+    /// Makes a view read its tables with the permissions and policies of the role that queries it, or with those of its owner. This needs PostgreSQL 15 or later.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="isSecurityInvoker">Whether to use those of the role that queries it.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> SetSecurityInvokerIfViewExistsAsync(
+        string? schemaName,
+        string viewName,
+        bool isSecurityInvoker,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.SetSecurityInvokerIfViewExistsAsync(_db, schemaName, viewName, isSecurityInvoker, tx, cancellationToken);
+
+    /// <summary>
+    /// Takes every permission in a schema, and on the schema itself, away from a role. A role that has permissions cannot be dropped.
+    /// </summary>
+    /// <param name="schemaName">The schema.</param>
+    /// <param name="role">The role, exactly as it is named, or <c>PUBLIC</c> for every role.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the schema and the role exist; otherwise, <c>false</c>.</returns>
+    public Task<bool> RevokeAllInSchemaAsync(
+        string? schemaName,
+        string role,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.RevokeAllInSchemaAsync(_db, schemaName, role, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether the server has a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role. Uppercase and lowercase letters are different.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the role exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesRoleExistAsync(
+        string roleName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DoesRoleExistAsync(_db, roleName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role. Uppercase and lowercase letters are different.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The role, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlRole?> GetRoleAsync(
+        string roleName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetRoleAsync(_db, roleName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the roles of the server, without those that PostgreSQL has itself.
+    /// </summary>
+    /// <param name="roleNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The roles.</returns>
+    public Task<List<DmPostgreSqlRole>> GetRolesAsync(
+        string? roleNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetRolesAsync(_db, roleNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the names of the roles of the server, without those that PostgreSQL has itself.
+    /// </summary>
+    /// <param name="roleNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names.</returns>
+    public Task<List<string>> GetRoleNamesAsync(
+        string? roleNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetRoleNamesAsync(_db, roleNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a role.
+    /// </summary>
+    /// <param name="role">The role.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the role was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateRoleIfNotExistsAsync(
+        DmPostgreSqlRole role,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateRoleIfNotExistsAsync(_db, role, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a role.
+    /// </summary>
+    /// <param name="roleName">The name of the role. Uppercase and lowercase letters are different.</param>
+    /// <param name="canLogin">Whether the role can connect to the server.</param>
+    /// <param name="password">The password. Only its hash is sent to the server.</param>
+    /// <param name="bypassesRowSecurity">Whether no policy applies to the role.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the role was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateRoleIfNotExistsAsync(
+        string roleName,
+        bool canLogin = false,
+        string? password = null,
+        bool bypassesRowSecurity = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateRoleIfNotExistsAsync(_db, roleName, canLogin, password, bypassesRowSecurity, tx, cancellationToken);
+
+    /// <summary>
+    /// Changes the role with the same name. Without a password, the role keeps the one it has.
+    /// </summary>
+    /// <param name="role">The role as it should be.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the role exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> AlterRoleIfExistsAsync(
+        DmPostgreSqlRole role,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.AlterRoleIfExistsAsync(_db, role, tx, cancellationToken);
+
+    /// <summary>
+    /// Renames a role. Its permissions and policies follow the new name.
+    /// </summary>
+    /// <param name="roleName">The name of the role. Uppercase and lowercase letters are different.</param>
+    /// <param name="newRoleName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the role was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameRoleIfExistsAsync(
+        string roleName,
+        string newRoleName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.RenameRoleIfExistsAsync(_db, roleName, newRoleName, tx, cancellationToken);
+
+    /// <summary>
+    /// Drops a role. PostgreSQL refuses while the role owns anything, has permissions or is in a policy.
+    /// </summary>
+    /// <param name="roleName">The name of the role. Uppercase and lowercase letters are different.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the role was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropRoleIfExistsAsync(
+        string roleName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DropRoleIfExistsAsync(_db, roleName, tx, cancellationToken);
 
     /// <summary>
     /// Creates a view that reads its tables with the permissions and policies of the role that queries it, and not those of its owner. This needs PostgreSQL 15 or later.

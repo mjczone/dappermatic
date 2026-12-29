@@ -61,6 +61,7 @@ export default defineConfig({
                     { text: "Column Methods", link: "/guide/extension-methods/column-methods" },
                     { text: "View Methods", link: "/guide/extension-methods/view-methods" },
                     { text: "Reconciliation Methods", link: "/guide/extension-methods/reconciliation-methods" },
+                    { text: "PostgreSQL Methods", link: "/guide/extension-methods/postgresql-methods" },
                   ],
                 },
                 {

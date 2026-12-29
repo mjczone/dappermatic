@@ -90,12 +90,8 @@ public static partial class DbConnectionExtensions
         CancellationToken cancellationToken = default
     )
     {
-        if (!await db.DropViewIfExistsAsync(schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
-        {
-            return false;
-        }
-
-        return await db.CreateViewIfNotExistsAsync(schemaName, viewName, viewDefinition, tx, cancellationToken)
+        return await Database(db)
+            .UpdateViewIfExistsAsync(db, schemaName, viewName, viewDefinition, tx, cancellationToken)
             .ConfigureAwait(false);
     }
 

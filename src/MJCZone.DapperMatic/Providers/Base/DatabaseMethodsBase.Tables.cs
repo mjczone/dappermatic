@@ -46,7 +46,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        if (tx is null && tables.Any(HasOwnElements))
+        if (tables.Any(HasOwnElements))
         {
             // No table is left behind without its policies
             await InTransactionAsync(
@@ -54,7 +54,7 @@ public abstract partial class DatabaseMethodsBase
                     tx,
                     async own =>
                     {
-                        await CreateTablesIfNotExistsAsync(db, tables, own, cancellationToken).ConfigureAwait(false);
+                        await CreateTablesAsync(db, tables, own, cancellationToken).ConfigureAwait(false);
                         return true;
                     }
                 )
@@ -62,38 +62,7 @@ public abstract partial class DatabaseMethodsBase
             return;
         }
 
-        var afterAllTablesConstraints = new List<DmTable>();
-        var createdWithElements = new List<DmTable>();
-
-        foreach (var table in tables)
-        {
-            // CreateTableIfNotExistsAsync returns false if table already exists - that's OK, continue to next table
-            var created = await CreateTableIfNotExistsAsync(db, table, afterAllTablesConstraints, tx, cancellationToken)
-                .ConfigureAwait(false);
-            if (created && HasOwnElements(table))
-            {
-                createdWithElements.Add(table);
-            }
-        }
-
-        // Add foreign keys AFTER all tables are created
-        foreach (var foreignKeyConstraint in afterAllTablesConstraints.SelectMany(x => x.ForeignKeyConstraints))
-        {
-            await CreateForeignKeyConstraintIfNotExistsAsync(
-                    db,
-                    foreignKeyConstraint,
-                    tx: tx,
-                    cancellationToken: cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-
-        // A policy can query any of the tables
-        foreach (var table in createdWithElements)
-        {
-            await ApplyProviderElementsAsync(db, table, applyChanges: true, applyDrops: false, tx, cancellationToken)
-                .ConfigureAwait(false);
-        }
+        await CreateTablesAsync(db, tables, tx, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -669,4 +638,45 @@ public abstract partial class DatabaseMethodsBase
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
+
+    private async Task CreateTablesAsync(
+        IDbConnection db,
+        DmTable[] tables,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var afterAllTablesConstraints = new List<DmTable>();
+        var createdWithElements = new List<DmTable>();
+
+        foreach (var table in tables)
+        {
+            // CreateTableIfNotExistsAsync returns false if table already exists - that's OK, continue to next table
+            var created = await CreateTableIfNotExistsAsync(db, table, afterAllTablesConstraints, tx, cancellationToken)
+                .ConfigureAwait(false);
+            if (created && HasOwnElements(table))
+            {
+                createdWithElements.Add(table);
+            }
+        }
+
+        // Add foreign keys AFTER all tables are created
+        foreach (var foreignKeyConstraint in afterAllTablesConstraints.SelectMany(x => x.ForeignKeyConstraints))
+        {
+            await CreateForeignKeyConstraintIfNotExistsAsync(
+                    db,
+                    foreignKeyConstraint,
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        // A policy can query any of the tables
+        foreach (var table in createdWithElements)
+        {
+            await ApplyProviderElementsAsync(db, table, applyChanges: true, applyDrops: false, tx, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
 }

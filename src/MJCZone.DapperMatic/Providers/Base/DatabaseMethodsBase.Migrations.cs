@@ -192,28 +192,30 @@ public abstract partial class DatabaseMethodsBase
     ) => Task.FromResult(IgnoreProviderElements(table));
 
     /// <inheritdoc/>
-    public virtual Task<IReadOnlyList<DmProviderElementChange>> ReleaseColumnsAsync(
+    public virtual Task<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>> ReleaseColumnsAsync(
         IDbConnection db,
         DmTable table,
+        IReadOnlyList<DmTable> relatedTables,
         IReadOnlyCollection<string> columnNames,
         bool applyDrops,
-        IDbTransaction tx,
+        IDbTransaction? tx,
         CancellationToken cancellationToken = default
-    ) => Task.FromResult<IReadOnlyList<DmProviderElementChange>>([]);
+    ) => Task.FromResult<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>>([]);
 
     /// <summary>
     /// Runs work in the caller's transaction, or in one of its own when the caller has none.
+    /// When the connection turns out to be in a transaction that was not passed on, the work runs in that one.
     /// </summary>
     /// <typeparam name="TResult">The type of the result.</typeparam>
     /// <param name="db">The database connection.</param>
     /// <param name="tx">The caller's transaction, or null.</param>
-    /// <param name="work">The work, given the transaction.</param>
+    /// <param name="work">The work, given the transaction, which is null when the caller has one but did not pass it.</param>
     /// <param name="commit">Whether to commit a transaction of its own. Otherwise it is rolled back.</param>
     /// <returns>The result of the work.</returns>
     protected internal static async Task<TResult> InTransactionAsync<TResult>(
         IDbConnection db,
         IDbTransaction? tx,
-        Func<IDbTransaction, Task<TResult>> work,
+        Func<IDbTransaction?, Task<TResult>> work,
         bool commit = true
     )
     {
@@ -230,8 +232,24 @@ public abstract partial class DatabaseMethodsBase
 
         try
         {
+            IDbTransaction? begun;
+            try
+            {
+                begun = db.BeginTransaction();
+            }
+            catch (InvalidOperationException)
+            {
+                // The driver knows of a transaction already: one that was not passed, or a TransactionScope
+                begun = null;
+            }
+
+            if (begun is null)
+            {
+                return await work(null).ConfigureAwait(false);
+            }
+
             // Disposing a transaction that is not committed rolls it back
-            using var own = db.BeginTransaction();
+            using var own = begun;
             var result = await work(own).ConfigureAwait(false);
             if (commit)
             {

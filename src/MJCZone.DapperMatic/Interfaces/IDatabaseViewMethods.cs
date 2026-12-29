@@ -111,6 +111,25 @@ public interface IDatabaseViewMethods
     );
 
     /// <summary>
+    /// Replaces the definition of a view if it exists.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="viewName">The view name.</param>
+    /// <param name="definition">The new definition.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the view was updated, otherwise false.</returns>
+    Task<bool> UpdateViewIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string viewName,
+        string definition,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Drops a view if it exists.
     /// </summary>
     /// <param name="db">The database connection.</param>

@@ -18,7 +18,22 @@ public partial class PostgreSqlMethods
         string policyName,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    ) => await FindPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false) is not null;
+    ) => await GetPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false) is not null;
+
+    /// <inheritdoc/>
+    public virtual async Task<DmPostgreSqlPolicy?> GetPolicyAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string policyName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
+        var stored = await GetPoliciesAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false);
+        return FindPolicy(stored, policyName);
+    }
 
     /// <inheritdoc/>
     public virtual async Task<List<string>> GetPolicyNamesAsync(
@@ -105,6 +120,29 @@ public partial class PostgreSqlMethods
     }
 
     /// <inheritdoc/>
+    public virtual Task<bool> CreatePolicyIfNotExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string policyName,
+        string? @using,
+        string? withCheck = null,
+        DmPostgreSqlPolicyCommand command = DmPostgreSqlPolicyCommand.All,
+        IEnumerable<string>? roles = null,
+        bool isRestrictive = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        CreatePolicyIfNotExistsAsync(
+            db,
+            schemaName,
+            tableName,
+            new DmPostgreSqlPolicy(policyName, @using, withCheck, command, roles, isRestrictive),
+            tx,
+            cancellationToken
+        );
+
+    /// <inheritdoc/>
     public virtual async Task<bool> AlterPolicyIfExistsAsync(
         IDbConnection db,
         string? schemaName,
@@ -116,7 +154,7 @@ public partial class PostgreSqlMethods
     {
         ArgumentNullException.ThrowIfNull(policy);
         if (
-            await FindPolicyAsync(db, schemaName, tableName, policy.Name, tx, cancellationToken).ConfigureAwait(false)
+            await GetPolicyAsync(db, schemaName, tableName, policy.Name, tx, cancellationToken).ConfigureAwait(false)
             is not { } stored
         )
         {
@@ -146,7 +184,7 @@ public partial class PostgreSqlMethods
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(newPolicyName);
         if (
-            await FindPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
+            await GetPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
             is not { } stored
         )
         {
@@ -174,7 +212,7 @@ public partial class PostgreSqlMethods
     )
     {
         if (
-            await FindPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
+            await GetPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
             is not { } stored
         )
         {
@@ -266,24 +304,6 @@ public partial class PostgreSqlMethods
         return canAlter
             ? [SqlAlterPolicy(schemaName, tableName, currentName, policy)]
             : [SqlDropPolicy(schemaName, tableName, currentName), SqlCreatePolicy(schemaName, tableName, policy)];
-    }
-
-    /// <summary>
-    /// Finds a policy by name.
-    /// </summary>
-    /// <returns>The policy with its name as it is stored, or null.</returns>
-    private async Task<DmPostgreSqlPolicy?> FindPolicyAsync(
-        IDbConnection db,
-        string? schemaName,
-        string tableName,
-        string policyName,
-        IDbTransaction? tx,
-        CancellationToken cancellationToken
-    )
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
-        var stored = await GetPoliciesAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false);
-        return FindPolicy(stored, policyName);
     }
 
     /// <summary>

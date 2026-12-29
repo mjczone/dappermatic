@@ -139,6 +139,7 @@ public sealed partial class DmMigrator
         TableStateLedger ledger,
         List<TableDrop> drops,
         List<DmTableState> changing,
+        List<DmTable> withElements,
         Dictionary<string, DmTableReconciliationResult> reconciliations,
         Dictionary<string, LedgerRow> rows,
         CancellationToken cancellationToken
@@ -189,7 +190,8 @@ public sealed partial class DmMigrator
                         applyDrops: true,
                         providerElementsFollow: true,
                         tx,
-                        cancellationToken
+                        cancellationToken,
+                        withElements
                     )
                     .ConfigureAwait(false);
                 await RecordReplacedAsync(db, tx, ledger, state, [], again.Dropped, rows, cancellationToken).ConfigureAwait(false);
@@ -210,6 +212,7 @@ public sealed partial class DmMigrator
                         .. again.Blocked.Where(b => IsDeclaredDrop(state.Model, b)),
                     ],
                     ReleasedProviderElements = [.. before.ReleasedProviderElements, .. again.ReleasedProviderElements],
+                    ReleasedElsewhere = [.. before.ReleasedElsewhere, .. again.ReleasedElsewhere],
                 };
             }
         }

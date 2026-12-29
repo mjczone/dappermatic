@@ -290,6 +290,8 @@ public static partial class DbConnectionExtensions
     /// <param name="providerElementsFollow">Whether the caller applies the provider elements afterwards.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="relatedTables">Other models whose elements the caller applies again, so that they do not block a column change.</param>
+    /// <param name="inTransaction">Whether the connection is in a transaction, also when <paramref name="tx"/> is null.</param>
     /// <returns>What was done.</returns>
     internal static async Task<DmTableReconciliationResult> ReconcileTableAsync(
         this IDbConnection db,
@@ -299,12 +301,14 @@ public static partial class DbConnectionExtensions
         bool applyDrops,
         bool providerElementsFollow,
         IDbTransaction? tx,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        IReadOnlyList<DmTable>? relatedTables = null,
+        bool inTransaction = false
     )
     {
         var methods = Database(db);
         var ownsElements = table.ProviderElements.Any(e => e.ProviderType == methods.ProviderType);
-        if (tx is null && ownsElements && !providerElementsFollow)
+        if (tx is null && ownsElements && !providerElementsFollow && !inTransaction)
         {
             // So that no other connection finds the table without its policies
             return await DatabaseMethodsBase
@@ -319,7 +323,8 @@ public static partial class DbConnectionExtensions
                             applyDrops,
                             providerElementsFollow,
                             own,
-                            cancellationToken
+                            cancellationToken,
+                            inTransaction: true
                         )
                 )
                 .ConfigureAwait(false);
@@ -385,8 +390,12 @@ public static partial class DbConnectionExtensions
 
         // A policy keeps the database from dropping a column it uses, or changing its type. It is created again below, or by
         // the migrator.
-        IReadOnlyList<DmProviderElementChange> released = [];
-        if (tx is not null && ownsElements && (appliesElements || providerElementsFollow))
+        IReadOnlyList<(DmTable Table, DmProviderElementChange Change)> released = [];
+        if (
+            (tx is not null || inTransaction)
+            && (ownsElements || relatedTables is { Count: > 0 })
+            && (appliesElements || providerElementsFollow)
+        )
         {
             List<string> columns =
             [
@@ -395,7 +404,9 @@ public static partial class DbConnectionExtensions
             ];
             if (columns.Count > 0)
             {
-                released = await methods.ReleaseColumnsAsync(db, table, columns, applyDrops, tx, cancellationToken).ConfigureAwait(false);
+                released = await methods
+                    .ReleaseColumnsAsync(db, table, relatedTables ?? [], columns, applyDrops, tx, cancellationToken)
+                    .ConfigureAwait(false);
             }
         }
 
@@ -577,7 +588,8 @@ public static partial class DbConnectionExtensions
             Drift = plan.Drift,
             Blocked = blocked,
             IgnoredProviderElements = plan.IgnoredProviderElements,
-            ReleasedProviderElements = released,
+            ReleasedProviderElements = [.. released.Where(r => ReferenceEquals(r.Table, table)).Select(r => r.Change)],
+            ReleasedElsewhere = [.. released.Where(r => !ReferenceEquals(r.Table, table))],
         };
         // A table that could not be created or renamed has nothing to apply them to
         return appliesElements && !blocked.Any(b => b.ElementType == DmSchemaElementType.Table)

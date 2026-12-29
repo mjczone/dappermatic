@@ -1,0 +1,130 @@
+# PostgreSQL Methods
+
+`db.PostgreSql()` has the methods for features that only PostgreSQL has: policies, grants, roles, session value functions and security-invoker views. On any other database it throws `NotSupportedException`.
+
+```csharp
+var pg = db.PostgreSql();
+```
+
+All methods accept a transaction (`tx`) and a `cancellationToken` as the last arguments. If the connection already has a transaction, pass it.
+
+To learn what policies do, and to declare them on your models instead, see [Row-Level Security](../row-level-security).
+
+## Policies
+
+| Method | What it does |
+|--------|--------------|
+| `DoesPolicyExistAsync` | Checks whether a policy exists. |
+| `GetPolicyAsync` | Gets one policy, or `null`. |
+| `GetPoliciesAsync` | Gets the policies of a table. The name filter accepts `*`. |
+| `GetPolicyNamesAsync` | Gets their names. |
+| `CreatePolicyIfNotExistsAsync` | Creates a policy, and turns on row-level security for the table. |
+| `AlterPolicyIfExistsAsync` | Changes a policy to match the one you give. |
+| `RenamePolicyIfExistsAsync` | Renames a policy. |
+| `DropPolicyIfExistsAsync` | Drops a policy. |
+| `GetRowSecurityAsync` | Tells you whether row-level security is on, and whether it also applies to the owner. |
+| `SetRowSecurityAsync` | Turns row-level security on or off. |
+
+Name the table with its model, with a `Type`, or with a schema and a table name:
+
+```csharp
+await pg.CreatePolicyIfNotExistsAsync<Project>(
+    "org_read",
+    "organization_id = current_org_id()",
+    command: DmPostgreSqlPolicyCommand.Select
+);
+await pg.DropPolicyIfExistsAsync(typeof(Project), "org_read");
+bool exists = await pg.DoesPolicyExistAsync("public", "projects", "org_read");
+```
+
+You can also give the create method a `DmPostgreSqlPolicy`. The alter method always takes one:
+
+```csharp
+var policy = new DmPostgreSqlPolicy("org_member", "organization_id = current_org_id()", "organization_id = current_org_id()");
+if (!await pg.CreatePolicyIfNotExistsAsync<Project>(policy))
+{
+    await pg.AlterPolicyIfExistsAsync<Project>(policy);
+}
+```
+
+PostgreSQL stores each condition in its own words. The text that you read back can therefore be different from the text that you wrote.
+
+## Grants
+
+| Method | What it does |
+|--------|--------------|
+| `DoesGrantExistAsync` | Checks whether a role has all the permissions that you name. |
+| `GetGrantAsync` | Gets the permissions of one role on a table, or `null`. |
+| `GetGrantsAsync` | Gets the permissions of every role on a table. |
+| `GrantAsync` | Gives a role permissions. |
+| `RevokeAsync` | Takes permissions away. |
+| `RevokeAllInSchemaAsync` | Takes away every permission that a role has in a schema. |
+
+```csharp
+await pg.GrantAsync<Project>("app", DmPostgreSqlTablePrivileges.ReadWrite);
+await pg.RevokeAsync<Project>("app", DmPostgreSqlTablePrivileges.Delete);
+```
+
+The get methods show only the permissions that the role was given itself. They do not show permissions that it has through another role.
+
+## Roles
+
+| Method | What it does |
+|--------|--------------|
+| `DoesRoleExistAsync` | Checks whether a role exists. |
+| `GetRoleAsync` | Gets one role, or `null`. |
+| `GetRolesAsync` | Gets all roles, except the ones that PostgreSQL has itself. |
+| `GetRoleNamesAsync` | Gets their names. |
+| `CreateRoleIfNotExistsAsync` | Creates a role. |
+| `AlterRoleIfExistsAsync` | Changes a role. |
+| `RenameRoleIfExistsAsync` | Renames a role. |
+| `DropRoleIfExistsAsync` | Drops a role. |
+
+```csharp
+await pg.CreateRoleIfNotExistsAsync("app", canLogin: true, password: password);
+await pg.AlterRoleIfExistsAsync(new DmPostgreSqlRole("app", canLogin: true)); // keeps the password
+```
+
+Note the following:
+
+- **Every database on the server has the same roles.** A change here affects all of them.
+- **Role names are exact.** `App` and `app` are different roles.
+- **Your connection needs permission to manage roles.** This is `CREATEROLE`, or a superuser.
+- **DapperMatic sends only the hash of a password.** The password is therefore not in the server log.
+- **PostgreSQL refuses to drop a role that still has permissions, owns something, or is in a policy.** Call `RevokeAllInSchemaAsync` for each schema first.
+
+## Session value functions
+
+A session value function returns a value that you set with [DmSession](../row-level-security#setting-the-values). Policies compare rows with it.
+
+| Method | What it does |
+|--------|--------------|
+| `DoesSessionValueFunctionExistAsync` | Checks whether a function exists. |
+| `GetSessionValueFunctionAsync` | Gets one function, or `null`. |
+| `GetSessionValueFunctionsAsync` | Gets the functions in a schema. |
+| `GetSessionValueFunctionNamesAsync` | Gets their names. |
+| `CreateSessionValueFunctionIfNotExistsAsync` | Creates a function. |
+| `RenameSessionValueFunctionIfExistsAsync` | Renames a function. Policies that use it still work. |
+| `DropSessionValueFunctionIfExistsAsync` | Drops a function. PostgreSQL refuses if a policy uses it. |
+
+```csharp
+await pg.CreateSessionValueFunctionIfNotExistsAsync(null, "current_org_id", "app.organization_id", typeof(Guid));
+```
+
+These methods see only functions that read a session value. They never change your other functions.
+
+## Security-invoker views
+
+A normal view uses the permissions of its owner, so it can show rows that a policy hides. A security-invoker view uses the permissions and policies of the role that queries it. This needs PostgreSQL 15 or later.
+
+| Method | What it does |
+|--------|--------------|
+| `CreateSecurityInvokerViewIfNotExistsAsync` | Creates a security-invoker view. |
+| `IsSecurityInvokerViewAsync` | Checks whether a view is one. |
+| `SetSecurityInvokerIfViewExistsAsync` | Changes a view to a security-invoker view, or back. |
+
+```csharp
+await pg.CreateSecurityInvokerViewIfNotExistsAsync(null, "open_projects", "SELECT id FROM projects WHERE is_open");
+```
+
+For everything else, use the normal [view methods](./view-methods). When you update or rename a security-invoker view, it stays one.

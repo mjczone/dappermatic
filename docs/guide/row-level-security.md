@@ -45,18 +45,30 @@ PostgreSQL requires a dot in each name. SQL Server accepts the same names. On My
 
 Policies do not apply to superusers, to roles with `BYPASSRLS`, or to the owner of the table. Therefore, use one role to create and migrate the tables, and a different role for your application:
 
-```sql
+::: code-group
+
+```csharp [DapperMatic]
+var pg = db.PostgreSql();
+await pg.CreateRoleIfNotExistsAsync("app", canLogin: true);           // the application
+await pg.CreateRoleIfNotExistsAsync("catalog_admin", canLogin: true); // changes the global data
+await pg.CreateRoleIfNotExistsAsync("service", canLogin: true);       // background jobs
+```
+
+```sql [SQL]
 CREATE ROLE app LOGIN;           -- the application
 CREATE ROLE catalog_admin LOGIN; -- changes the global data
 CREATE ROLE service LOGIN;       -- background jobs
 ```
+
+:::
+
+To set a password too, add `password:`.
 
 Create functions that read the session values. This keeps the policies short. The first argument in the C# code is the schema, and `null` means `public`:
 
 ::: code-group
 
 ```csharp [DapperMatic]
-var pg = db.PostgreSql();
 await pg.CreateSessionValueFunctionIfNotExistsAsync(null, "current_org_id", "app.organization_id", typeof(Guid));
 await pg.CreateSessionValueFunctionIfNotExistsAsync(null, "current_user_id", "app.user_id", typeof(Guid));
 ```
@@ -145,7 +157,7 @@ Note the following:
 
 - **Conditions are SQL.** Use the names of columns, not of properties.
 - **Use `{schema}` to name another table in the same schema**, such as `EXISTS (SELECT 1 FROM {schema}.orders o WHERE ...)`. DapperMatic replaces it with the schema of the table. You need this if you have [one schema per tenant](./migrations#using-one-schema-per-tenant).
-- **Role names are exact.** Uppercase and lowercase letters are different. DapperMatic does not create roles.
+- **Role names are exact.** Uppercase and lowercase letters are different. The attributes do not create roles, so create them first, for example in the same hook.
 - **The other databases ignore these attributes.** Nothing protects the rows there. After a run, `table.Reconciliation.IgnoredProviderElements` lists what was ignored.
 
 See [With Migrations](#with-migrations) for what the migrator does when a policy changes.
@@ -380,9 +392,17 @@ You can also add this policy to a table that has other policies. Background jobs
 
 The `reporting` role can read every row but cannot write. Add these attributes to the ones that the model already has:
 
-```sql
+::: code-group
+
+```csharp [DapperMatic]
+await db.PostgreSql().CreateRoleIfNotExistsAsync("reporting", canLogin: true);
+```
+
+```sql [SQL]
 CREATE ROLE reporting LOGIN;
 ```
+
+:::
 
 ::: code-group
 
@@ -815,7 +835,7 @@ Run the migrator as the role that owns the tables. It applies the policies after
 - **A policy that is not in the model is reported as [drift](./extension-methods/reconciliation-methods#drift)** and stays. Check these reports: PostgreSQL combines policies with `OR`, so an extra policy can give more access. To drop it, add its name to `[DmPostgreSqlDroppedPolicies]`.
 - **Extra permissions are also reported as drift.** The migrator only adds permissions. To take one away, call `db.PostgreSql().RevokeAsync`.
 - **To rename a policy**, put the old name in `PreviousNames`.
-- **You can change or drop a column that a policy uses.** The migrator drops the policies in your model that use the column, makes the change, and creates them again. A policy that is not in the model, or that is on another table, still blocks the change.
+- **You can change or drop a column that a policy uses.** The migrator drops the policies in your model that use the column, makes the change, and creates them again. This includes policies on other tables, if the migrator has the models of those tables. A policy that is not in any of these models still blocks the change.
 - **An older version of your application does not restore an old policy.** Its outcome is [`Superseded`](./migrations#when-the-rename-happens). To go back to the old policy, run the old model once with `force: true`.
 
 To compare a policy, the migrator creates a temporary table and rolls it back. The role therefore needs the `TEMPORARY` permission on the database, which every role has by default. Without it, the migrator applies the policies again each time it checks the table.
@@ -835,7 +855,7 @@ foreach (var policy in await pg.GetPoliciesAsync<Project>())
 }
 ```
 
-`db.PostgreSql()` also has methods to change, rename and drop a policy, to turn row-level security on or off, and to revoke permissions.
+For all methods, see [PostgreSQL Methods](./extension-methods/postgresql-methods). If your connection already has a transaction, pass it to these methods and to `ReconcileTableAsync`.
 
 `CreateTableIfNotExistsAsync` creates the policies of a new table. [`ReconcileTableAsync`](./extension-methods/reconciliation-methods) adds missing policies. It changes a policy only with `applySafeAlterations: true`, and drops one only with `applyDrops: true`.
 

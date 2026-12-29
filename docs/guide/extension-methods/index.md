@@ -64,6 +64,10 @@ Database view creation, modification, and management.
 
 Update an existing table to match its model. Reconciliation adds missing columns, indexes and constraints, and makes the renames that you declare. It never drops anything.
 
+### [PostgreSQL Methods](./postgresql-methods)
+
+Manage what only PostgreSQL has: policies, grants, roles, session value functions and security-invoker views.
+
 ## Common Usage Patterns
 
 ### Basic Connection Usage

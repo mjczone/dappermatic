@@ -63,52 +63,67 @@ public partial class PostgreSqlMethods
     }
 
     /// <inheritdoc/>
-    public override async Task<IReadOnlyList<DmProviderElementChange>> ReleaseColumnsAsync(
+    public override async Task<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>> ReleaseColumnsAsync(
         IDbConnection db,
         DmTable table,
+        IReadOnlyList<DmTable> relatedTables,
         IReadOnlyCollection<string> columnNames,
         bool applyDrops,
-        IDbTransaction tx,
+        IDbTransaction? tx,
         CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(table);
-        var (sql, parameters) = SqlGetPolicyNamesOnColumns(table.SchemaName, table.TableName, columnNames);
-        var names = await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
-
-        if (names.Count == 0)
-        {
-            return [];
-        }
-
-        // Only what the model creates again or drops. Another policy blocks the change.
-        var stored = await GetPoliciesAsync(db, table.SchemaName, table.TableName, null, tx, cancellationToken)
-            .ConfigureAwait(false);
-        var known = table
-            .ProviderElements.OfType<DmPostgreSqlPolicy>()
-            .Select(p =>
-                p.PreviousNames.Prepend(p.Name).Select(n => FindPolicy(stored, n)).FirstOrDefault(found => found is not null)?.Name
+        ArgumentNullException.ThrowIfNull(relatedTables);
+        var (sql, parameters) = SqlGetPoliciesOnColumns(table.SchemaName, table.TableName, columnNames);
+        var users = await QueryAsync<(string schema_name, string table_name, string policy_name)>(
+                db,
+                sql,
+                parameters,
+                tx: tx,
+                cancellationToken: cancellationToken
             )
-            .ToList();
-        if (applyDrops)
-        {
-            known.AddRange(
-                table.ProviderElements.OfType<DmPostgreSqlDroppedPolicy>().Select(p => FindPolicy(stored, p.Name)?.Name)
-            );
-        }
+            .ConfigureAwait(false);
 
-        var released = new List<DmProviderElementChange>();
-        foreach (var name in names.Where(known.Contains))
+        var released = new List<(DmTable Table, DmProviderElementChange Change)>();
+        foreach (var group in users.GroupBy(u => GetSchemaQualifiedIdentifierName(u.schema_name, u.table_name)))
         {
-            await ExecuteAsync(
-                    db,
-                    SqlDropPolicy(table.SchemaName, table.TableName, name),
-                    tx: tx,
-                    cancellationToken: cancellationToken
-                )
+            // The table itself comes first: the caller can have a copy of the model that is in the list
+            var model = relatedTables
+                .Prepend(table)
+                .FirstOrDefault(t => GetSchemaQualifiedIdentifierName(t.SchemaName, t.TableName) == group.Key);
+            if (model is null)
+            {
+                continue;
+            }
+
+            // Only what the model creates again or drops. Another policy blocks the change.
+            var stored = await GetPoliciesAsync(db, model.SchemaName, model.TableName, null, tx, cancellationToken)
                 .ConfigureAwait(false);
-            released.Add(PolicyChange(name, DmProviderElementChangeType.Dropped));
+            var known = model
+                .ProviderElements.OfType<DmPostgreSqlPolicy>()
+                .Select(p =>
+                    p.PreviousNames.Prepend(p.Name).Select(n => FindPolicy(stored, n)).FirstOrDefault(found => found is not null)?.Name
+                )
+                .ToList();
+            if (applyDrops && ReferenceEquals(model, table))
+            {
+                known.AddRange(
+                    model.ProviderElements.OfType<DmPostgreSqlDroppedPolicy>().Select(p => FindPolicy(stored, p.Name)?.Name)
+                );
+            }
+
+            foreach (var name in group.Select(u => u.policy_name).Where(known.Contains))
+            {
+                await ExecuteAsync(
+                        db,
+                        SqlDropPolicy(model.SchemaName, model.TableName, name),
+                        tx: tx,
+                        cancellationToken: cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                released.Add((model, PolicyChange(name, DmProviderElementChangeType.Dropped)));
+            }
         }
 
         return released;

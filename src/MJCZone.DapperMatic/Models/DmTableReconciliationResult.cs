@@ -92,12 +92,23 @@ public sealed class DmTableReconciliationResult
     internal IReadOnlyList<DmProviderElementChange> ReleasedProviderElements { get; init; } = [];
 
     /// <summary>
+    /// Gets the same for the elements of other tables.
+    /// </summary>
+    internal IReadOnlyList<(DmTable Table, DmProviderElementChange Change)> ReleasedElsewhere { get; init; } = [];
+
+    /// <summary>
     /// Returns this result with what was done to the provider elements.
     /// </summary>
     /// <param name="elements">The changes that were made.</param>
+    /// <param name="releasedByOthers">The elements of this table that were dropped to change a column of another table.</param>
     /// <returns>The combined result.</returns>
-    internal DmTableReconciliationResult With(DmProviderElementPlan elements) =>
-        new()
+    internal DmTableReconciliationResult With(
+        DmProviderElementPlan elements,
+        IEnumerable<DmProviderElementChange>? releasedByOthers = null
+    )
+    {
+        List<DmProviderElementChange> released = [.. ReleasedProviderElements, .. releasedByOthers ?? []];
+        return new()
         {
             SchemaName = SchemaName,
             TableName = TableName,
@@ -113,10 +124,10 @@ public sealed class DmTableReconciliationResult
             // An element that was dropped for a column change and created again is not a new one
             ProviderElementChanges =
             [
-                .. ReleasedProviderElements.Where(r => !elements.Changes.Any(c => IsSameElement(r, c))),
+                .. released.Where(r => !elements.Changes.Any(c => IsSameElement(r, c))),
                 .. elements.Changes.Select(c =>
                     c.ChangeType == DmProviderElementChangeType.Created
-                    && ReleasedProviderElements.Any(r => IsSameElement(r, c))
+                    && released.Any(r => IsSameElement(r, c))
                         ? new DmProviderElementChange(
                             c.ProviderType,
                             c.Kind,
@@ -128,6 +139,7 @@ public sealed class DmTableReconciliationResult
                 ),
             ],
         };
+    }
 
     private static bool IsSameElement(DmProviderElementChange one, DmProviderElementChange other) =>
         one.Kind == other.Kind && one.Name.Equals(other.Name, StringComparison.OrdinalIgnoreCase);

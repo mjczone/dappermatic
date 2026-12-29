@@ -470,6 +470,177 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         Assert.Equal([2], await db.QueryAsync<int>("SELECT id FROM rls.methods_view"));
     }
 
+    [Fact]
+    public async Task Policies_grants_and_views_have_the_standard_methods_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        var pg = db.PostgreSql();
+        await db.CreateTableIfNotExistsAsync<PolicyProject>();
+
+        // By name and condition, without a model of the policy
+        Assert.Null(await pg.GetPolicyAsync<PolicyProject>("own"));
+        Assert.True(await pg.CreatePolicyIfNotExistsAsync<PolicyProject>("own", Org, command: DmPostgreSqlPolicyCommand.Select, roles: ["dm_app"]));
+        Assert.False(await pg.CreatePolicyIfNotExistsAsync<PolicyProject>("own", Org));
+        var policy = await pg.GetPolicyAsync(typeof(PolicyProject), "own");
+        Assert.Equal((DmPostgreSqlPolicyCommand.Select, "dm_app"), (policy!.Command, Assert.Single(policy.Roles)));
+
+        var grant = await pg.GetGrantAsync<PolicyProject>("dm_app");
+        Assert.Equal(DmPostgreSqlTablePrivileges.ReadWrite, grant!.Privileges);
+        Assert.True(await pg.DoesGrantExistAsync<PolicyProject>("dm_app", DmPostgreSqlTablePrivileges.Update));
+        await pg.RevokeAsync<PolicyProject>("dm_app", DmPostgreSqlTablePrivileges.Update);
+        Assert.False(await pg.DoesGrantExistAsync<PolicyProject>("dm_app", DmPostgreSqlTablePrivileges.ReadWrite));
+        Assert.Null(await pg.GetGrantAsync<PolicyProject>("public"));
+        await pg.GrantAsync<PolicyProject>("PUBLIC", DmPostgreSqlTablePrivileges.Select);
+        Assert.Contains(await pg.GetGrantsAsync<PolicyProject>(), g => g.Role == "PUBLIC");
+
+        // An update or a rename does not turn it into a view that shows every row
+        await pg.CreateSecurityInvokerViewIfNotExistsAsync("rls", "safe_view", "SELECT id FROM rls.policy_projects");
+        Assert.True(await db.UpdateViewIfExistsAsync("rls", "safe_view", "SELECT id, title FROM rls.policy_projects"));
+        Assert.True(await db.RenameViewIfExistsAsync("rls", "safe_view", "safer_view"));
+        Assert.True(await pg.IsSecurityInvokerViewAsync("rls", "safer_view"));
+        Assert.Contains("title", (await db.GetViewAsync("rls", "safer_view"))!.Definition, StringComparison.Ordinal);
+        Assert.True(await pg.SetSecurityInvokerIfViewExistsAsync("rls", "safer_view", isSecurityInvoker: false));
+        Assert.False(await pg.IsSecurityInvokerViewAsync("rls", "safer_view"));
+        Assert.True(await db.UpdateViewIfExistsAsync("rls", "safer_view", "SELECT id FROM rls.policy_projects"));
+        Assert.False(await pg.IsSecurityInvokerViewAsync("rls", "safer_view"));
+        Assert.False(await pg.SetSecurityInvokerIfViewExistsAsync("rls", "no_view", isSecurityInvoker: true));
+    }
+
+    [Fact]
+    public async Task Session_value_functions_have_the_standard_methods_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        var pg = db.PostgreSql();
+        await db.ExecuteAsync("CREATE FUNCTION rls.other() RETURNS int LANGUAGE sql AS 'SELECT 1'");
+
+        Assert.Equal(["current_org_id", "current_org_ids", "current_user_id"], await pg.GetSessionValueFunctionNamesAsync("rls"));
+        Assert.Equal(2, (await pg.GetSessionValueFunctionsAsync("rls", "current_org*")).Count);
+        var function = await pg.GetSessionValueFunctionAsync("rls", "current_org_ids");
+        Assert.Equal(("app.organization_ids", "uuid[]"), (function!.SessionValueName, function.SqlType));
+        Assert.False(await pg.DoesSessionValueFunctionExistAsync("rls", "other"));
+        Assert.False(await pg.DropSessionValueFunctionIfExistsAsync("rls", "other"));
+
+        Assert.True(await pg.RenameSessionValueFunctionIfExistsAsync("rls", "current_org_ids", "my_org_ids"));
+        Assert.False(await pg.RenameSessionValueFunctionIfExistsAsync("rls", "current_org_ids", "my_org_ids"));
+        Assert.True(await pg.DropSessionValueFunctionIfExistsAsync("rls", "my_org_ids"));
+        Assert.False(await pg.DoesSessionValueFunctionExistAsync("rls", "my_org_ids"));
+    }
+
+    [Fact]
+    public async Task Roles_have_the_standard_methods_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        var pg = db.PostgreSql();
+        await db.ExecuteAsync("""DROP ROLE IF EXISTS "Dm Login"; DROP ROLE IF EXISTS dm_renamed""");
+        const string password = "it's a pässword";
+
+        Assert.False(await pg.DoesRoleExistAsync("Dm Login"));
+        Assert.True(await pg.CreateRoleIfNotExistsAsync("Dm Login", canLogin: true, password: password));
+        Assert.False(await pg.CreateRoleIfNotExistsAsync(new DmPostgreSqlRole("Dm Login")));
+        Assert.False(await pg.DoesRoleExistAsync("dm login"));
+        Assert.Contains("Dm Login", await pg.GetRoleNamesAsync("dm*"));
+        Assert.DoesNotContain(await pg.GetRoleNamesAsync(), r => r.StartsWith("pg_", StringComparison.Ordinal));
+        var role = await pg.GetRoleAsync("Dm Login");
+        Assert.True(role is { CanLogin: true, BypassesRowSecurity: false, IsSuperuser: false, Password: null });
+
+        async Task<string?> LogInAsync(string name)
+        {
+            var settings = new NpgsqlConnectionStringBuilder(fixture.ConnectionString) { Username = name, Password = password, Pooling = false };
+            using var login = new NpgsqlConnection(settings.ConnectionString);
+            return await login.ExecuteScalarAsync<string>("SELECT current_user::text");
+        }
+
+        Assert.Equal("Dm Login", await LogInAsync("Dm Login"));
+
+        // Without a password, the role keeps the one it has
+        Assert.True(await pg.AlterRoleIfExistsAsync(new DmPostgreSqlRole("Dm Login", canLogin: true, bypassesRowSecurity: true)));
+        Assert.True((await pg.GetRoleAsync("Dm Login"))!.BypassesRowSecurity);
+        Assert.True(await pg.RenameRoleIfExistsAsync("Dm Login", "dm_renamed"));
+        Assert.Equal("dm_renamed", await LogInAsync("dm_renamed"));
+        Assert.False(await pg.AlterRoleIfExistsAsync(new DmPostgreSqlRole("Dm Login")));
+        Assert.False(await pg.RenameRoleIfExistsAsync("Dm Login", "x"));
+
+        // PostgreSQL does not drop a role that still has permissions
+        await db.CreateTableIfNotExistsAsync(Guide("granted", new DmPostgreSqlGrant("dm_renamed", DmPostgreSqlTablePrivileges.ReadWrite)));
+        await Assert.ThrowsAsync<PostgresException>(() => pg.DropRoleIfExistsAsync("dm_renamed"));
+        Assert.True(await pg.RevokeAllInSchemaAsync("rls", "dm_renamed"));
+        Assert.True(await pg.DropRoleIfExistsAsync("dm_renamed"));
+        Assert.False(await pg.DropRoleIfExistsAsync("dm_renamed"));
+        Assert.False(await pg.RevokeAllInSchemaAsync("rls", "dm_renamed"));
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlRole("public"));
+    }
+
+    /// <summary>
+    /// The policy of one table reads a column of another. It steps aside too, whether or not its own model changes.
+    /// </summary>
+    [Fact]
+    public async Task Policies_of_other_tables_do_not_block_a_column_change_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        const string admin = "EXISTS (SELECT 1 FROM {schema}.members m WHERE m.role = 'admin')";
+        static DmTable Members(int length)
+        {
+            var table = Guide("members");
+            table.Columns.Single(c => c.ColumnName == "role").Length = length;
+            return table;
+        }
+
+        DmTable Papers(params DmProviderElement[] more) =>
+            Guide("papers", [new DmPostgreSqlPolicy("admins", admin, isRestrictive: true), .. more]);
+
+        await PolicyMigrator(Members(20), Papers()).MigrateAsync(db);
+
+        // Only "members" changes
+        var result = await PolicyMigrator(Members(40), Papers()).MigrateAsync(db);
+        Assert.True(result.IsComplete);
+        Assert.Single(result.Tables[0].Reconciliation!.Altered);
+        Assert.True(Assert.Single(await db.PostgreSql().GetPoliciesAsync("rls", "papers")).IsRestrictive);
+
+        // Both change
+        result = await PolicyMigrator(Members(60), Papers(new DmPostgreSqlPolicy("everyone", "true"))).MigrateAsync(db);
+        Assert.True(result.IsComplete);
+        Assert.Equal(["admins", "everyone"], await db.PostgreSql().GetPolicyNamesAsync("rls", "papers"));
+
+        // "papers" is blocked, because of two previous names, and still gets its policy back
+        await db.CreateTableIfNotExistsAsync(Guide("old_papers"));
+        await db.CreateTableIfNotExistsAsync(Guide("older_papers"));
+        var blocked = Papers(new DmPostgreSqlPolicy("everyone", "true"));
+        blocked.PreviousNames = ["old_papers", "older_papers"];
+        await PolicyMigrator(Members(80), blocked).MigrateAsync(db);
+        Assert.Equal(["admins", "everyone"], await db.PostgreSql().GetPolicyNamesAsync("rls", "papers"));
+
+        // Without the model of "papers", nothing would create the policy again
+        result = await PolicyMigrator(Members(100)).MigrateAsync(db);
+        Assert.Contains(result.Tables[0].Reconciliation!.Blocked, b => b.Name == "role");
+        Assert.Equal(["admins", "everyone"], await db.PostgreSql().GetPolicyNamesAsync("rls", "papers"));
+    }
+
+    /// <summary>
+    /// The connection has a transaction, but the call does not get it.
+    /// </summary>
+    [Fact]
+    public async Task A_transaction_that_was_not_passed_is_used_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        var model = Guide("ambient", new DmPostgreSqlPolicy("p", "title <> 'x'"));
+        var wider = Guide("ambient", new DmPostgreSqlPolicy("p", "title <> 'x'"));
+        wider.Columns.Single(c => c.ColumnName == "title").Length = 80;
+
+        using (db.BeginTransaction())
+        {
+            Assert.True(await db.CreateTableIfNotExistsAsync(model));
+            await db.CreateTablesIfNotExistsAsync([Guide("ambient2", new DmPostgreSqlPolicy("p", "true"))]);
+            Assert.False((await db.GetTableReconciliationPlanAsync(model)).HasChanges);
+            var result = await db.ReconcileTableAsync(wider, applySafeAlterations: true);
+            Assert.Single(result.Altered);
+            Assert.Equal(["p"], await db.PostgreSql().GetPolicyNamesAsync("rls", "ambient"));
+            Assert.True(await db.DoesTableExistAsync("rls", "ambient2"));
+        }
+
+        // Rolled back with the transaction that was open
+        Assert.False(await db.DoesTableExistAsync("rls", "ambient"));
+    }
+
     [Theory]
     [InlineData("true) WITH CHECK (true")]
     [InlineData("true); DROP TABLE x")]

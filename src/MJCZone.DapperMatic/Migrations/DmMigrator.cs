@@ -378,6 +378,7 @@ public sealed partial class DmMigrator
             Drift = [.. first.Drift, .. second.Drift.Where(d => IsForeignKey(d.ElementType))],
             Blocked = [.. first.Blocked, .. second.Blocked.Where(b => IsForeignKey(b.ElementType))],
             ReleasedProviderElements = first.ReleasedProviderElements,
+            ReleasedElsewhere = first.ReleasedElsewhere,
         };
     }
 
@@ -679,6 +680,13 @@ public sealed partial class DmMigrator
         var first = new Dictionary<string, DmTableReconciliationResult>(StringComparer.OrdinalIgnoreCase);
         var models = new Dictionary<string, DmTable>(StringComparer.OrdinalIgnoreCase);
         List<DmTableState> changing = [.. states.Where(s => s.NeedsReconcile)];
+
+        // Policies on other tables can use a column too. Those of a model that a newer one replaced are not this run's to
+        // drop and create again.
+        List<DmTable> withElements =
+        [
+            .. states.Where(s => s.Status != DmTableStatus.Superseded && s.Model.ProviderElements.Count > 0).Select(s => s.Model),
+        ];
         await RunHooksAsync(before: true, db, tx, changing, null, cancellationToken).ConfigureAwait(false);
 
         var pending = changing.Select(s => s.TableKey).ToHashSet(StringComparer.Ordinal);
@@ -696,7 +704,8 @@ public sealed partial class DmMigrator
                     Options.ApplyDrops,
                     providerElementsFollow: true,
                     tx,
-                    cancellationToken
+                    cancellationToken,
+                    withElements
                 )
                 .ConfigureAwait(false);
             await RecordReplacedAsync(
@@ -750,10 +759,11 @@ public sealed partial class DmMigrator
             reconciliations[state.TableKey] = reconciliation;
         }
 
-        var dropped = await DropAsync(db, tx, ledger, drops, changing, reconciliations, rows, cancellationToken).ConfigureAwait(false);
+        var dropped = await DropAsync(db, tx, ledger, drops, changing, withElements, reconciliations, rows, cancellationToken).ConfigureAwait(false);
 
         // Policies come last, because they can query any of the tables. Changes to them are always applied: a policy that
         // stays as it was, against the model, is a security problem.
+        var releasedElsewhere = reconciliations.Values.SelectMany(r => r.ReleasedElsewhere).ToList();
         foreach (var state in changing)
         {
             var reconciliation = reconciliations[state.TableKey];
@@ -766,7 +776,8 @@ public sealed partial class DmMigrator
                 await DatabaseMethodsProvider
                     .GetMethods(db)
                     .ApplyProviderElementsAsync(db, state.Model, applyChanges: true, Options.ApplyDrops, tx, cancellationToken)
-                    .ConfigureAwait(false)
+                    .ConfigureAwait(false),
+                releasedElsewhere.Where(r => ReferenceEquals(r.Table, state.Model)).Select(r => r.Change)
             );
             reconciliations[state.TableKey] = reconciliation;
             await RecordReplacedAsync(
@@ -780,6 +791,19 @@ public sealed partial class DmMigrator
                     cancellationToken,
                     [.. reconciliation.ProviderElementChanges.Where(c => c.ChangeType != DmProviderElementChangeType.Created)]
                 )
+                .ConfigureAwait(false);
+        }
+
+        // The tables that the loop above did not reach: their own model did not change, or they are blocked
+        var applied = changing
+            .Where(s => !reconciliations[s.TableKey].Blocked.Any(b => b.ElementType == DmSchemaElementType.Table))
+            .Select(s => s.Model)
+            .ToList();
+        foreach (var table in releasedElsewhere.Select(r => r.Table).Distinct().Where(t => !applied.Contains(t)))
+        {
+            await DatabaseMethodsProvider
+                .GetMethods(db)
+                .ApplyProviderElementsAsync(db, table, applyChanges: false, applyDrops: false, tx, cancellationToken)
                 .ConfigureAwait(false);
         }
 

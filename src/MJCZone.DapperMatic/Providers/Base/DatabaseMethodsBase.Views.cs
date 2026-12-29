@@ -168,6 +168,25 @@ public abstract partial class DatabaseMethodsBase
         return views;
     }
 
+    /// <inheritdoc/>
+    public virtual async Task<bool> UpdateViewIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string viewName,
+        string definition,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (!await DropViewIfExistsAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        return await CreateViewIfNotExistsAsync(db, schemaName, viewName, definition, tx, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Drops a view if it exists.
     /// </summary>

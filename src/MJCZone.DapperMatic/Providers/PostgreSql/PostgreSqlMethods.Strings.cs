@@ -349,26 +349,28 @@ public partial class PostgreSqlMethods
     }
 
     /// <summary>
-    /// Creates SQL that lists the policies of a table that use any of the given columns.
+    /// Creates SQL that lists the policies, of this table or another one, that use any of the given columns.
     /// </summary>
     /// <param name="schemaName">Schema name.</param>
     /// <param name="tableName">Table name.</param>
     /// <param name="columnNames">The columns.</param>
     /// <returns>SQL query and parameters.</returns>
-    protected virtual (string sql, object parameters) SqlGetPolicyNamesOnColumns(
+    protected virtual (string sql, object parameters) SqlGetPoliciesOnColumns(
         string? schemaName,
         string tableName,
         IEnumerable<string> columnNames
     )
     {
         const string sql = """
-            SELECT DISTINCT p.polname::text
+            SELECT DISTINCT ps.nspname::text AS schema_name, pt.relname::text AS table_name, p.polname::text AS policy_name
             FROM pg_catalog.pg_policy p
-                INNER JOIN pg_catalog.pg_class t ON t.oid = p.polrelid
-                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+                INNER JOIN pg_catalog.pg_class pt ON pt.oid = p.polrelid
+                INNER JOIN pg_catalog.pg_namespace ps ON ps.oid = pt.relnamespace
                 INNER JOIN pg_catalog.pg_depend d
                     ON d.classid = 'pg_catalog.pg_policy'::regclass AND d.objid = p.oid
-                    AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = t.oid
+                    AND d.refclassid = 'pg_catalog.pg_class'::regclass
+                INNER JOIN pg_catalog.pg_class t ON t.oid = d.refobjid
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
                 INNER JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
             WHERE lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
                 AND lower(a.attname) = ANY (@columnNames)
@@ -697,26 +699,172 @@ public partial class PostgreSqlMethods
         $"GRANT USAGE ON SEQUENCE {GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema)}"
         + $".{QuoteStoredName(storedSequenceName)} TO {QuoteRole(role)}";
 
+    /// <summary>
+    /// Creates SQL that lists what each role can do with a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <returns>SQL query and parameters. The role of permissions for everyone is null.</returns>
+    protected virtual (string sql, object parameters) SqlGetGrants(string? schemaName, string tableName)
+    {
+        const string sql = """
+            SELECT r.rolname::text AS role_name, array_agg(DISTINCT a.privilege_type::text) AS privileges
+            FROM pg_catalog.pg_class t
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+                CROSS JOIN LATERAL pg_catalog.aclexplode(
+                    COALESCE(t.relacl, pg_catalog.acldefault('r', t.relowner))
+                ) a
+                LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+            WHERE t.relkind IN ('r', 'p')
+                AND lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
+            GROUP BY r.rolname
+            ORDER BY r.rolname
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that takes every permission in a schema, and on the schema itself, away from a role.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="role">The role.</param>
+    /// <returns>SQL statements.</returns>
+    protected virtual List<string> SqlRevokeAllInSchema(string? schemaName, string role)
+    {
+        var schema = GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema);
+        return
+        [
+            $"REVOKE ALL ON ALL TABLES IN SCHEMA {schema} FROM {QuoteRole(role)}",
+            $"REVOKE ALL ON ALL SEQUENCES IN SCHEMA {schema} FROM {QuoteRole(role)}",
+            $"REVOKE ALL ON ALL ROUTINES IN SCHEMA {schema} FROM {QuoteRole(role)}",
+            $"REVOKE ALL ON SCHEMA {schema} FROM {QuoteRole(role)}",
+        ];
+    }
+
     #endregion // Grant Strings
+
+    #region Role Strings
+
+    /// <summary>
+    /// Creates SQL that lists the roles of the server.
+    /// </summary>
+    /// <param name="roleNameFilter">Optional filter for role names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetRoles(string? roleNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(roleNameFilter) ? null : ToLikeString(roleNameFilter);
+        var sql = $"""
+            SELECT
+                r.rolname::text AS role_name,
+                r.rolcanlogin AS can_login,
+                r.rolbypassrls AS bypasses_row_security,
+                r.rolsuper AS is_superuser
+            FROM pg_catalog.pg_roles r
+            WHERE r.rolname NOT LIKE 'pg\_%' {(where is null ? string.Empty : "AND lower(r.rolname) LIKE @where")}
+            ORDER BY r.rolname
+            """;
+        return (sql, new { where });
+    }
+
+    /// <summary>
+    /// Creates SQL that adds a role.
+    /// </summary>
+    /// <param name="role">The role.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateRole(DmPostgreSqlRole role) =>
+        $"CREATE ROLE {QuoteStoredName(role.Name)} {(role.CanLogin ? "LOGIN" : "NOLOGIN")}"
+        + (role.BypassesRowSecurity ? " BYPASSRLS" : string.Empty)
+        + SqlRolePassword(role);
+
+    /// <summary>
+    /// Creates SQL that changes a role.
+    /// </summary>
+    /// <param name="current">The role as it is.</param>
+    /// <param name="role">The role as it should be.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlAlterRole(DmPostgreSqlRole current, DmPostgreSqlRole role)
+    {
+        // Naming BYPASSRLS at all needs special permission, so it is left out when it stays the same
+        var bypass = role.BypassesRowSecurity ? " BYPASSRLS" : " NOBYPASSRLS";
+        return $"ALTER ROLE {QuoteStoredName(role.Name)} {(role.CanLogin ? "LOGIN" : "NOLOGIN")}"
+            + (role.BypassesRowSecurity == current.BypassesRowSecurity ? string.Empty : bypass)
+            + SqlRolePassword(role);
+    }
+
+    /// <summary>
+    /// Creates SQL that renames a role.
+    /// </summary>
+    /// <param name="roleName">Role name.</param>
+    /// <param name="newRoleName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameRole(string roleName, string newRoleName) =>
+        $"ALTER ROLE {QuoteStoredName(roleName)} RENAME TO {QuoteStoredName(newRoleName)}";
+
+    /// <summary>
+    /// Creates SQL that drops a role.
+    /// </summary>
+    /// <param name="roleName">Role name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropRole(string roleName) => $"DROP ROLE {QuoteStoredName(roleName)}";
+
+    /// <summary>
+    /// Creates SQL for the password of a role. The server logs statements, so they get only the hash it stores.
+    /// </summary>
+    /// <param name="role">The role.</param>
+    /// <returns>The end of a CREATE ROLE or ALTER ROLE statement.</returns>
+    protected virtual string SqlRolePassword(DmPostgreSqlRole role) =>
+        role.Password is null ? string.Empty : $" PASSWORD '{PostgreSqlPassword.Hash(role.Password)}'";
+
+    #endregion // Role Strings
 
     #region Function Strings
 
     /// <summary>
-    /// Creates SQL that checks whether a function without parameters exists.
+    /// Creates SQL that lists the functions of a schema that return a session value.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="functionNameFilter">Optional filter for function names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetSessionValueFunctions(
+        string? schemaName,
+        string? functionNameFilter = null
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(functionNameFilter) ? null : ToLikeString(functionNameFilter);
+        var sql = $"""
+            SELECT
+                f.proname::text AS function_name,
+                substring(f.prosrc FROM 'current_setting\(\s*''([^'']+)''') AS session_value_name,
+                pg_catalog.format_type(f.prorettype, NULL) AS sql_type
+            FROM pg_catalog.pg_proc f
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = f.pronamespace
+                INNER JOIN pg_catalog.pg_language l ON l.oid = f.prolang AND l.lanname = 'sql'
+            WHERE lower(s.nspname) = lower(@schemaName) AND f.pronargs = 0
+                AND f.prosrc ~ 'current_setting\(\s*''[^'']+'''
+                {(where is null ? string.Empty : "AND lower(f.proname) LIKE @where")}
+            ORDER BY f.proname
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that renames a function without parameters.
     /// </summary>
     /// <param name="schemaName">Schema name.</param>
     /// <param name="functionName">Function name.</param>
-    /// <returns>SQL query and parameters.</returns>
-    protected virtual (string sql, object parameters) SqlDoesFunctionExist(string? schemaName, string functionName)
-    {
-        const string sql = """
-            SELECT COUNT(*)
-            FROM pg_catalog.pg_proc f
-                INNER JOIN pg_catalog.pg_namespace s ON s.oid = f.pronamespace
-            WHERE lower(s.nspname) = lower(@schemaName) AND lower(f.proname) = lower(@functionName) AND f.pronargs = 0
-            """;
-        return (sql, new { schemaName = NormalizeSchemaName(schemaName), functionName = NormalizeName(functionName) });
-    }
+    /// <param name="newFunctionName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameFunction(string? schemaName, string functionName, string newFunctionName) =>
+        $"ALTER FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}() RENAME TO {QuoteName(newFunctionName)}";
+
+    /// <summary>
+    /// Creates SQL that drops a function without parameters.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="functionName">Function name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropFunction(string? schemaName, string functionName) =>
+        $"DROP FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}()";
 
     /// <summary>
     /// Creates SQL for a function that returns a session value, or null when it is not set.
@@ -752,6 +900,46 @@ public partial class PostgreSqlMethods
     #endregion // Function Strings
 
     #region View Strings
+
+    /// <summary>
+    /// Creates SQL that reads whether a view uses the permissions of the role that queries it.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlIsSecurityInvokerView(string? schemaName, string viewName)
+    {
+        const string sql = """
+            SELECT COUNT(*)
+            FROM pg_catalog.pg_class v
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = v.relnamespace
+                CROSS JOIN LATERAL pg_catalog.pg_options_to_table(v.reloptions) o
+            WHERE v.relkind = 'v' AND lower(s.nspname) = lower(@schemaName) AND lower(v.relname) = lower(@viewName)
+                AND o.option_name = 'security_invoker' AND o.option_value::boolean
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), viewName = NormalizeName(viewName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that makes a view use the permissions of the role that queries it, or those of its owner.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <param name="isSecurityInvoker">Whether to use those of the role that queries it.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlSetSecurityInvoker(string? schemaName, string viewName, bool isSecurityInvoker) =>
+        $"ALTER VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)}"
+        + $" SET (security_invoker = {(isSecurityInvoker ? "true" : "false")})";
+
+    /// <summary>
+    /// Creates SQL that renames a view. It keeps its options and permissions.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <param name="newViewName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameView(string? schemaName, string viewName, string newViewName) =>
+        $"ALTER VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} RENAME TO {QuoteName(newViewName)}";
 
     /// <summary>
     /// Creates SQL for a view that reads its tables with the permissions and policies of the role that queries it.
