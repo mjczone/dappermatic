@@ -18,7 +18,9 @@ public partial class PostgreSqlMethods
         string policyName,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    ) => await GetPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false) is not null;
+    ) =>
+        await GetPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
+            is not null;
 
     /// <inheritdoc/>
     public virtual async Task<DmPostgreSqlPolicy?> GetPolicyAsync(
@@ -31,7 +33,8 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
-        var stored = await GetPoliciesAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false);
+        var stored = await GetPoliciesAsync(db, schemaName, tableName, null, tx, cancellationToken)
+            .ConfigureAwait(false);
         return FindPolicy(stored, policyName);
     }
 
@@ -46,7 +49,8 @@ public partial class PostgreSqlMethods
     ) =>
         [
             .. (
-                await GetPoliciesAsync(db, schemaName, tableName, policyNameFilter, tx, cancellationToken).ConfigureAwait(false)
+                await GetPoliciesAsync(db, schemaName, tableName, policyNameFilter, tx, cancellationToken)
+                    .ConfigureAwait(false)
             ).Select(p => p.Name),
         ];
 
@@ -103,12 +107,16 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentNullException.ThrowIfNull(policy);
-        if (await DoesPolicyExistAsync(db, schemaName, tableName, policy.Name, tx, cancellationToken).ConfigureAwait(false))
+        if (
+            await DoesPolicyExistAsync(db, schemaName, tableName, policy.Name, tx, cancellationToken)
+                .ConfigureAwait(false)
+        )
         {
             return false;
         }
 
-        var (isEnabled, _) = await GetRowSecurityAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        var (isEnabled, _) = await GetRowSecurityAsync(db, schemaName, tableName, tx, cancellationToken)
+            .ConfigureAwait(false);
         List<string> statements = [SqlCreatePolicy(schemaName, tableName, policy)];
         if (!isEnabled)
         {
@@ -315,16 +323,11 @@ public partial class PostgreSqlMethods
         ?? stored.Find(p => p.Name.Equals(policyName, StringComparison.OrdinalIgnoreCase))
         ?? stored.Find(p => p.Name == NormalizeName(policyName));
 
-    /// <summary>
-    /// Quotes a name exactly as it is stored. Unlike the names DapperMatic gives, it can have any character.
-    /// </summary>
-    private static string QuoteStoredName(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
-
     // PostgreSQL reserves only the lowercase name, so "Public" can be a real role
     private static bool IsPublicRole(string role) => role is "PUBLIC" or "public";
 
     /// <summary>
     /// Quotes a role. Roles are not created here, so their names are taken exactly.
     /// </summary>
-    private static string QuoteRole(string role) => IsPublicRole(role) ? "PUBLIC" : QuoteStoredName(role);
+    private string QuoteRole(string role) => IsPublicRole(role) ? "PUBLIC" : QuoteStoredName(role);
 }

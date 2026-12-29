@@ -375,16 +375,9 @@ public abstract partial class DatabaseMethodsBase
                 cancellationToken
             )
             .ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(constraintName))
-        {
-            return false;
-        }
-
-        var sql = SqlDropCheckConstraint(schemaName, tableName, constraintName);
-
-        await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        return true;
+        return constraintName != null
+            && await DropCheckConstraintIfExistsAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
+                .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -458,7 +451,8 @@ public abstract partial class DatabaseMethodsBase
     )
     {
         if (
-            !await DoesCheckConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken).ConfigureAwait(false)
+            !await DoesCheckConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
+                .ConfigureAwait(false)
             || await DoesCheckConstraintExistAsync(db, schemaName, tableName, newConstraintName, tx, cancellationToken)
                 .ConfigureAwait(false)
         )
@@ -466,7 +460,16 @@ public abstract partial class DatabaseMethodsBase
             return false;
         }
 
-        await RenameCheckConstraintAsync(db, schemaName, tableName, constraintName, newConstraintName, tx, cancellationToken).ConfigureAwait(false);
+        await RenameCheckConstraintAsync(
+                db,
+                schemaName,
+                tableName,
+                constraintName,
+                newConstraintName,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
         return true;
     }
 

@@ -63,7 +63,7 @@ public abstract partial class DatabaseMethodsBase
         // 4. Check type map for auto-increment flag
         try
         {
-            var dotnetTypeDescriptor = GetDotnetTypeFromSqlType(providerDataType ?? sqlTypeName ?? string.Empty);
+            var dotnetTypeDescriptor = GetDotnetTypeOfStoredColumn(providerDataType ?? sqlTypeName ?? string.Empty);
 
             if (dotnetTypeDescriptor?.IsAutoIncrementing == true)
             {

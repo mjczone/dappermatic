@@ -20,12 +20,22 @@ public partial class PostgreSqlMethods
         ArgumentNullException.ThrowIfNull(table);
         async Task<DmProviderElementPlan> PlanAsync(IDbTransaction? transaction) =>
             (
-                await PlanElementsAsync(db, table, existingTableName, applyChanges, applyDrops, transaction, cancellationToken)
+                await PlanElementsAsync(
+                        db,
+                        table,
+                        existingTableName,
+                        applyChanges,
+                        applyDrops,
+                        transaction,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false)
             ).Plan;
 
         // Comparing a policy needs a temporary table, and with it a transaction, which is rolled back
-        return HasOwnElements(table) ? InTransactionAsync(db, tx, PlanAsync, commit: false, cancellationToken) : PlanAsync(tx);
+        return HasOwnElements(table)
+            ? InTransactionAsync(db, tx, PlanAsync, commit: false, cancellationToken)
+            : PlanAsync(tx);
     }
 
     /// <inheritdoc/>
@@ -53,13 +63,16 @@ public partial class PostgreSqlMethods
                 .ConfigureAwait(false);
             foreach (var sql in statements)
             {
-                await ExecuteAsync(db, sql, tx: transaction, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await ExecuteAsync(db, sql, tx: transaction, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             return plan;
         }
 
-        return HasOwnElements(table) ? InTransactionAsync(db, tx, ApplyAsync, cancellationToken: cancellationToken) : ApplyAsync(tx);
+        return HasOwnElements(table)
+            ? InTransactionAsync(db, tx, ApplyAsync, cancellationToken: cancellationToken)
+            : ApplyAsync(tx);
     }
 
     /// <inheritdoc/>
@@ -103,13 +116,18 @@ public partial class PostgreSqlMethods
             var known = model
                 .ProviderElements.OfType<DmPostgreSqlPolicy>()
                 .Select(p =>
-                    p.PreviousNames.Prepend(p.Name).Select(n => FindPolicy(stored, n)).FirstOrDefault(found => found is not null)?.Name
+                    p.PreviousNames.Prepend(p.Name)
+                        .Select(n => FindPolicy(stored, n))
+                        .FirstOrDefault(found => found is not null)
+                        ?.Name
                 )
                 .ToList();
             if (applyDrops && ReferenceEquals(model, table))
             {
                 known.AddRange(
-                    model.ProviderElements.OfType<DmPostgreSqlDroppedPolicy>().Select(p => FindPolicy(stored, p.Name)?.Name)
+                    model
+                        .ProviderElements.OfType<DmPostgreSqlDroppedPolicy>()
+                        .Select(p => FindPolicy(stored, p.Name)?.Name)
                 );
             }
 
@@ -152,7 +170,8 @@ public partial class PostgreSqlMethods
         var changes = new List<DmProviderElementChange>();
         var statements = new List<string>();
         var drift = new List<DmSchemaDrift>();
-        var stored = await GetPoliciesAsync(db, schema, existingTableName, null, tx, cancellationToken).ConfigureAwait(false);
+        var stored = await GetPoliciesAsync(db, schema, existingTableName, null, tx, cancellationToken)
+            .ConfigureAwait(false);
 
         var rowSecurity = own.OfType<DmPostgreSqlRowSecurity>().ToList();
         if (policies.Count > 0 || rowSecurity.Count > 0)
@@ -174,7 +193,12 @@ public partial class PostgreSqlMethods
             else if (isForced && !force)
             {
                 drift.Add(
-                    Drift("forced", "not forced", "forced", "Row-level security also applies to the owner, which the model does not say.")
+                    Drift(
+                        "forced",
+                        "not forced",
+                        "forced",
+                        "Row-level security also applies to the owner, which the model does not say."
+                    )
                 );
             }
         }
@@ -217,7 +241,12 @@ public partial class PostgreSqlMethods
             if (!applyChanges)
             {
                 drift.Add(
-                    Drift(policy.Name, Describe(schema, policy), Describe(match), $"Policy '{policy.Name}' differs: {difference}.")
+                    Drift(
+                        policy.Name,
+                        Describe(schema, policy),
+                        Describe(match),
+                        $"Policy '{policy.Name}' differs: {difference}."
+                    )
                 );
                 continue;
             }
@@ -231,7 +260,9 @@ public partial class PostgreSqlMethods
         {
             if (!dropped.Exists(d => IsNameOf(policy.Name, d)))
             {
-                drift.Add(Drift(policy.Name, "absent", Describe(policy), $"Policy '{policy.Name}' is not in the model."));
+                drift.Add(
+                    Drift(policy.Name, "absent", Describe(policy), $"Policy '{policy.Name}' is not in the model.")
+                );
             }
             else if (applyDrops)
             {
@@ -241,19 +272,35 @@ public partial class PostgreSqlMethods
             else
             {
                 drift.Add(
-                    Drift(policy.Name, "absent", Describe(policy), $"Policy '{policy.Name}' is declared as dropped but still exists.")
+                    Drift(
+                        policy.Name,
+                        "absent",
+                        Describe(policy),
+                        $"Policy '{policy.Name}' is declared as dropped but still exists."
+                    )
                 );
             }
         }
 
-        if (own.Count > 0 && policies.Count == 0 && rowSecurity.Count == 0 && stored.TrueForAll(p => dropped.Exists(d => IsNameOf(p.Name, d))))
+        if (
+            own.Count > 0
+            && policies.Count == 0
+            && rowSecurity.Count == 0
+            && stored.TrueForAll(p => dropped.Exists(d => IsNameOf(p.Name, d)))
+        )
         {
             // Left on, because turning it off would show every row
-            var (isEnabled, _) = await GetRowSecurityAsync(db, schema, existingTableName, tx, cancellationToken).ConfigureAwait(false);
+            var (isEnabled, _) = await GetRowSecurityAsync(db, schema, existingTableName, tx, cancellationToken)
+                .ConfigureAwait(false);
             if (isEnabled)
             {
                 drift.Add(
-                    Drift("enabled", "off", "on", "Row-level security is on without any policy, so only the owner of the table sees rows.")
+                    Drift(
+                        "enabled",
+                        "off",
+                        "on",
+                        "Row-level security is on without any policy, so only the owner of the table sees rows."
+                    )
                 );
             }
         }
@@ -330,7 +377,8 @@ public partial class PostgreSqlMethods
         }
 
         const string savepoint = "dm_compare_policies";
-        await ExecuteAsync(db, $"SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await ExecuteAsync(db, $"SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
         foreach (var (declared, stored) in pairs)
         {
             try
@@ -409,15 +457,18 @@ public partial class PostgreSqlMethods
 
         if (
             own.Find(e =>
-                e is not DmPostgreSqlPolicy
-                    and not DmPostgreSqlDroppedPolicy
-                    and not DmPostgreSqlRowSecurity
-                    and not DmPostgreSqlGrant
-            )
-            is { } unknown
+                e
+                    is not DmPostgreSqlPolicy
+                        and not DmPostgreSqlDroppedPolicy
+                        and not DmPostgreSqlRowSecurity
+                        and not DmPostgreSqlGrant
+            ) is
+            { } unknown
         )
         {
-            throw new NotSupportedException($"Table '{table.TableName}' has {unknown}, which the PostgreSQL provider does not know.");
+            throw new NotSupportedException(
+                $"Table '{table.TableName}' has {unknown}, which the PostgreSQL provider does not know."
+            );
         }
 
         var names = policies.ConvertAll(p => NormalizeName(p.Name));
@@ -439,12 +490,13 @@ public partial class PostgreSqlMethods
     }
 
     private bool IsNameOf(string storedName, string declaredName) =>
-        storedName.Equals(declaredName, StringComparison.OrdinalIgnoreCase) || storedName == NormalizeName(declaredName);
+        storedName.Equals(declaredName, StringComparison.OrdinalIgnoreCase)
+        || storedName == NormalizeName(declaredName);
 
     private string Describe(string? schemaName, DmPostgreSqlPolicy policy) =>
         DescribeHeader(policy) + SqlPolicyBody(schemaName, policy);
 
-    private static string Describe(DmPostgreSqlPolicy stored)
+    private string Describe(DmPostgreSqlPolicy stored)
     {
         var roles = stored.Roles.Count == 0 ? "PUBLIC" : string.Join(", ", stored.Roles.Select(QuoteRole));
         return $"{DescribeHeader(stored)} TO {roles}"
@@ -458,8 +510,11 @@ public partial class PostgreSqlMethods
     private static DmSchemaDrift Drift(string name, string expected, string actual, string description) =>
         new(DmSchemaElementType.ProviderElement, name, expected, actual, description);
 
-    private DmProviderElementChange PolicyChange(string name, DmProviderElementChangeType type, string? description = null) =>
-        new(ProviderType, "policy", name, type, description);
+    private DmProviderElementChange PolicyChange(
+        string name,
+        DmProviderElementChangeType type,
+        string? description = null
+    ) => new(ProviderType, "policy", name, type, description);
 
     private DmProviderElementChange RowSecurityChange(string name) =>
         new(ProviderType, "row-level security", name, DmProviderElementChangeType.Created);

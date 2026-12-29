@@ -238,6 +238,21 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     }
 
     /// <summary>
+    /// Gets the .NET type descriptor of a column that exists. A type that DapperMatic does not know, such as one from an
+    /// extension, gives <see cref="object"/>, so that one such column does not stop a whole schema from being read.
+    /// </summary>
+    /// <param name="sqlType">The SQL type.</param>
+    /// <returns>The .NET type descriptor.</returns>
+    protected virtual DotnetTypeDescriptor GetDotnetTypeOfStoredColumn(string sqlType)
+    {
+        return
+            ProviderTypeMap.TryGetDotnetTypeDescriptorMatchingFullSqlTypeName(sqlType, out var dotnetTypeDescriptor)
+            && dotnetTypeDescriptor?.DotnetType != null
+            ? dotnetTypeDescriptor
+            : new DotnetTypeDescriptor(typeof(object));
+    }
+
+    /// <summary>
     /// Normalizes the name.
     /// </summary>
     /// <param name="name">The name.</param>
@@ -270,7 +285,9 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// <param name="referencedSchemaName">The schema of the referenced table.</param>
     /// <returns>The schema of the referenced table, or null.</returns>
     protected static string? OtherSchemaOrNull(string? schemaName, string? referencedSchemaName) =>
-        string.Equals(schemaName, referencedSchemaName, StringComparison.OrdinalIgnoreCase) ? null : referencedSchemaName;
+        string.Equals(schemaName, referencedSchemaName, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : referencedSchemaName;
 
     /// <summary>
     /// Normalizes the names.
@@ -385,12 +402,25 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     protected string QuoteName(string name) => GetQuotedIdentifier(NormalizeName(name));
 
     /// <summary>
+    /// Quotes a name exactly as the database has it. Unlike the names that DapperMatic gives, it can have any character.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <returns>The quoted name.</returns>
+    protected string QuoteStoredName(string name)
+    {
+        var close = QuoteChars[^1].ToString();
+        return $"{QuoteChars[0]}{name.Replace(close, close + close, StringComparison.Ordinal)}{close}";
+    }
+
+    /// <summary>
     /// Writes a column of a key or index: its quoted name, then <c>DESC</c> if it is descending.
     /// </summary>
     /// <param name="column">The column.</param>
     /// <returns>The SQL.</returns>
     protected string QuoteOrderedColumn(DmOrderedColumn column) =>
-        column.Order == DmColumnOrder.Descending ? $"{QuoteName(column.ColumnName)} DESC" : QuoteName(column.ColumnName);
+        column.Order == DmColumnOrder.Descending
+            ? $"{QuoteName(column.ColumnName)} DESC"
+            : QuoteName(column.ColumnName);
 
     /// <summary>
     /// Gets the quoted compound identifier.

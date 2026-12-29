@@ -43,6 +43,31 @@ public partial class SqlServerMethods
         );
     }
 
+    /// <summary>
+    /// Generates an SQL statement that tells whether SQL Server keeps the history of a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <returns>The SQL statement and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlIsTemporalTable(string? schemaName, string tableName)
+    {
+        return (
+            "SELECT CASE WHEN OBJECTPROPERTY(OBJECT_ID(@table), 'TableTemporalType') = 2 THEN 1 ELSE 0 END",
+            new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName) }
+        );
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to stop keeping the history of a table. The history so far stays.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlTurnOffVersioning(string? schemaName, string tableName)
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} SET (SYSTEM_VERSIONING = OFF)";
+    }
+
     #endregion // Table Strings
 
     #region Column Strings
@@ -75,21 +100,54 @@ public partial class SqlServerMethods
     #region Check Constraint Strings
 
     /// <summary>
+    /// Generates an SQL statement to get the check constraints that use a column, and their state.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <returns>The SQL statement and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetCheckConstraintsOfColumn(
+        string? schemaName,
+        string tableName,
+        string columnName
+    )
+    {
+        const string sql = """
+            SELECT cc.name, cc.definition, cc.is_disabled, cc.is_not_trusted, cc.is_not_for_replication
+            FROM sys.check_constraints cc
+            WHERE cc.parent_object_id = OBJECT_ID(@table) AND CHARINDEX(QUOTENAME(@column), cc.definition) > 0
+            """;
+
+        return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), column = columnName });
+    }
+
+    /// <summary>
     /// Generates an SQL statement to add back a check constraint that was read from the database.
     /// </summary>
     /// <param name="schemaName">The schema name.</param>
     /// <param name="tableName">The table name.</param>
     /// <param name="constraintName">The name of the constraint, exactly as the database has it.</param>
     /// <param name="definition">The condition in parentheses, as the database wrote it.</param>
+    /// <param name="isDisabled">Whether the constraint is turned off.</param>
+    /// <param name="isNotTrusted">Whether existing rows were not checked.</param>
+    /// <param name="isNotForReplication">Whether replication is exempt.</param>
     /// <returns>The SQL statement.</returns>
     protected virtual string SqlRestoreCheckConstraint(
         string? schemaName,
         string tableName,
         string constraintName,
-        string definition
+        string definition,
+        bool isDisabled,
+        bool isNotTrusted,
+        bool isNotForReplication
     )
     {
-        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} WITH CHECK ADD CONSTRAINT {GetQuotedIdentifier(constraintName)} CHECK {definition}";
+        var alterTable = $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}";
+        var name = GetQuotedIdentifier(constraintName);
+        var check = isNotForReplication ? "CHECK NOT FOR REPLICATION" : "CHECK";
+        var sql =
+            $"{alterTable} WITH {(isNotTrusted ? "NOCHECK" : "CHECK")} ADD CONSTRAINT {name} {check} {definition}";
+        return isDisabled ? $"{sql}; {alterTable} NOCHECK CONSTRAINT {name}" : sql;
     }
 
     /// <summary>
@@ -292,7 +350,10 @@ public partial class SqlServerMethods
     /// <param name="policyIds">The object IDs of the policies.</param>
     /// <param name="suffixes">What follows the name of the policy in the name of a function.</param>
     /// <returns>SQL query and parameters.</returns>
-    protected virtual (string sql, object parameters) SqlGetPolicyFunctions(IEnumerable<int> policyIds, IEnumerable<string> suffixes)
+    protected virtual (string sql, object parameters) SqlGetPolicyFunctions(
+        IEnumerable<int> policyIds,
+        IEnumerable<string> suffixes
+    )
     {
         const string sql = """
             SELECT sp.object_id AS policy_id, f.object_id, SCHEMA_NAME(f.schema_id) AS function_schema, f.name, m.definition
@@ -356,7 +417,9 @@ public partial class SqlServerMethods
                 + $" AS {QuoteStoredName(c.Name)}"
         );
         var from =
-            columns.Count == 0 ? string.Empty : $" FROM (SELECT {string.Join(", ", values)}) AS {QuoteName(conditionTableName)}";
+            columns.Count == 0
+                ? string.Empty
+                : $" FROM (SELECT {string.Join(", ", values)}) AS {QuoteName(conditionTableName)}";
         return $"CREATE FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}({string.Join(", ", parameters)})\n"
             + "RETURNS TABLE WITH SCHEMABINDING AS RETURN\n"
             + $"SELECT 1 AS allowed{from}\n"
@@ -613,7 +676,11 @@ public partial class SqlServerMethods
     protected virtual string SqlCreateLogin(DmSqlServerLogin login) =>
         $"CREATE LOGIN {QuoteStoredName(login.Name)} WITH {SqlLoginPassword(login)}"
         + $", CHECK_POLICY = {(login.ChecksPasswordPolicy ? "ON" : "OFF")}"
-        + (login.DefaultDatabase is null ? string.Empty : $", DEFAULT_DATABASE = {QuoteStoredName(login.DefaultDatabase)}");
+        + (
+            login.DefaultDatabase is null
+                ? string.Empty
+                : $", DEFAULT_DATABASE = {QuoteStoredName(login.DefaultDatabase)}"
+        );
 
     /// <summary>
     /// Creates SQL to change a login.
@@ -624,7 +691,11 @@ public partial class SqlServerMethods
         $"ALTER LOGIN {QuoteStoredName(login.Name)} WITH "
         + (login.Password is null ? string.Empty : $"{SqlLoginPassword(login)}, ")
         + $"CHECK_POLICY = {(login.ChecksPasswordPolicy ? "ON" : "OFF")}"
-        + (login.DefaultDatabase is null ? string.Empty : $", DEFAULT_DATABASE = {QuoteStoredName(login.DefaultDatabase)}");
+        + (
+            login.DefaultDatabase is null
+                ? string.Empty
+                : $", DEFAULT_DATABASE = {QuoteStoredName(login.DefaultDatabase)}"
+        );
 
     /// <summary>
     /// Creates SQL to let a login connect, or not.
@@ -703,7 +774,9 @@ public partial class SqlServerMethods
         List<string> options =
         [
             .. user.LoginName is null ? Array.Empty<string>() : [$"LOGIN = {QuoteStoredName(user.LoginName)}"],
-            .. user.DefaultSchema is null ? Array.Empty<string>() : [$"DEFAULT_SCHEMA = {QuoteStoredName(user.DefaultSchema)}"],
+            .. user.DefaultSchema is null
+                ? Array.Empty<string>()
+                : [$"DEFAULT_SCHEMA = {QuoteStoredName(user.DefaultSchema)}"],
         ];
         return $"ALTER USER {QuoteStoredName(user.Name)} WITH {string.Join(", ", options)}";
     }
@@ -775,7 +848,10 @@ public partial class SqlServerMethods
         // Text in brackets is a name, so a quote in it does not start a literal
         if (SqlToken().Matches(condition).Any(m => m.Value[0] == '[' && m.Value.IndexOfAny(['\'', '"']) >= 0))
         {
-            throw new ArgumentException("A name in brackets cannot have a quote in a policy condition", nameof(condition));
+            throw new ArgumentException(
+                "A name in brackets cannot have a quote in a policy condition",
+                nameof(condition)
+            );
         }
 
         // A parenthesis in a name does not count

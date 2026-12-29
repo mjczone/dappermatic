@@ -214,7 +214,11 @@ public partial class MySqlMethods
 
         if (!isNullable)
         {
-            var defaultNull = Regex.Match(MaskQuotedAndParenthesised(text), @"\s+DEFAULT\s+NULL\b", RegexOptions.IgnoreCase);
+            var defaultNull = Regex.Match(
+                MaskQuotedAndParenthesised(text),
+                @"\s+DEFAULT\s+NULL\b",
+                RegexOptions.IgnoreCase
+            );
             if (defaultNull.Success)
             {
                 text = text.Remove(defaultNull.Index, defaultNull.Length);
@@ -285,7 +289,7 @@ public partial class MySqlMethods
         }
 
         // Each column sits on its own line: "  `name` definition," -- with backticks in a name doubled.
-        var quotedColumnName = $"`{columnName.Replace("`", "``", StringComparison.Ordinal)}`";
+        var quotedColumnName = QuoteStoredName(columnName);
 
         foreach (var line in createTable.Split('\n'))
         {

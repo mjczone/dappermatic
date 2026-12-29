@@ -281,7 +281,12 @@ public partial class MySqlMethods
     /// <param name="columnName">The column name.</param>
     /// <param name="columnDefinition">The whole new definition, without the name. What it leaves out is lost.</param>
     /// <returns>The SQL statement.</returns>
-    protected virtual string SqlModifyColumn(string? schemaName, string tableName, string columnName, string columnDefinition)
+    protected virtual string SqlModifyColumn(
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string columnDefinition
+    )
     {
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} MODIFY COLUMN {GetQuotedIdentifier(columnName)} {columnDefinition}";
     }
@@ -435,7 +440,7 @@ public partial class MySqlMethods
         var referencedTable = GetSchemaQualifiedIdentifierName(schemaName, foreignKey.ReferencedTableName);
         if (foreignKey.ReferencedSchemaName is { } database)
         {
-            referencedTable = $"`{database.Replace("`", "``", StringComparison.Ordinal)}`.{referencedTable}";
+            referencedTable = $"{QuoteStoredName(database)}.{referencedTable}";
         }
 
         var columns = string.Join(", ", foreignKey.SourceColumns.Select(c => QuoteName(c.ColumnName)));
@@ -543,7 +548,10 @@ public partial class MySqlMethods
     /// <param name="schemaName">The schema name.</param>
     /// <param name="viewNameFilter">Optional filter for view names.</param>
     /// <returns>SQL query and parameters.</returns>
-    protected virtual (string sql, object parameters) SqlGetFilteredViews(string? schemaName, string? viewNameFilter = null)
+    protected virtual (string sql, object parameters) SqlGetFilteredViews(
+        string? schemaName,
+        string? viewNameFilter = null
+    )
     {
         var where = string.IsNullOrWhiteSpace(viewNameFilter) ? null : ToLikeString(viewNameFilter);
         var sql = $"""
@@ -638,7 +646,12 @@ public partial class MySqlMethods
     /// <param name="role">The role or user.</param>
     /// <param name="privileges">The permissions.</param>
     /// <returns>SQL statement.</returns>
-    protected virtual string SqlGrant(string? schemaName, string tableName, string role, DmMySqlTablePrivileges privileges) =>
+    protected virtual string SqlGrant(
+        string? schemaName,
+        string tableName,
+        string role,
+        DmMySqlTablePrivileges privileges
+    ) =>
         $"GRANT {string.Join(", ", GetPrivilegeNames(privileges))} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)} TO {QuoteAccount(role)}";
 
     /// <summary>
@@ -649,7 +662,12 @@ public partial class MySqlMethods
     /// <param name="role">The role or user.</param>
     /// <param name="privileges">The permissions.</param>
     /// <returns>SQL statement.</returns>
-    protected virtual string SqlRevoke(string? schemaName, string tableName, string role, DmMySqlTablePrivileges privileges) =>
+    protected virtual string SqlRevoke(
+        string? schemaName,
+        string tableName,
+        string role,
+        DmMySqlTablePrivileges privileges
+    ) =>
         $"REVOKE {string.Join(", ", GetPrivilegeNames(privileges))} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)} FROM {QuoteAccount(role)}";
 
     #endregion // Grant Strings
@@ -757,7 +775,11 @@ public partial class MySqlMethods
     /// <param name="userName">The user.</param>
     /// <param name="roleNames">The names of the roles, on MySQL with their hosts. MariaDB allows only one.</param>
     /// <returns>SQL statement.</returns>
-    protected virtual string SqlSetDefaultRoles(bool isMariaDb, string userName, IReadOnlyCollection<string> roleNames) =>
+    protected virtual string SqlSetDefaultRoles(
+        bool isMariaDb,
+        string userName,
+        IReadOnlyCollection<string> roleNames
+    ) =>
         $"SET DEFAULT ROLE {(roleNames.Count == 0 ? "NONE" : string.Join(", ", roleNames.Select(r => isMariaDb ? QuoteStoredName(r) : QuoteAccount(r))))} "
         + $"{(isMariaDb ? "FOR" : "TO")} {QuoteAccount(userName)}";
 
@@ -903,13 +925,17 @@ public partial class MySqlMethods
     {
         if (!SessionValueName().IsMatch(sessionValueName))
         {
-            throw new ArgumentException($"'{sessionValueName}' is not a MySQL variable name.", nameof(sessionValueName));
+            throw new ArgumentException(
+                $"'{sessionValueName}' is not a MySQL variable name.",
+                nameof(sessionValueName)
+            );
         }
 
         // With DETERMINISTIC the server calls the function once for a query, and can use an index
-        var collation = usesTableCollation && sqlType.Contains("char", StringComparison.OrdinalIgnoreCase)
-            ? " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-            : string.Empty;
+        var collation =
+            usesTableCollation && sqlType.Contains("char", StringComparison.OrdinalIgnoreCase)
+                ? " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                : string.Empty;
         return $"CREATE FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}() RETURNS {sqlType}{collation}"
             + $" DETERMINISTIC NO SQL RETURN @{sessionValueName}";
     }
@@ -925,7 +951,7 @@ public partial class MySqlMethods
 
     #endregion // Function Strings
 
-    private static (string sql, object parameters) SqlSetUser(string command, bool isMariaDb, DmMySqlUser user)
+    private (string sql, object parameters) SqlSetUser(string command, bool isMariaDb, DmMySqlUser user)
     {
         // The drivers write a parameter into the text themselves, and escape it for the mode the server is in. MariaDB writes
         // the statement to its log with the password, so it gets the hash.
@@ -952,10 +978,8 @@ public partial class MySqlMethods
     private static string HashPassword(string password) =>
         $"*{Convert.ToHexString(SHA1.HashData(SHA1.HashData(Encoding.UTF8.GetBytes(password))))}";
 
-    private static string QuoteStoredName(string name) => $"`{name.Replace("`", "``", StringComparison.Ordinal)}`";
-
     // Without a host, the name can be that of a role
-    private static string QuoteAccount(string account)
+    private string QuoteAccount(string account)
     {
         var (name, host) = SplitAccount(account);
         return host is null ? QuoteStoredName(name) : $"{QuoteStoredName(name)}@{QuoteStoredName(host)}";
@@ -978,12 +1002,18 @@ public partial class MySqlMethods
         if (quoted.Any(m => m.Value.Contains('\\', StringComparison.Ordinal)))
         {
             // Whether a backslash escapes the next character depends on the mode of the server
-            throw new ArgumentException("Quoted text in the condition of a filtered view cannot have a backslash", nameof(condition));
+            throw new ArgumentException(
+                "Quoted text in the condition of a filtered view cannot have a backslash",
+                nameof(condition)
+            );
         }
 
         if (quoted.Any(m => m.Value[0] == '`' && m.Value.IndexOfAny(['\'', '"']) >= 0))
         {
-            throw new ArgumentException("A name in the condition of a filtered view cannot have a quote", nameof(condition));
+            throw new ArgumentException(
+                "A name in the condition of a filtered view cannot have a quote",
+                nameof(condition)
+            );
         }
 
         if (QuotedText().Replace(condition, string.Empty).Contains('#', StringComparison.Ordinal))

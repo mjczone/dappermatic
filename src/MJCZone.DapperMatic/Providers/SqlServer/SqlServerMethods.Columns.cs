@@ -56,17 +56,14 @@ public partial class SqlServerMethods
         // dependencies"). Those checks are dropped, the column renamed, and the checks added back over the new
         // name, in one transaction. SQL Server stores check definitions with bracketed column names, so the
         // column is found -- and replaced -- as [name].
-        var checks = await QueryAsync<(string name, string definition)>(
-                db,
-                """
-                SELECT cc.name, cc.definition
-                FROM sys.check_constraints cc
-                WHERE cc.parent_object_id = OBJECT_ID(@table) AND CHARINDEX(QUOTENAME(@column), cc.definition) > 0
-                """,
-                new { table = schemaQualifiedTableName, column = columnName },
-                tx: tx,
-                cancellationToken: cancellationToken
-            )
+        var (checksSql, checksParameters) = SqlGetCheckConstraintsOfColumn(schemaName, tableName, columnName);
+        var checks = await QueryAsync<(
+            string name,
+            string definition,
+            bool is_disabled,
+            bool is_not_trusted,
+            bool is_not_for_replication
+        )>(db, checksSql, checksParameters, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         if (checks.Count > 0 && db.State != ConnectionState.Open)
@@ -104,7 +101,15 @@ public partial class SqlServerMethods
 
                 await ExecuteAsync(
                         db,
-                        SqlRestoreCheckConstraint(schemaName, tableName, check.name, definition),
+                        SqlRestoreCheckConstraint(
+                            schemaName,
+                            tableName,
+                            check.name,
+                            definition,
+                            check.is_disabled,
+                            check.is_not_trusted,
+                            check.is_not_for_replication
+                        ),
                         tx: activeTx,
                         cancellationToken: cancellationToken
                     )
@@ -226,8 +231,7 @@ public partial class SqlServerMethods
         var statesType =
             !string.IsNullOrWhiteSpace(column.GetProviderDataType(DbProviderType.SqlServer))
             || (!string.IsNullOrWhiteSpace(anyProviderType) && IsUsableAnyProviderDataType(anyProviderType));
-        var isDate =
-            column.DotnetType?.OrUnderlyingTypeIfNullable() == typeof(DateTime) && column.Precision is null;
+        var isDate = column.DotnetType?.OrUnderlyingTypeIfNullable() == typeof(DateTime) && column.Precision is null;
 
         if (
             !statesType

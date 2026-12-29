@@ -95,6 +95,8 @@ public partial class SqlServerMethods
                     ON sch.schema_name = sh.name
             WHERE
                 sh.name = @schemaName
+                -- included columns and the partition column are not part of the key; a columnstore index has no key
+                AND (ic.key_ordinal > 0 OR i.type NOT IN (1, 2))
                 {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where")}
             ORDER BY sh.name, i.name, ic.key_ordinal
             """;
@@ -376,7 +378,7 @@ public partial class SqlServerMethods
                     )
                     ?.i;
 
-                var dotnetTypeDescriptor = GetDotnetTypeFromSqlType(tableColumn.data_type);
+                var dotnetTypeDescriptor = GetDotnetTypeOfStoredColumn(tableColumn.data_type);
 
                 var isUnicode =
                     dotnetTypeDescriptor.IsUnicode == true
@@ -535,6 +537,55 @@ public partial class SqlServerMethods
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// SQL Server refuses while a policy protects the table, so the policies that are only for this table go along with it, as
+    /// they do on PostgreSQL. It also refuses to drop a temporal table, so its versioning is turned off first. The table with
+    /// its history stays, as an ordinary table.
+    /// </remarks>
+    public override async Task<bool> DropTableIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var stored = await GetStoredPoliciesAsync(db, schemaName, tableName, null, tx, cancellationToken)
+            .ConfigureAwait(false);
+        var own = stored.Where(p => !p.CoversOtherTables).ToList();
+        var (sql, parameters) = SqlIsTemporalTable(schemaName, tableName);
+        var isTemporal = await ExecuteScalarAsync<bool>(
+                db,
+                sql,
+                parameters,
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (own.Count == 0 && !isTemporal)
+        {
+            return await base.DropTableIfExistsAsync(db, schemaName, tableName, tx, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        // In one transaction, so that a table that cannot be dropped keeps its policies and its versioning
+        async Task<bool> DropAsync(IDbTransaction? transaction)
+        {
+            List<string> statements = [.. own.SelectMany(GetPolicyDropStatements)];
+            if (isTemporal)
+            {
+                statements.Add(SqlTurnOffVersioning(schemaName, tableName));
+            }
+
+            await ExecuteTogetherAsync(db, statements, transaction, cancellationToken).ConfigureAwait(false);
+            return await base.DropTableIfExistsAsync(db, schemaName, tableName, transaction, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return await InTransactionAsync(db, tx, DropAsync, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     protected override async Task<List<DmIndex>> GetIndexesInternalAsync(
         IDbConnection db,
         string? schemaName,
@@ -563,6 +614,8 @@ public partial class SqlServerMethods
                 INNER JOIN sys.columns col ON ic.object_id = col.object_id and ic.column_id = col.column_id
             WHERE
                 ind.is_primary_key = 0 AND ind.is_unique_constraint = 0 AND t.is_ms_shipped = 0
+                -- included columns and the partition column are not part of the key; a columnstore index has no key
+                AND (ic.key_ordinal > 0 OR ind.type NOT IN (1, 2))
                 {(
                 string.IsNullOrWhiteSpace(whereSchemaLike)
                     ? string.Empty

@@ -278,7 +278,8 @@ public partial class MySqlMethods
             // MariaDB names a check per table, and only its CHECK_CONSTRAINTS has TABLE_NAME: two tables' checks of one
             // name are told apart by it. MySQL names them per database.
             var isMariaDb = (
-                await ExecuteScalarAsync<string>(db, "SELECT VERSION()", tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false) ?? string.Empty
+                await ExecuteScalarAsync<string>(db, "SELECT VERSION()", tx: tx, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false) ?? string.Empty
             ).Contains("MariaDB", StringComparison.OrdinalIgnoreCase);
             var checkConstraintsSql = $"""
 
@@ -419,7 +420,7 @@ public partial class MySqlMethods
                     )
                     ?.i;
 
-                var dotnetTypeDescriptor = GetDotnetTypeFromSqlType(tableColumn.data_type_complete);
+                var dotnetTypeDescriptor = GetDotnetTypeOfStoredColumn(tableColumn.data_type_complete);
 
                 // Parse the complete type to get display width for integer types
                 var sqlTypeDescriptor = new SqlTypeDescriptor(tableColumn.data_type_complete);
@@ -562,6 +563,8 @@ public partial class MySqlMethods
                         WHERE
                             TABLE_SCHEMA = DATABASE()
                             and INDEX_NAME != 'PRIMARY'
+                            -- a part of an index that is an expression has no column
+                            and COLUMN_NAME IS NOT NULL
                             and INDEX_NAME NOT IN (select CONSTRAINT_NAME from INFORMATION_SCHEMA.TABLE_CONSTRAINTS
                                                 where TABLE_SCHEMA = DATABASE() and
                                                         TABLE_NAME = stats.TABLE_NAME and

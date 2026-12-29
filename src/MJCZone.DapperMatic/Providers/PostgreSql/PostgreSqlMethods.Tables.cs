@@ -42,9 +42,16 @@ public partial class PostgreSqlMethods
                             case when columns.attnotnull then 0 else 1 end AS is_nullable,
                             case when (columns.attidentity = '') then 0 else 1 end as is_identity,
                             types.typname as data_type,
-                        	format_type(columns.atttypid, columns.atttypmod) as data_type_ext
+                        	format_type(columns.atttypid, columns.atttypmod) as data_type_ext,
+                            case
+                                when types.typtype = 'e' then 'text'
+                                when types.typtype = 'd' then format_type(types.typbasetype, types.typtypmod)
+                                when elements.typtype = 'e' then 'text[]'
+                                when elements.typtype = 'd' then format_type(elements.typbasetype, elements.typtypmod) || '[]'
+                            end as base_data_type
                         FROM pg_catalog.pg_attribute AS columns
                             join pg_catalog.pg_type as types on columns.atttypid = types.oid
+                            left outer join pg_catalog.pg_type as elements on types.typcategory = 'A' and types.typelem = elements.oid
                             JOIN pg_catalog.pg_class AS tables ON columns.attrelid = tables.oid and tables.relkind IN ('r', 'p') and tables.relpersistence = 'p'
                             JOIN pg_catalog.pg_namespace AS schemas ON tables.relnamespace = schemas.oid
                             left outer join pg_catalog.pg_attrdef as column_defs on columns.attrelid = column_defs.adrelid and columns.attnum = column_defs.adnum
@@ -70,7 +77,8 @@ public partial class PostgreSqlMethods
             bool is_nullable,
             bool is_identity,
             string data_type,
-            string data_type_ext
+            string data_type_ext,
+            string? base_data_type
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
@@ -220,7 +228,10 @@ public partial class PostgreSqlMethods
                             return new DmOrderedColumn(
                                 referencedColumnsResults
                                     .First(c =>
-                                        c.schema_name.Equals(row.referenced_schema_name, StringComparison.OrdinalIgnoreCase)
+                                        c.schema_name.Equals(
+                                            row.referenced_schema_name,
+                                            StringComparison.OrdinalIgnoreCase
+                                        )
                                         && c.table_name.Equals(
                                             row.referenced_table_name,
                                             StringComparison.OrdinalIgnoreCase
@@ -363,11 +374,15 @@ public partial class PostgreSqlMethods
                     )
                     ?.i;
 
-                var dotnetTypeDescriptor = GetDotnetTypeFromSqlType(
-                    !string.IsNullOrWhiteSpace(tableColumn.data_type_ext)
-                    && tableColumn.data_type.Length < tableColumn.data_type_ext.Length
-                        ? tableColumn.data_type_ext
-                        : tableColumn.data_type
+                // An enum is read as text, and a domain as the type it is based on
+                var dotnetTypeDescriptor = GetDotnetTypeOfStoredColumn(
+                    tableColumn.base_data_type
+                        ?? (
+                            !string.IsNullOrWhiteSpace(tableColumn.data_type_ext)
+                            && tableColumn.data_type.Length < tableColumn.data_type_ext.Length
+                                ? tableColumn.data_type_ext
+                                : tableColumn.data_type
+                        )
                 );
 
                 var isUnicode =

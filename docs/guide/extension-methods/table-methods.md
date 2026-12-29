@@ -348,6 +348,8 @@ foreach (var tableName in tablesToTruncate)
 
 **Returns:** `bool` - `true` if table was truncated, `false` if it didn't exist
 
+SQLite has no `TRUNCATE`. DapperMatic drops the table and creates it again, with its indexes and triggers.
+
 ## Table Deletion
 
 ### DropTableIfExistsAsync
@@ -384,6 +386,8 @@ foreach (var tableName in tablesToDrop)
 - `cancellationToken` (optional) - Cancellation token
 
 **Returns:** `bool` - `true` if table was dropped, `false` if it didn't exist
+
+On SQL Server, you can also drop a temporal table. DapperMatic turns off its versioning first. The history table stays, as an ordinary table. Drop it separately if you do not need it.
 
 ## Practical Examples
 

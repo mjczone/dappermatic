@@ -28,7 +28,9 @@ public partial class SqlServerMethods
         string policyName,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    ) => await GetPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false) is not null;
+    ) =>
+        await GetPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
+            is not null;
 
     /// <inheritdoc/>
     public virtual async Task<DmSqlServerPolicy?> GetPolicyAsync(
@@ -40,7 +42,8 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken = default
     ) =>
         (
-            await GetStoredPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
+            await GetStoredPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken)
+                .ConfigureAwait(false)
         )?.Policy;
 
     /// <inheritdoc/>
@@ -54,7 +57,8 @@ public partial class SqlServerMethods
     ) =>
         [
             .. (
-                await GetPoliciesAsync(db, schemaName, tableName, policyNameFilter, tx, cancellationToken).ConfigureAwait(false)
+                await GetPoliciesAsync(db, schemaName, tableName, policyNameFilter, tx, cancellationToken)
+                    .ConfigureAwait(false)
             ).Select(p => p.Name),
         ];
 
@@ -85,12 +89,16 @@ public partial class SqlServerMethods
     )
     {
         ArgumentNullException.ThrowIfNull(policy);
-        if (await DoesPolicyExistAsync(db, schemaName, tableName, policy.Name, tx, cancellationToken).ConfigureAwait(false))
+        if (
+            await DoesPolicyExistAsync(db, schemaName, tableName, policy.Name, tx, cancellationToken)
+                .ConfigureAwait(false)
+        )
         {
             return false;
         }
 
-        var columns = await GetPolicyColumnsAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        var columns = await GetPolicyColumnsAsync(db, schemaName, tableName, tx, cancellationToken)
+            .ConfigureAwait(false);
         await ExecuteTogetherAsync(
                 db,
                 GetPolicyCreationStatements(schemaName, tableName, tableName, policy, columns),
@@ -121,7 +129,16 @@ public partial class SqlServerMethods
             db,
             schemaName,
             tableName,
-            new DmSqlServerPolicy(policyName, filter, block, blockInsert, blockUpdate, blockUpdateBefore, blockDelete, isEnabled),
+            new DmSqlServerPolicy(
+                policyName,
+                filter,
+                block,
+                blockInsert,
+                blockUpdate,
+                blockUpdateBefore,
+                blockDelete,
+                isEnabled
+            ),
             tx,
             cancellationToken
         );
@@ -138,14 +155,16 @@ public partial class SqlServerMethods
     {
         ArgumentNullException.ThrowIfNull(policy);
         if (
-            await GetStoredPolicyAsync(db, schemaName, tableName, policy.Name, tx, cancellationToken).ConfigureAwait(false)
+            await GetStoredPolicyAsync(db, schemaName, tableName, policy.Name, tx, cancellationToken)
+                .ConfigureAwait(false)
             is not { } stored
         )
         {
             return false;
         }
 
-        var columns = await GetPolicyColumnsAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        var columns = await GetPolicyColumnsAsync(db, schemaName, tableName, tx, cancellationToken)
+            .ConfigureAwait(false);
         await ExecuteTogetherAsync(
                 db,
                 [
@@ -171,7 +190,8 @@ public partial class SqlServerMethods
     )
     {
         if (
-            await GetStoredPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
+            await GetStoredPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken)
+                .ConfigureAwait(false)
             is not { } stored
         )
         {
@@ -201,14 +221,16 @@ public partial class SqlServerMethods
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(newPolicyName);
         if (
-            await GetStoredPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
+            await GetStoredPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken)
+                .ConfigureAwait(false)
             is not { } stored
         )
         {
             return false;
         }
 
-        var columns = await GetPolicyColumnsAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        var columns = await GetPolicyColumnsAsync(db, schemaName, tableName, tx, cancellationToken)
+            .ConfigureAwait(false);
         await ExecuteTogetherAsync(
                 db,
                 GetPolicyRenameStatements(schemaName, tableName, tableName, stored, newPolicyName, columns),
@@ -230,7 +252,8 @@ public partial class SqlServerMethods
     )
     {
         if (
-            await GetStoredPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken).ConfigureAwait(false)
+            await GetStoredPolicyAsync(db, schemaName, tableName, policyName, tx, cancellationToken)
+                .ConfigureAwait(false)
             is not { } stored
         )
         {
@@ -239,38 +262,6 @@ public partial class SqlServerMethods
 
         await ExecuteTogetherAsync(db, GetPolicyDropStatements(stored), tx, cancellationToken).ConfigureAwait(false);
         return true;
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// SQL Server refuses while a policy protects the table, so the policies that are only for this table go along with it, as
-    /// they do on PostgreSQL.
-    /// </remarks>
-    public override async Task<bool> DropTableIfExistsAsync(
-        IDbConnection db,
-        string? schemaName,
-        string tableName,
-        IDbTransaction? tx = null,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var stored = await GetStoredPoliciesAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false);
-        var own = stored.Where(p => !p.CoversOtherTables).ToList();
-        if (own.Count == 0)
-        {
-            return await base.DropTableIfExistsAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
-        }
-
-        // In one transaction, so that a table that cannot be dropped keeps its policies
-        async Task<bool> DropAsync(IDbTransaction? transaction)
-        {
-            await ExecuteTogetherAsync(db, [.. own.SelectMany(GetPolicyDropStatements)], transaction, cancellationToken)
-                .ConfigureAwait(false);
-            return await base.DropTableIfExistsAsync(db, schemaName, tableName, transaction, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        return await InTransactionAsync(db, tx, DropAsync, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -369,7 +360,8 @@ public partial class SqlServerMethods
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(policyName);
-        var stored = await GetStoredPoliciesAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false);
+        var stored = await GetStoredPoliciesAsync(db, schemaName, tableName, null, tx, cancellationToken)
+            .ConfigureAwait(false);
         return FindPolicy(stored, policyName);
     }
 
@@ -383,7 +375,13 @@ public partial class SqlServerMethods
     )
     {
         var (sql, parameters) = SqlGetPolicies(schemaName, tableName, policyNameFilter);
-        var rows = await QueryAsync<SqlServerPredicateRow>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
+        var rows = await QueryAsync<SqlServerPredicateRow>(
+                db,
+                sql,
+                parameters,
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
             .ConfigureAwait(false);
         if (rows.Count == 0)
         {
@@ -391,7 +389,10 @@ public partial class SqlServerMethods
         }
 
         // A function that DapperMatic created for the policy is one also when a predicate no longer calls it
-        (sql, parameters) = SqlGetPolicyFunctions(rows.Select(r => r.PolicyId).Distinct(), _predicates.Select(p => p.Suffix));
+        (sql, parameters) = SqlGetPolicyFunctions(
+            rows.Select(r => r.PolicyId).Distinct(),
+            _predicates.Select(p => p.Suffix)
+        );
         var functions = await QueryAsync<(int PolicyId, int Id, string SchemaName, string Name, string Text)>(
                 db,
                 sql,
@@ -413,7 +414,8 @@ public partial class SqlServerMethods
                             r.FunctionSchema,
                             r.FunctionName,
                             r.FunctionText,
-                            r.FunctionText is not null && PolicyFunction().Match(r.FunctionText) is { Success: true } match
+                            r.FunctionText is not null
+                            && PolicyFunction().Match(r.FunctionText) is { Success: true } match
                                 ? match.Groups["condition"].Value
                                 : null
                         ))
@@ -423,7 +425,9 @@ public partial class SqlServerMethods
                             policy.PolicyName,
                             [
                                 .. _predicates.Select(p =>
-                                    predicates.Find(s => s.Kind == p.Kind) is { } found ? found.Condition ?? found.Definition : null
+                                    predicates.Find(s => s.Kind == p.Kind) is { } found
+                                        ? found.Condition ?? found.Definition
+                                        : null
                                 ),
                             ],
                             policy.IsEnabled
@@ -501,11 +505,6 @@ public partial class SqlServerMethods
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return [.. columns.Where(c => names.Contains(c.Name))];
     }
-
-    /// <summary>
-    /// Quotes a name exactly as it is stored. Unlike the names DapperMatic gives, it can have any character.
-    /// </summary>
-    private static string QuoteStoredName(string name) => $"[{name.Replace("]", "]]", StringComparison.Ordinal)}]";
 
     // Only a function in exactly the form of SqlCreatePolicyFunction
     [GeneratedRegex(
