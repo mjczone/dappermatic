@@ -54,6 +54,11 @@ public enum DmReconcileElements
     ForeignKeyConstraints = 1 << 6,
 
     /// <summary>
+    /// What only one database has, such as PostgreSQL policies. Applied after the foreign keys.
+    /// </summary>
+    ProviderElements = 1 << 7,
+
+    /// <summary>
     /// Every element kind.
     /// </summary>
     All = Columns
@@ -62,5 +67,6 @@ public enum DmReconcileElements
         | CheckConstraints
         | DefaultConstraints
         | Indexes
-        | ForeignKeyConstraints,
+        | ForeignKeyConstraints
+        | ProviderElements,
 }

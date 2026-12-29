@@ -15,6 +15,11 @@ public sealed partial class DmMigrator
     /// </summary>
     private const string DroppedMark = "dropped";
 
+    /// <summary>
+    /// What the ledger has instead of a fingerprint for a table whose first model is not complete yet.
+    /// </summary>
+    private const string PendingMark = "pending";
+
     private readonly List<(string? SchemaName, string TableName)> _drops = [];
 
     /// <summary>
@@ -78,6 +83,7 @@ public sealed partial class DmMigrator
             .Concat(model.CheckConstraints.Select(c => c.ConstraintName))
             .Concat(model.DefaultConstraints.Select(c => c.ConstraintName))
             .Concat(model.ForeignKeyConstraints.Select(c => c.ConstraintName))
+            .Concat(model.ProviderElements.Where(e => !e.IsDrop).Select(e => e.Name))
             .Any(name => name is not null && names.Contains(name, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -181,6 +187,7 @@ public sealed partial class DmMigrator
                         DmReconcileElements.None,
                         applySafeAlterations: false,
                         applyDrops: true,
+                        providerElementsFollow: true,
                         tx,
                         cancellationToken
                     )
@@ -202,6 +209,7 @@ public sealed partial class DmMigrator
                         .. before.Blocked.Where(b => !IsDeclaredDrop(state.Model, b)),
                         .. again.Blocked.Where(b => IsDeclaredDrop(state.Model, b)),
                     ],
+                    ReleasedProviderElements = [.. before.ReleasedProviderElements, .. again.ReleasedProviderElements],
                 };
             }
         }
@@ -332,7 +340,7 @@ public sealed partial class DmMigrator
     {
         rows.TryGetValue(drop.TableKey, out var row);
         var history = RenameHistory.Parse(row?.RenameHistory);
-        if (row is not null && row.ModelHash != DroppedMark)
+        if (row is not null && row.ModelHash is not DroppedMark and not PendingMark)
         {
             history.Add(new RenameHistoryEntry(row.ModelHash, DateTime.UtcNow, [$"dropped Table '{drop.TableName}'"]));
         }

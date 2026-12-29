@@ -865,6 +865,21 @@ public class Customer
 
 The attributes do nothing on their own. The [migrator](./migrations#dropping-columns-constraints-indexes-and-tables) drops these elements when it runs, and `ReconcileTableAsync` drops them if you set `applyDrops`.
 
+## Attributes for One Database
+
+Some attributes are for one database only. For example, the attributes for PostgreSQL start with `DmPostgreSql`. The other databases ignore them, so you can use the same model everywhere.
+
+| Attribute | Purpose |
+|-----------|---------|
+| `[DmPostgreSqlPolicy]` | A row-level security policy |
+| `[DmPostgreSqlRowSecurity]` | Row-level security without a policy, or for the owner too |
+| `[DmPostgreSqlGrant]` | Permissions for a role |
+| `[DmPostgreSqlDroppedPolicies]` | Policies to drop |
+
+See [Row-Level Security](./row-level-security#policies-on-your-models) for examples.
+
+If you build your models in code, add the same elements to `DmTable.ProviderElements`, such as `new DmPostgreSqlPolicy("org_member", "organization_id = app.current_org_id()")`.
+
 ## Complete Example
 
 Here's a comprehensive example showing multiple annotations on a single class:

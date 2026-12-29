@@ -900,6 +900,7 @@ public static class DmTableFactory
         table.DroppedColumns = [.. type.GetCustomAttributes<DmDroppedColumnsAttribute>().SelectMany(a => a.ColumnNames)];
         table.DroppedConstraints = [.. type.GetCustomAttributes<DmDroppedConstraintsAttribute>().SelectMany(a => a.ConstraintNames)];
         table.DroppedIndexes = [.. type.GetCustomAttributes<DmDroppedIndexesAttribute>().SelectMany(a => a.IndexNames)];
+        table.ProviderElements = [.. type.GetCustomAttributes<DmProviderElementAttribute>().SelectMany(a => a.CreateElements())];
         return table;
     }
 }

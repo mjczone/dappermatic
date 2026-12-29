@@ -64,6 +64,26 @@ internal static partial class SqlExpressionValidator
     ];
 
     /// <summary>
+    /// Words that do not belong in the condition of a policy, which only reads.
+    /// </summary>
+    private static readonly string[] PolicyDangerousWords =
+    [
+        "ALTER",
+        "CREATE",
+        "DROP",
+        "TRUNCATE",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "MERGE",
+        "GRANT",
+        "REVOKE",
+        "COPY",
+        "EXECUTE",
+        "INTO",
+    ];
+
+    /// <summary>
     /// Validates a view definition SQL expression.
     /// </summary>
     /// <param name="viewDefinition">The view definition SQL.</param>
@@ -175,6 +195,52 @@ internal static partial class SqlExpressionValidator
     }
 
     /// <summary>
+    /// Validates the condition of a PostgreSQL policy. Unlike a check constraint, it can contain subqueries.
+    /// </summary>
+    /// <param name="condition">The condition.</param>
+    /// <param name="parameterName">The parameter name for error reporting.</param>
+    /// <exception cref="ArgumentException">Thrown when the condition could contain more than a condition.</exception>
+    public static void ValidatePolicyCondition(string condition, string parameterName = "condition")
+    {
+        // With standard_conforming_strings off, \' does not end an ordinary literal, so what follows could be read as SQL
+        if (QuotedTextRegex().Matches(condition).Any(m => m.Value[0] == '\'' && m.Value.Contains("\\'", StringComparison.Ordinal)))
+        {
+            throw new ArgumentException("A literal in a policy condition cannot have a backslash before a quote", parameterName);
+        }
+
+        // The text of literals and quoted names cannot end the condition, whatever it says
+        var sanitized = QuotedTextRegex().Replace(condition, "''");
+        ValidateBasicExpression(sanitized, parameterName);
+
+        if (sanitized.Replace("''", string.Empty, StringComparison.Ordinal).IndexOfAny([';', '$', '\'', '"']) >= 0)
+        {
+            throw new ArgumentException("A policy condition cannot contain ';', '$' or an open quote", parameterName);
+        }
+
+        var depth = 0;
+        foreach (var c in sanitized)
+        {
+            depth += c switch
+            {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            if (depth < 0)
+            {
+                break;
+            }
+        }
+
+        if (depth != 0)
+        {
+            throw new ArgumentException("The parentheses of a policy condition do not match", parameterName);
+        }
+
+        ValidateAgainstPatterns(sanitized, PolicyDangerousWords, parameterName);
+    }
+
+    /// <summary>
     /// Performs basic validation on any SQL expression.
     /// </summary>
     /// <param name="expression">The expression to validate.</param>
@@ -276,6 +342,10 @@ internal static partial class SqlExpressionValidator
 
     [GeneratedRegex(@"--.*$", RegexOptions.Multiline)]
     private static partial Regex SingleLineCommentsRegex();
+
+    // A literal with escapes (E'...'), an ordinary literal, or a quoted name
+    [GeneratedRegex(@"(?<!\w)[eE]'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|""(?:[^""]|"""")*""", RegexOptions.Singleline)]
+    private static partial Regex QuotedTextRegex();
 
     [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
     private static partial Regex MultiLineCommentsRegex();

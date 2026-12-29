@@ -60,7 +60,7 @@ public class PostgreSql_Postgis17_DatabaseMethodsTests(
 /// Abstract class for Postgres database tests
 /// </summary>
 /// <typeparam name="TDatabaseFixture"></typeparam>
-public abstract class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>(
+public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>(
     TDatabaseFixture fixture,
     ITestOutputHelper output
 ) : DatabaseMethodsTests(output), IClassFixture<TDatabaseFixture>, IDisposable

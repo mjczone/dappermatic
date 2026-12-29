@@ -46,6 +46,17 @@ public sealed class DmTableReconciliationResult
     public IReadOnlyList<DmSchemaDrop> Dropped { get; init; } = [];
 
     /// <summary>
+    /// Gets the changes made to what only one database has, such as PostgreSQL policies, in the order they are made.
+    /// </summary>
+    public IReadOnlyList<DmProviderElementChange> ProviderElementChanges { get; init; } = [];
+
+    /// <summary>
+    /// Gets the elements of the model that this database ignores, because they are for another one.
+    /// </summary>
+    /// <remarks>PostgreSQL policies are listed here on the other databases, where nothing enforces them.</remarks>
+    public IReadOnlyList<DmProviderElement> IgnoredProviderElements { get; init; } = [];
+
+    /// <summary>
     /// Gets the elements that could not be created, altered, renamed or dropped, each with the reason.
     /// </summary>
     /// <remarks>
@@ -67,10 +78,57 @@ public sealed class DmTableReconciliationResult
     /// <summary>
     /// Gets a value indicating whether anything was created, altered, renamed or dropped.
     /// </summary>
-    public bool Changed => Applied.Count > 0 || Altered.Count > 0 || Renamed.Count > 0 || Dropped.Count > 0;
+    public bool Changed =>
+        Applied.Count > 0 || Altered.Count > 0 || Renamed.Count > 0 || Dropped.Count > 0 || ProviderElementChanges.Count > 0;
 
     /// <summary>
     /// Gets a value indicating whether any drift was detected between the model and the database.
     /// </summary>
     public bool HasDrift => Drift.Count > 0;
+
+    /// <summary>
+    /// Gets the provider elements dropped to change a column they use, which are still to be created again.
+    /// </summary>
+    internal IReadOnlyList<DmProviderElementChange> ReleasedProviderElements { get; init; } = [];
+
+    /// <summary>
+    /// Returns this result with what was done to the provider elements.
+    /// </summary>
+    /// <param name="elements">The changes that were made.</param>
+    /// <returns>The combined result.</returns>
+    internal DmTableReconciliationResult With(DmProviderElementPlan elements) =>
+        new()
+        {
+            SchemaName = SchemaName,
+            TableName = TableName,
+            TableCreated = TableCreated,
+            Applied = Applied,
+            Altered = Altered,
+            Renamed = Renamed,
+            Dropped = Dropped,
+            Blocked = Blocked,
+            Drift = [.. Drift, .. elements.Drift],
+            IgnoredProviderElements = elements.Ignored,
+
+            // An element that was dropped for a column change and created again is not a new one
+            ProviderElementChanges =
+            [
+                .. ReleasedProviderElements.Where(r => !elements.Changes.Any(c => IsSameElement(r, c))),
+                .. elements.Changes.Select(c =>
+                    c.ChangeType == DmProviderElementChangeType.Created
+                    && ReleasedProviderElements.Any(r => IsSameElement(r, c))
+                        ? new DmProviderElementChange(
+                            c.ProviderType,
+                            c.Kind,
+                            c.Name,
+                            DmProviderElementChangeType.Changed,
+                            "created again, because a column it uses changed"
+                        )
+                        : c
+                ),
+            ],
+        };
+
+    private static bool IsSameElement(DmProviderElementChange one, DmProviderElementChange other) =>
+        one.Kind == other.Kind && one.Name.Equals(other.Name, StringComparison.OrdinalIgnoreCase);
 }

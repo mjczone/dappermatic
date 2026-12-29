@@ -97,6 +97,12 @@ internal static class RenameHistory
                             .ToList()
                         : null;
 
+                // DapperMatic 0.3.1 does not know the "model" entries, and writes them back empty
+                if (supersedes is null && renames.Count == 0 && droppedNames is null)
+                {
+                    continue;
+                }
+
                 entries.Add(new RenameHistoryEntry(supersedes, at, renames, droppedNames));
             }
         }
@@ -141,6 +147,19 @@ internal static class RenameHistory
 
         return replacement;
     }
+
+    /// <summary>
+    /// Tells whether the newest entry already replaces every model that a new one would. A table that stays pending can make
+    /// the same change on every run, which would push the older entries out.
+    /// </summary>
+    /// <param name="entries">The entries, oldest first.</param>
+    /// <param name="entry">The entry to add.</param>
+    /// <returns><c>true</c> if adding the entry changes nothing.</returns>
+    public static bool IsCovered(IReadOnlyList<RenameHistoryEntry> entries, RenameHistoryEntry entry) =>
+        entries.Count > 0
+        && entries[^1] is { Fingerprint: null } last
+        && (entry.Supersedes is null || string.Equals(entry.Supersedes, last.Supersedes, StringComparison.OrdinalIgnoreCase))
+        && (last.DroppedNames is null || (entry.DroppedNames is { } names && names.All(last.DroppedNames.Contains)));
 
     /// <summary>
     /// Notes that the table has had a model, unless the history already does.

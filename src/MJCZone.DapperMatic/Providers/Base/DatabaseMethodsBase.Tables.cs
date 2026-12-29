@@ -46,13 +46,34 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        if (tx is null && tables.Any(HasOwnElements))
+        {
+            // No table is left behind without its policies
+            await InTransactionAsync(
+                    db,
+                    tx,
+                    async own =>
+                    {
+                        await CreateTablesIfNotExistsAsync(db, tables, own, cancellationToken).ConfigureAwait(false);
+                        return true;
+                    }
+                )
+                .ConfigureAwait(false);
+            return;
+        }
+
         var afterAllTablesConstraints = new List<DmTable>();
+        var createdWithElements = new List<DmTable>();
 
         foreach (var table in tables)
         {
             // CreateTableIfNotExistsAsync returns false if table already exists - that's OK, continue to next table
-            await CreateTableIfNotExistsAsync(db, table, afterAllTablesConstraints, tx, cancellationToken)
+            var created = await CreateTableIfNotExistsAsync(db, table, afterAllTablesConstraints, tx, cancellationToken)
                 .ConfigureAwait(false);
+            if (created && HasOwnElements(table))
+            {
+                createdWithElements.Add(table);
+            }
         }
 
         // Add foreign keys AFTER all tables are created
@@ -64,6 +85,13 @@ public abstract partial class DatabaseMethodsBase
                     tx: tx,
                     cancellationToken: cancellationToken
                 )
+                .ConfigureAwait(false);
+        }
+
+        // A policy can query any of the tables
+        foreach (var table in createdWithElements)
+        {
+            await ApplyProviderElementsAsync(db, table, applyChanges: true, applyDrops: false, tx, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
@@ -83,7 +111,28 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        return await CreateTableIfNotExistsAsync(db, table, null, tx, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(table);
+        if (!HasOwnElements(table))
+        {
+            return await CreateTableIfNotExistsAsync(db, table, null, tx, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await InTransactionAsync(
+                db,
+                tx,
+                async own =>
+                {
+                    if (!await CreateTableIfNotExistsAsync(db, table, null, own, cancellationToken).ConfigureAwait(false))
+                    {
+                        return false;
+                    }
+
+                    await ApplyProviderElementsAsync(db, table, applyChanges: true, applyDrops: false, own, cancellationToken)
+                        .ConfigureAwait(false);
+                    return true;
+                }
+            )
+            .ConfigureAwait(false);
     }
 
     /// <summary>

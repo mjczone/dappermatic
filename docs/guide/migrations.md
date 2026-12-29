@@ -24,6 +24,7 @@ The migrator compares each model with its table and makes these changes:
 - It renames tables, columns, indexes and constraints when the model [declares the old name](#renaming-tables-and-columns).
 - It makes [safe changes to existing columns](#changing-existing-columns), such as increasing a length.
 - It drops what you [declare as dropped](#dropping-columns-constraints-indexes-and-tables).
+- On PostgreSQL, it creates and updates the [policies and permissions on your models](./row-level-security#policies-on-your-models).
 
 It does not do the following:
 
@@ -137,7 +138,7 @@ This matters when you replace a running application gradually, because the old a
 2. Servers 2 and 3 still run the old version. Their queries use `email`, which no longer exists. **Those queries fail** until you deploy the new version there.
 3. Server 2 restarts before you deploy to it. The old version calls `MigrateAsync`, and its model still contains `email`. The migrator recognizes that this model is out of date. It skips the table and logs a warning.
 
-Without the check in step 3, the old version would add an empty `email` column. The migrator can do this check because the ledger keeps the fingerprint of every model that the table has had, in order, and each rename. A rename makes all the earlier models out of date, even if an instance is several versions behind. The outcome for a skipped table is `Superseded`.
+Without the check in step 3, the old version would add an empty `email` column. The migrator can do this check because the ledger keeps the fingerprint of every model that the table has had, in order, and each rename and drop. A rename, a drop or a changed PostgreSQL policy makes all the earlier models out of date, even if an instance is several versions behind. The outcome for a skipped table is `Superseded`.
 
 The ledger keeps the last 50 models of each table. DapperMatic 0.3.1 and earlier saved only the model just before a rename, so the migrator does not recognize older ones from that time.
 
@@ -259,7 +260,7 @@ Sometimes the database refuses a change. For example, PostgreSQL does not let yo
 2. It makes the other changes to the table.
 3. It gives the table the outcome `Pending`.
 
-The migrator does **not** save the new fingerprint as the current one, and it does not store anything about the failure. `model_hash` still contains the fingerprint from the last complete update, or no row if there was none. The next time you call `MigrateAsync`, the fingerprints still differ, so the migrator checks the table again. This continues until you remove the cause. The migrator does not retry in the background.
+The migrator does **not** save the new fingerprint as the current one, and it does not store the reason. `model_hash` still contains the fingerprint from the last complete update, or `pending` if no update was complete yet. The next time you call `MigrateAsync`, the fingerprints still differ, so the migrator checks the table again. This continues until you remove the cause. The migrator does not retry in the background.
 
 ```csharp
 foreach (var table in result.Pending)
@@ -276,6 +277,8 @@ For a table that you declared with `DropTable`, read `result.TableDrops`. Its `B
 To treat a blocked change as an error, set `ThrowOnBlocked` to `true`. The migrator saves the changes that succeeded, and then throws a `DmMigrationException`. The exception's `Result` property contains the same result object.
 
 There is one exception. If the database server does not support a feature at all, the table does not become `Pending`. For example, MySQL versions before 8.0.16 do not support check constraints. The migrator still lists the constraint in `Blocked`, with `Unsupported` set to `true`.
+
+A PostgreSQL policy or permission that cannot be applied is always an error. The run stops and PostgreSQL rolls it back, because a table without its policy could show rows to the wrong users.
 
 ### Previewing a run
 
@@ -321,7 +324,7 @@ DapperMatic does not know which views, triggers, functions and procedures use yo
 
 | Database | What happens |
 |----------|--------------|
-| PostgreSQL | The database refuses to change the type of a column that is used by a view, a materialized view, a row-level security policy, or a trigger declared with `UPDATE OF` that column. The table becomes `Pending`. |
+| PostgreSQL | The database refuses to change the type of a column that is used by a view, a materialized view, a row-level security policy, or a trigger declared with `UPDATE OF` that column. The table becomes `Pending`. A policy that is [on the model](./row-level-security#policies-on-your-models) does not block the change. |
 | SQL Server | The database refuses to change a column that is used by a computed column, a security policy, the filter of an index, or a view or function created `WITH SCHEMABINDING`. The table becomes `Pending`. Other views keep the old column length until you run `sp_refreshview`. |
 | MySQL, MariaDB | Views, triggers and procedures do not block the change. |
 | SQLite | Views and triggers do not block the change. |
@@ -559,7 +562,7 @@ You do not need to edit the ledger, but you can read it to see when the migrator
 | `table_key` | The schema and table name in lowercase. This is the primary key. |
 | `schema_name` | The schema name. |
 | `table_name` | The table name. |
-| `model_hash` | The fingerprint of the last model that the migrator applied. |
+| `model_hash` | The fingerprint of the last model that the migrator applied, `pending` if there is none yet, or `dropped` for a table that the migrator dropped. |
 | `rename_history` | The renames and drops that the migrator made to this table, and the fingerprints of its earlier models, as JSON. |
 | `reconciled_at_utc` | When the migrator last wrote the row, in UTC. |
 | `applied_by` | The value of the `AppliedBy` option. |

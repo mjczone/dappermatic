@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using Dapper;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 
 namespace MJCZone.DapperMatic;
 
@@ -112,155 +113,16 @@ public static partial class DbConnectionExtensions
     )
     {
         ArgumentNullException.ThrowIfNull(table);
-        RefuseContradictoryDrops(table);
-
-        var actual = await db.GetTableAsync(table.SchemaName, table.TableName, tx, cancellationToken)
-            .ConfigureAwait(false);
-
-        var renames = new List<DmSchemaRename>();
-        var drift = new List<DmSchemaDrift>();
-        var blocked = new List<DmSchemaAddition>();
-        var doNotAdd = new HashSet<(DmSchemaElementType, string)>();
-
-        if (table.PreviousNames.Count > 0)
-        {
-            var found = new List<string>();
-            foreach (var previous in table.PreviousNames.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (
-                    !previous.Equals(table.TableName, StringComparison.OrdinalIgnoreCase)
-                    && await db.DoesTableExistAsync(table.SchemaName, previous, tx, cancellationToken)
-                        .ConfigureAwait(false)
-                )
-                {
-                    found.Add(previous);
-                }
-            }
-
-            if (actual is not null)
-            {
-                foreach (var previous in found)
-                {
-                    drift.Add(
-                        new DmSchemaDrift(
-                            DmSchemaElementType.Table,
-                            previous,
-                            "absent",
-                            "present",
-                            $"Table '{previous}' is a previous name of '{table.TableName}', which also exists, so nothing was renamed."
-                        )
-                    );
-                }
-            }
-            else if (found.Count > 1)
-            {
-                // Creating the table would make a third copy, and picking one to rename would be a guess.
-                return new DmTableReconciliationPlan
-                {
-                    SchemaName = table.SchemaName,
-                    TableName = table.TableName,
-                    Elements = elements,
-                    Blocked =
-                    [
-                        new DmSchemaAddition(
-                            DmSchemaElementType.Table,
-                            table.TableName,
-                            $"it exists under more than one previous name ({string.Join(", ", found)}); rename one by hand"
-                        ),
-                    ],
-                };
-            }
-            else if (found.Count == 1)
-            {
-                actual = await db.GetTableAsync(table.SchemaName, found[0], tx, cancellationToken).ConfigureAwait(false);
-
-                // The rename is planned for any filter but None: the alternative, creating the table afresh,
-                // would leave the data behind under the old name.
-                if (elements != DmReconcileElements.None)
-                {
-                    renames.Add(new DmSchemaRename(DmSchemaElementType.Table, found[0], table.TableName));
-                }
-            }
-        }
-
-        if (actual is null)
-        {
-            return new DmTableReconciliationPlan
-            {
-                SchemaName = table.SchemaName,
-                TableName = table.TableName,
-                TableMissing = true,
-                Elements = elements,
-            };
-        }
-
-        // Asked for only when the plan can hold a rename or an alteration, since it costs queries.
-        var refusals =
-            applySafeAlterations
-            || renames.Count > 0
-            || (applyDrops && table.DroppedColumns.Count > 0)
-            || table.Columns.Any(c => c.PreviousNames.Count > 0)
-                ? await Database(db).GetChangeRefusalsAsync(db, actual, tx, cancellationToken).ConfigureAwait(false)
-                : DmChangeRefusals.None;
-
-        if (renames.Count > 0 && refusals.ForTableRename() is { } reason)
-        {
-            return new DmTableReconciliationPlan
-            {
-                SchemaName = table.SchemaName,
-                TableName = table.TableName,
-                Elements = elements,
-                Blocked =
-                [
-                    new DmSchemaAddition(
-                        DmSchemaElementType.Table,
-                        table.TableName,
-                        $"it cannot be renamed from '{actual.TableName}': {reason}"
-                    ),
-                ],
-            };
-        }
-
-        var drops = await ResolveDropsAsync(
-                db,
+        return await db.PlanTableAsync(
                 table,
-                actual,
+                elements,
+                applySafeAlterations,
                 applyDrops,
-                renames.Count > 0 || actual.TableName.Equals(table.TableName, NameComparison),
-                refusals,
-                drift,
-                blocked,
+                includeProviderElements: true,
                 tx,
                 cancellationToken
             )
             .ConfigureAwait(false);
-
-        actual.TableName = table.TableName;
-        ResolveRenames(db, table, actual, elements, Database(db), refusals, renames, blocked, doNotAdd);
-
-        // Check constraints the server cannot hold are blocked up front rather than planned. The provider
-        // declines to create them (MySQL before 8.0.16 has none), so planning them would report the same
-        // work as outstanding on every run.
-        var supportsCheckConstraints =
-            !elements.HasFlag(DmReconcileElements.CheckConstraints)
-            || table.CheckConstraints.Count == 0
-            || await db.SupportsCheckConstraintsAsync(tx, cancellationToken).ConfigureAwait(false);
-
-        return BuildPlan(
-            db,
-            table,
-            actual,
-            elements,
-            applySafeAlterations,
-            supportsCheckConstraints,
-            Database(db),
-            refusals,
-            renames,
-            drops,
-            drift,
-            blocked,
-            doNotAdd
-        );
     }
 
     /// <summary>
@@ -405,8 +267,75 @@ public static partial class DbConnectionExtensions
     )
     {
         ArgumentNullException.ThrowIfNull(table);
+        return await db.ReconcileTableAsync(
+                table,
+                elements,
+                applySafeAlterations,
+                applyDrops,
+                providerElementsFollow: false,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
 
-        var plan = await db.GetTableReconciliationPlanAsync(table, elements, applySafeAlterations, applyDrops, tx, cancellationToken)
+    /// <summary>
+    /// Reconciles a table. The migrator applies the provider elements itself, once every table is there.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="table">The model.</param>
+    /// <param name="elements">The kinds of element to reconcile.</param>
+    /// <param name="applySafeAlterations">Whether to alter columns and provider elements that differ.</param>
+    /// <param name="applyDrops">Whether to make the drops the model declares.</param>
+    /// <param name="providerElementsFollow">Whether the caller applies the provider elements afterwards.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>What was done.</returns>
+    internal static async Task<DmTableReconciliationResult> ReconcileTableAsync(
+        this IDbConnection db,
+        DmTable table,
+        DmReconcileElements elements,
+        bool applySafeAlterations,
+        bool applyDrops,
+        bool providerElementsFollow,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var methods = Database(db);
+        var ownsElements = table.ProviderElements.Any(e => e.ProviderType == methods.ProviderType);
+        if (tx is null && ownsElements && !providerElementsFollow)
+        {
+            // So that no other connection finds the table without its policies
+            return await DatabaseMethodsBase
+                .InTransactionAsync(
+                    db,
+                    tx,
+                    own =>
+                        db.ReconcileTableAsync(
+                            table,
+                            elements,
+                            applySafeAlterations,
+                            applyDrops,
+                            providerElementsFollow,
+                            own,
+                            cancellationToken
+                        )
+                )
+                .ConfigureAwait(false);
+        }
+
+        var appliesElements =
+            !providerElementsFollow && elements.HasFlag(DmReconcileElements.ProviderElements);
+        var plan = await db.PlanTableAsync(
+                table,
+                elements,
+                applySafeAlterations,
+                applyDrops,
+                includeProviderElements: !appliesElements && !providerElementsFollow,
+                tx,
+                cancellationToken
+            )
             .ConfigureAwait(false);
 
         if (plan.TableMissing)
@@ -417,9 +346,10 @@ public static partial class DbConnectionExtensions
                 await db.CreateSchemaIfNotExistsAsync(table.SchemaName, tx, cancellationToken).ConfigureAwait(false);
             }
 
-            var created = await db.CreateTableIfNotExistsAsync(table, tx, cancellationToken).ConfigureAwait(false);
+            var created = await db.CreateTableIfNotExistsAsync(table.WithoutProviderElements(), tx, cancellationToken)
+                .ConfigureAwait(false);
 
-            return new DmTableReconciliationResult
+            var creation = new DmTableReconciliationResult
             {
                 SchemaName = table.SchemaName,
                 TableName = table.TableName,
@@ -427,6 +357,13 @@ public static partial class DbConnectionExtensions
                 Applied = created ? [new DmSchemaAddition(DmSchemaElementType.Table, table.TableName)] : [],
                 Drift = plan.Drift,
             };
+            return providerElementsFollow || table.ProviderElements.Count == 0
+                ? creation
+                : creation.With(
+                    await methods
+                        .ApplyProviderElementsAsync(db, table, applyChanges: true, applyDrops, tx, cancellationToken)
+                        .ConfigureAwait(false)
+                );
         }
 
         // Renames come first: everything after them was planned against the table as it is once renamed. A
@@ -444,6 +381,22 @@ public static partial class DbConnectionExtensions
             }
 
             renamed.Add(rename);
+        }
+
+        // A policy keeps the database from dropping a column it uses, or changing its type. It is created again below, or by
+        // the migrator.
+        IReadOnlyList<DmProviderElementChange> released = [];
+        if (tx is not null && ownsElements && (appliesElements || providerElementsFollow))
+        {
+            List<string> columns =
+            [
+                .. plan.Alterations.Where(a => a.ChangesType).Select(a => a.ColumnName),
+                .. plan.Drops.Where(d => d.ElementType == DmSchemaElementType.Column).Select(d => d.Name),
+            ];
+            if (columns.Count > 0)
+            {
+                released = await methods.ReleaseColumnsAsync(db, table, columns, applyDrops, tx, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         // Drops come before anything is created, since a new constraint can take the place of a dropped one.
@@ -581,7 +534,15 @@ public static partial class DbConnectionExtensions
             // effect of an earlier step -- from one the database declined. Only the latter is reported;
             // otherwise planned work would vanish from the result without a trace.
             var stillMissing = (
-                await db.GetTableReconciliationPlanAsync(table, elements, applySafeAlterations, applyDrops, tx, cancellationToken)
+                await db.PlanTableAsync(
+                        table,
+                        elements,
+                        applySafeAlterations,
+                        applyDrops,
+                        includeProviderElements: false,
+                        tx,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false)
             ).Additions;
 
@@ -604,7 +565,7 @@ public static partial class DbConnectionExtensions
             }
         }
 
-        return new DmTableReconciliationResult
+        var result = new DmTableReconciliationResult
         {
             SchemaName = table.SchemaName,
             TableName = table.TableName,
@@ -615,7 +576,214 @@ public static partial class DbConnectionExtensions
             Dropped = dropped,
             Drift = plan.Drift,
             Blocked = blocked,
+            IgnoredProviderElements = plan.IgnoredProviderElements,
+            ReleasedProviderElements = released,
         };
+        // A table that could not be created or renamed has nothing to apply them to
+        return appliesElements && !blocked.Any(b => b.ElementType == DmSchemaElementType.Table)
+            ? result.With(
+                await methods
+                    .ApplyProviderElementsAsync(db, table, applySafeAlterations, applyDrops, tx, cancellationToken)
+                    .ConfigureAwait(false)
+            )
+            : result;
+    }
+
+    /// <summary>
+    /// Computes a plan, with or without the provider elements. Reconciliation leaves them out when it applies them itself.
+    /// </summary>
+    private static async Task<DmTableReconciliationPlan> PlanTableAsync(
+        this IDbConnection db,
+        DmTable table,
+        DmReconcileElements elements,
+        bool applySafeAlterations,
+        bool applyDrops,
+        bool includeProviderElements,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        RefuseContradictoryDrops(table);
+
+        var actual = await db.GetTableAsync(table.SchemaName, table.TableName, tx, cancellationToken)
+            .ConfigureAwait(false);
+
+        var renames = new List<DmSchemaRename>();
+        var drift = new List<DmSchemaDrift>();
+        var blocked = new List<DmSchemaAddition>();
+        var doNotAdd = new HashSet<(DmSchemaElementType, string)>();
+
+        if (table.PreviousNames.Count > 0)
+        {
+            var found = new List<string>();
+            foreach (var previous in table.PreviousNames.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (
+                    !previous.Equals(table.TableName, StringComparison.OrdinalIgnoreCase)
+                    && await db.DoesTableExistAsync(table.SchemaName, previous, tx, cancellationToken)
+                        .ConfigureAwait(false)
+                )
+                {
+                    found.Add(previous);
+                }
+            }
+
+            if (actual is not null)
+            {
+                foreach (var previous in found)
+                {
+                    drift.Add(
+                        new DmSchemaDrift(
+                            DmSchemaElementType.Table,
+                            previous,
+                            "absent",
+                            "present",
+                            $"Table '{previous}' is a previous name of '{table.TableName}', which also exists, so nothing was renamed."
+                        )
+                    );
+                }
+            }
+            else if (found.Count > 1)
+            {
+                // Creating the table would make a third copy, and picking one to rename would be a guess.
+                return new DmTableReconciliationPlan
+                {
+                    SchemaName = table.SchemaName,
+                    TableName = table.TableName,
+                    Elements = elements,
+                    Blocked =
+                    [
+                        new DmSchemaAddition(
+                            DmSchemaElementType.Table,
+                            table.TableName,
+                            $"it exists under more than one previous name ({string.Join(", ", found)}); rename one by hand"
+                        ),
+                    ],
+                };
+            }
+            else if (found.Count == 1)
+            {
+                actual = await db.GetTableAsync(table.SchemaName, found[0], tx, cancellationToken).ConfigureAwait(false);
+
+                // The rename is planned for any filter but None: the alternative, creating the table afresh,
+                // would leave the data behind under the old name.
+                if (elements != DmReconcileElements.None)
+                {
+                    renames.Add(new DmSchemaRename(DmSchemaElementType.Table, found[0], table.TableName));
+                }
+            }
+        }
+
+        if (actual is null)
+        {
+            return new DmTableReconciliationPlan
+            {
+                SchemaName = table.SchemaName,
+                TableName = table.TableName,
+                TableMissing = true,
+                Elements = elements,
+                IgnoredProviderElements = [.. table.ProviderElements.Where(e => e.ProviderType != Database(db).ProviderType)],
+            };
+        }
+
+        // Asked for only when the plan can hold a rename or an alteration, since it costs queries.
+        var refusals =
+            applySafeAlterations
+            || renames.Count > 0
+            || (applyDrops && table.DroppedColumns.Count > 0)
+            || table.Columns.Any(c => c.PreviousNames.Count > 0)
+                ? await Database(db).GetChangeRefusalsAsync(db, actual, tx, cancellationToken).ConfigureAwait(false)
+                : DmChangeRefusals.None;
+
+        if (renames.Count > 0 && refusals.ForTableRename() is { } reason)
+        {
+            return new DmTableReconciliationPlan
+            {
+                SchemaName = table.SchemaName,
+                TableName = table.TableName,
+                Elements = elements,
+                Blocked =
+                [
+                    new DmSchemaAddition(
+                        DmSchemaElementType.Table,
+                        table.TableName,
+                        $"it cannot be renamed from '{actual.TableName}': {reason}"
+                    ),
+                ],
+            };
+        }
+
+        var drops = await ResolveDropsAsync(
+                db,
+                table,
+                actual,
+                applyDrops,
+                renames.Count > 0 || actual.TableName.Equals(table.TableName, NameComparison),
+                refusals,
+                drift,
+                blocked,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        var elementPlan = new DmProviderElementPlan();
+        if (includeProviderElements)
+        {
+            var included = elements.HasFlag(DmReconcileElements.ProviderElements);
+            elementPlan = await Database(db)
+                .GetProviderElementPlanAsync(
+                    db,
+                    table,
+                    actual.TableName,
+                    applySafeAlterations && included,
+                    applyDrops && included,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            drift.AddRange(elementPlan.Drift);
+            if (!included)
+            {
+                drift.AddRange(
+                    elementPlan.Changes.Select(c => new DmSchemaDrift(
+                        DmSchemaElementType.ProviderElement,
+                        c.Name,
+                        "present",
+                        "absent",
+                        $"The {c.Kind} '{c.Name}' is in the model but does not exist as declared."
+                    ))
+                );
+            }
+        }
+
+        actual.TableName = table.TableName;
+        ResolveRenames(db, table, actual, elements, Database(db), refusals, renames, blocked, doNotAdd);
+
+        // Check constraints the server cannot hold are blocked up front rather than planned. The provider
+        // declines to create them (MySQL before 8.0.16 has none), so planning them would report the same
+        // work as outstanding on every run.
+        var supportsCheckConstraints =
+            !elements.HasFlag(DmReconcileElements.CheckConstraints)
+            || table.CheckConstraints.Count == 0
+            || await db.SupportsCheckConstraintsAsync(tx, cancellationToken).ConfigureAwait(false);
+
+        return BuildPlan(
+            db,
+            table,
+            actual,
+            elements,
+            applySafeAlterations,
+            supportsCheckConstraints,
+            Database(db),
+            refusals,
+            renames,
+            drops,
+            drift,
+            blocked,
+            doNotAdd,
+            elementPlan
+        );
     }
 
     /// <summary>

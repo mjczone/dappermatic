@@ -133,4 +133,67 @@ public interface IDatabaseMigrationMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Compares what the model has for this database only, such as PostgreSQL policies, with the table.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="table">The model.</param>
+    /// <param name="existingTableName">The name the table has in the database now, which differs from the model's before a rename.</param>
+    /// <param name="applyChanges">Whether to plan changes to existing elements that differ. Otherwise they are drift.</param>
+    /// <param name="applyDrops">Whether to plan the drops the model declares. Otherwise they are drift.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The plan.</returns>
+    Task<DmProviderElementPlan> GetProviderElementPlanAsync(
+        IDbConnection db,
+        DmTable table,
+        string existingTableName,
+        bool applyChanges,
+        bool applyDrops,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Brings what the model has for this database only in line with the model. The table exists.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="table">The model.</param>
+    /// <param name="applyChanges">Whether to change existing elements that differ. Otherwise they are drift.</param>
+    /// <param name="applyDrops">Whether to make the drops the model declares. Otherwise they are drift.</param>
+    /// <param name="tx">The database transaction. Without one, the changes get a transaction of their own.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The changes that were made.</returns>
+    /// <remarks>
+    /// A change that the database refuses is an error, unlike a column change: skipping a policy could leave a table open.
+    /// </remarks>
+    Task<DmProviderElementPlan> ApplyProviderElementsAsync(
+        IDbConnection db,
+        DmTable table,
+        bool applyChanges,
+        bool applyDrops,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Drops the elements of the model that keep the database from changing or dropping columns. Applying the model's
+    /// elements afterwards, in the same transaction, creates them again.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="table">The model.</param>
+    /// <param name="columnNames">The columns, as they are named in the database.</param>
+    /// <param name="applyDrops">Whether to also drop the elements that the model declares as dropped. Those stay away.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The dropped elements.</returns>
+    Task<IReadOnlyList<DmProviderElementChange>> ReleaseColumnsAsync(
+        IDbConnection db,
+        DmTable table,
+        IReadOnlyCollection<string> columnNames,
+        bool applyDrops,
+        IDbTransaction tx,
+        CancellationToken cancellationToken = default
+    );
 }

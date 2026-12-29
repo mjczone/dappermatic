@@ -179,6 +179,28 @@ public static class DmTableFingerprint
         AddDropped("dropped-constraints", table.DroppedConstraints);
         AddDropped("dropped-indexes", table.DroppedIndexes);
 
+        // The same goes for these. They are covered on every database, also on those that ignore them: that costs one
+        // reconcile, and one model has one fingerprint.
+        lines.AddRange(
+            Sorted(
+                table.ProviderElements,
+                e => e.Name,
+                e =>
+                {
+                    var line = new Line("provider-element")
+                        .Add("provider", e.ProviderType.ToString())
+                        .Add("kind", e.Kind)
+                        .Add("name", e.Name);
+                    foreach (var (key, value) in e.GetFacets())
+                    {
+                        line.Add(key, value);
+                    }
+
+                    return line.ToString();
+                }
+            )
+        );
+
         return string.Join("\n", lines) + "\n";
     }
 

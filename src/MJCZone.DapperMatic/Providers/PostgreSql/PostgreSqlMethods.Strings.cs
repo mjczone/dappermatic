@@ -1,4 +1,5 @@
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Security;
 
 namespace MJCZone.DapperMatic.Providers.PostgreSql;
 
@@ -311,7 +312,460 @@ public partial class PostgreSqlMethods
 
     #endregion // Index Strings
 
+    #region Policy Strings
+
+    /// <summary>
+    /// Creates SQL that lists the policies of a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="policyNameFilter">Optional filter for policy names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetPolicies(
+        string? schemaName,
+        string tableName,
+        string? policyNameFilter = null
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(policyNameFilter) ? null : ToLikeString(policyNameFilter);
+        var sql = $"""
+            SELECT
+                p.polname::text AS policy_name,
+                p.polcmd::text AS command,
+                p.polpermissive AS is_permissive,
+                pg_catalog.pg_get_expr(p.polqual, p.polrelid) AS using_condition,
+                pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) AS check_condition,
+                ARRAY(
+                    SELECT r.rolname::text FROM pg_catalog.pg_roles r WHERE r.oid = ANY (p.polroles) ORDER BY r.rolname
+                ) AS roles
+            FROM pg_catalog.pg_policy p
+                INNER JOIN pg_catalog.pg_class t ON t.oid = p.polrelid
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+            WHERE lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
+                {(where is null ? string.Empty : "AND lower(p.polname) LIKE @where")}
+            ORDER BY p.polname
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that lists the policies of a table that use any of the given columns.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="columnNames">The columns.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetPolicyNamesOnColumns(
+        string? schemaName,
+        string tableName,
+        IEnumerable<string> columnNames
+    )
+    {
+        const string sql = """
+            SELECT DISTINCT p.polname::text
+            FROM pg_catalog.pg_policy p
+                INNER JOIN pg_catalog.pg_class t ON t.oid = p.polrelid
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+                INNER JOIN pg_catalog.pg_depend d
+                    ON d.classid = 'pg_catalog.pg_policy'::regclass AND d.objid = p.oid
+                    AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = t.oid
+                INNER JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid
+            WHERE lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
+                AND lower(a.attname) = ANY (@columnNames)
+            """;
+        return (
+            sql,
+            new
+            {
+                schemaName = NormalizeSchemaName(schemaName),
+                tableName = NormalizeName(tableName),
+                columnNames = columnNames.Select(c => c.ToLowerInvariant()).ToArray(),
+            }
+        );
+    }
+
+    /// <summary>
+    /// Creates SQL that adds a policy to a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="policy">The policy.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreatePolicy(string? schemaName, string tableName, DmPostgreSqlPolicy policy) =>
+        $"CREATE POLICY {QuoteName(policy.Name)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+        + $" AS {(policy.IsRestrictive ? "RESTRICTIVE" : "PERMISSIVE")} FOR {policy.Command.ToString().ToUpperInvariant()}"
+        + SqlPolicyBody(schemaName, policy);
+
+    /// <summary>
+    /// Creates SQL that changes the roles and conditions of a policy.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="storedPolicyName">The name of the policy, exactly as it is stored.</param>
+    /// <param name="policy">The policy to change it to.</param>
+    /// <returns>SQL statement.</returns>
+    /// <remarks>PostgreSQL cannot change the command or the kind of a policy, or take a condition away.</remarks>
+    protected virtual string SqlAlterPolicy(
+        string? schemaName,
+        string tableName,
+        string storedPolicyName,
+        DmPostgreSqlPolicy policy
+    ) =>
+        $"ALTER POLICY {QuoteStoredName(storedPolicyName)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+        + SqlPolicyBody(schemaName, policy);
+
+    /// <summary>
+    /// Creates SQL that renames a policy.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="storedPolicyName">The name of the policy, exactly as it is stored.</param>
+    /// <param name="newPolicyName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenamePolicy(
+        string? schemaName,
+        string tableName,
+        string storedPolicyName,
+        string newPolicyName
+    ) =>
+        $"ALTER POLICY {QuoteStoredName(storedPolicyName)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+        + $" RENAME TO {QuoteName(newPolicyName)}";
+
+    /// <summary>
+    /// Creates SQL that drops a policy.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="storedPolicyName">The name of the policy, exactly as it is stored.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropPolicy(string? schemaName, string tableName, string storedPolicyName) =>
+        $"DROP POLICY {QuoteStoredName(storedPolicyName)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}";
+
+    /// <summary>
+    /// Creates SQL for a temporary table with the columns of a table, on which PostgreSQL rewrites the conditions of
+    /// declared policies the way it rewrote the stored ones.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">The table to copy the columns of.</param>
+    /// <param name="temporaryTableName">The name of the temporary table.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreatePolicyComparisonTable(string? schemaName, string tableName, string temporaryTableName) =>
+        $"CREATE TEMPORARY TABLE {GetSchemaQualifiedIdentifierName(TemporarySchema, temporaryTableName)}"
+        + $" (LIKE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}) ON COMMIT DROP";
+
+    /// <summary>
+    /// Creates SQL that adds a declared policy to the temporary table.
+    /// </summary>
+    /// <param name="schemaName">The schema of the real table, which the conditions can name.</param>
+    /// <param name="temporaryTableName">The name of the temporary table.</param>
+    /// <param name="policy">The declared policy.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreatePolicyForComparison(
+        string? schemaName,
+        string temporaryTableName,
+        DmPostgreSqlPolicy policy
+    ) =>
+        $"CREATE POLICY {QuoteName(policy.Name)} ON {GetSchemaQualifiedIdentifierName(TemporarySchema, temporaryTableName)}"
+        + $" AS {(policy.IsRestrictive ? "RESTRICTIVE" : "PERMISSIVE")} FOR {policy.Command.ToString().ToUpperInvariant()}"
+        + SqlPolicyBody(schemaName, policy);
+
+    /// <summary>
+    /// Creates SQL that compares a declared policy on the temporary table with the stored one.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="storedPolicyName">The name of the policy, exactly as it is stored.</param>
+    /// <param name="temporaryTableName">The name of the temporary table.</param>
+    /// <param name="policyName">The declared name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlComparePolicy(
+        string? schemaName,
+        string tableName,
+        string storedPolicyName,
+        string temporaryTableName,
+        string policyName
+    )
+    {
+        // Both conditions are written out by one query, so that names are qualified in the same way
+        const string sql = """
+            SELECT
+                stored.polcmd = declared.polcmd AS same_command,
+                stored.polpermissive = declared.polpermissive AS same_kind,
+                stored.polroles @> declared.polroles AND stored.polroles <@ declared.polroles AS same_roles,
+                pg_catalog.pg_get_expr(stored.polqual, stored.polrelid)
+                    IS NOT DISTINCT FROM pg_catalog.pg_get_expr(declared.polqual, declared.polrelid) AS same_using,
+                pg_catalog.pg_get_expr(stored.polwithcheck, stored.polrelid)
+                    IS NOT DISTINCT FROM pg_catalog.pg_get_expr(declared.polwithcheck, declared.polrelid) AS same_check
+            FROM pg_catalog.pg_policy stored
+                INNER JOIN pg_catalog.pg_class t ON t.oid = stored.polrelid
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+                CROSS JOIN pg_catalog.pg_policy declared
+                INNER JOIN pg_catalog.pg_class dt ON dt.oid = declared.polrelid
+            WHERE lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
+                AND stored.polname = @storedPolicyName
+                AND dt.relnamespace = pg_catalog.pg_my_temp_schema() AND dt.relname = @temporaryTableName
+                AND declared.polname = @policyName
+            """;
+        return (
+            sql,
+            new
+            {
+                schemaName = NormalizeSchemaName(schemaName),
+                tableName = NormalizeName(tableName),
+                storedPolicyName,
+                temporaryTableName = NormalizeName(temporaryTableName),
+                policyName = NormalizeName(policyName),
+            }
+        );
+    }
+
+    /// <summary>
+    /// Creates SQL that reads whether row-level security is on for a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetRowSecurity(string? schemaName, string tableName)
+    {
+        const string sql = """
+            SELECT t.relrowsecurity AS is_enabled, t.relforcerowsecurity AS is_forced
+            FROM pg_catalog.pg_class t
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+            WHERE t.relkind IN ('r', 'p')
+                AND lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that turns row-level security on or off for a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="isEnabled">Whether the policies apply.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlSetRowSecurity(string? schemaName, string tableName, bool isEnabled) =>
+        $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+        + $" {(isEnabled ? "ENABLE" : "DISABLE")} ROW LEVEL SECURITY";
+
+    /// <summary>
+    /// Creates SQL that makes the policies of a table apply to its owner too, or not.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="isForced">Whether the policies apply to the owner.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlForceRowSecurity(string? schemaName, string tableName, bool isForced) =>
+        $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+        + $" {(isForced ? "FORCE" : "NO FORCE")} ROW LEVEL SECURITY";
+
+    /// <summary>
+    /// Creates SQL for the roles and conditions of a policy.
+    /// </summary>
+    /// <param name="schemaName">The schema that <c>{schema}</c> stands for.</param>
+    /// <param name="policy">The policy.</param>
+    /// <returns>The end of a CREATE POLICY or ALTER POLICY statement.</returns>
+    protected virtual string SqlPolicyBody(string? schemaName, DmPostgreSqlPolicy policy)
+    {
+        string Condition(string condition)
+        {
+            SqlExpressionValidator.ValidatePolicyCondition(condition, nameof(policy));
+            return condition.Replace(
+                "{schema}",
+                GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema),
+                StringComparison.Ordinal
+            );
+        }
+
+        var roles = policy.Roles.Count == 0 ? "PUBLIC" : string.Join(", ", policy.Roles.Select(QuoteRole));
+        return $" TO {roles}"
+            + (policy.Using is null ? string.Empty : $" USING ({Condition(policy.Using)})")
+            + (policy.WithCheck is null ? string.Empty : $" WITH CHECK ({Condition(policy.WithCheck)})");
+    }
+
+    #endregion // Policy Strings
+
+    #region Grant Strings
+
+    /// <summary>
+    /// Creates SQL that reads what a role can do with a table, its schema and the sequences of its columns.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="role">The role.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetPrivileges(string? schemaName, string tableName, string role)
+    {
+        // has_..._privilege is an error for a role that does not exist, so it is asked only about one that does.
+        // Identity columns have a sequence too (deptype 'i'), but need no permission on it.
+        const string sql = """
+            SELECT
+                COALESCE(r.oid = t.relowner, false) AS is_owner,
+                ARRAY(
+                    SELECT DISTINCT a.privilege_type::text
+                    FROM pg_catalog.aclexplode(COALESCE(t.relacl, pg_catalog.acldefault('r', t.relowner))) a
+                    WHERE a.grantee = CASE WHEN @isPublic THEN 0::oid ELSE r.oid END
+                    ORDER BY 1
+                ) AS privileges,
+                CASE
+                    WHEN @isPublic THEN pg_catalog.has_schema_privilege('public', s.oid, 'USAGE')
+                    WHEN r.oid IS NULL THEN false
+                    ELSE pg_catalog.has_schema_privilege(r.oid, s.oid, 'USAGE')
+                END AS uses_schema,
+                ARRAY(
+                    SELECT q.relname::text
+                    FROM pg_catalog.pg_depend d
+                        INNER JOIN pg_catalog.pg_class q ON q.oid = d.objid AND q.relkind = 'S'
+                    WHERE d.classid = 'pg_catalog.pg_class'::regclass
+                        AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = t.oid AND d.deptype = 'a'
+                        AND NOT CASE
+                            WHEN @isPublic THEN pg_catalog.has_sequence_privilege('public', q.oid, 'USAGE')
+                            WHEN r.oid IS NULL THEN false
+                            ELSE pg_catalog.has_sequence_privilege(r.oid, q.oid, 'USAGE')
+                        END
+                    ORDER BY q.relname
+                ) AS closed_sequences
+            FROM pg_catalog.pg_class t
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+                LEFT JOIN pg_catalog.pg_roles r ON r.rolname = @role AND NOT @isPublic
+            WHERE t.relkind IN ('r', 'p')
+                AND lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
+            """;
+        return (
+            sql,
+            new
+            {
+                schemaName = NormalizeSchemaName(schemaName),
+                tableName = NormalizeName(tableName),
+                role,
+                isPublic = IsPublicRole(role),
+            }
+        );
+    }
+
+    /// <summary>
+    /// Creates SQL that gives a role permissions on a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="role">The role.</param>
+    /// <param name="privileges">The permissions.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlGrant(
+        string? schemaName,
+        string tableName,
+        string role,
+        DmPostgreSqlTablePrivileges privileges
+    ) =>
+        $"GRANT {string.Join(", ", GetPrivilegeNames(privileges))}"
+        + $" ON TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} TO {QuoteRole(role)}";
+
+    /// <summary>
+    /// Creates SQL that takes permissions on a table away from a role.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="role">The role.</param>
+    /// <param name="privileges">The permissions.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRevoke(
+        string? schemaName,
+        string tableName,
+        string role,
+        DmPostgreSqlTablePrivileges privileges
+    ) =>
+        $"REVOKE {string.Join(", ", GetPrivilegeNames(privileges))}"
+        + $" ON TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} FROM {QuoteRole(role)}";
+
+    /// <summary>
+    /// Creates SQL that lets a role use a schema.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="role">The role.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlGrantSchemaUsage(string? schemaName, string role) =>
+        $"GRANT USAGE ON SCHEMA {GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema)} TO {QuoteRole(role)}";
+
+    /// <summary>
+    /// Creates SQL that lets a role use a sequence, which adding rows with a serial column needs.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="storedSequenceName">The name of the sequence, exactly as it is stored.</param>
+    /// <param name="role">The role.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlGrantSequenceUsage(string? schemaName, string storedSequenceName, string role) =>
+        $"GRANT USAGE ON SEQUENCE {GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema)}"
+        + $".{QuoteStoredName(storedSequenceName)} TO {QuoteRole(role)}";
+
+    #endregion // Grant Strings
+
+    #region Function Strings
+
+    /// <summary>
+    /// Creates SQL that checks whether a function without parameters exists.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="functionName">Function name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlDoesFunctionExist(string? schemaName, string functionName)
+    {
+        const string sql = """
+            SELECT COUNT(*)
+            FROM pg_catalog.pg_proc f
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = f.pronamespace
+            WHERE lower(s.nspname) = lower(@schemaName) AND lower(f.proname) = lower(@functionName) AND f.pronargs = 0
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), functionName = NormalizeName(functionName) });
+    }
+
+    /// <summary>
+    /// Creates SQL for a function that returns a session value, or null when it is not set.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="functionName">Function name.</param>
+    /// <param name="sessionValueName">The name of the session value, such as <c>app.organization_id</c>.</param>
+    /// <param name="valueType">The .NET type of the value. An array is a list, separated by commas.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateSessionValueFunction(
+        string? schemaName,
+        string functionName,
+        string sessionValueName,
+        Type valueType
+    )
+    {
+        if (!SessionValueName().IsMatch(sessionValueName))
+        {
+            throw new ArgumentException(
+                $"'{sessionValueName}' is not a PostgreSQL custom setting: name it with a prefix, as app.tenant_id.",
+                nameof(sessionValueName)
+            );
+        }
+
+        // On a reused connection, a value that is not set is an empty string and not null
+        var sqlType = GetSessionValueSqlType(valueType);
+        var value = $"NULLIF(pg_catalog.current_setting('{sessionValueName}', true), '')";
+        var body = valueType.IsArray ? $"pg_catalog.string_to_array({value}, ',')::{sqlType}" : $"{value}::{sqlType}";
+        return $"CREATE FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}() RETURNS {sqlType}"
+            + $" LANGUAGE sql STABLE AS $dm$ SELECT {body} $dm$";
+    }
+
+    #endregion // Function Strings
+
     #region View Strings
+
+    /// <summary>
+    /// Creates SQL for a view that reads its tables with the permissions and policies of the role that queries it.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <param name="definition">The query of the view.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateSecurityInvokerView(string? schemaName, string viewName, string definition)
+    {
+        SqlExpressionValidator.ValidateViewDefinition(definition, nameof(definition));
+        return $"CREATE VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)}"
+            + $" WITH (security_invoker = true) AS {definition}";
+    }
 
     /// <summary>
     /// Generates SQL to get view names with optional filters.

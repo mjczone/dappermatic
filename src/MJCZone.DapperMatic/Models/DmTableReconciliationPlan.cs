@@ -92,6 +92,17 @@ public sealed class DmTableReconciliationPlan
     public IReadOnlyList<DmSchemaDrop> Drops { get; init; } = [];
 
     /// <summary>
+    /// Gets the planned changes to what only one database has, such as PostgreSQL policies, in the order they are made.
+    /// </summary>
+    public IReadOnlyList<DmProviderElementChange> ProviderElementChanges { get; init; } = [];
+
+    /// <summary>
+    /// Gets the elements of the model that this database ignores, because they are for another one.
+    /// </summary>
+    /// <remarks>PostgreSQL policies are listed here on the other databases, where nothing enforces them.</remarks>
+    public IReadOnlyList<DmProviderElement> IgnoredProviderElements { get; init; } = [];
+
+    /// <summary>
     /// Gets the elements that the model describes but that cannot be created yet, because a column
     /// they depend on is absent from the database and is not being added by this plan.
     /// </summary>
@@ -125,7 +136,8 @@ public sealed class DmTableReconciliationPlan
         || MissingForeignKeyConstraints.Count > 0
         || Alterations.Count > 0
         || Renames.Count > 0
-        || Drops.Count > 0;
+        || Drops.Count > 0
+        || ProviderElementChanges.Count > 0;
 
     /// <summary>
     /// Gets a value indicating whether any drift was detected between the model and the database.

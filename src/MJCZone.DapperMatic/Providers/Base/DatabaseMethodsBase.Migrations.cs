@@ -170,6 +170,92 @@ public abstract partial class DatabaseMethodsBase
         ];
     }
 
+    /// <inheritdoc/>
+    public virtual Task<DmProviderElementPlan> GetProviderElementPlanAsync(
+        IDbConnection db,
+        DmTable table,
+        string existingTableName,
+        bool applyChanges,
+        bool applyDrops,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(IgnoreProviderElements(table));
+
+    /// <inheritdoc/>
+    public virtual Task<DmProviderElementPlan> ApplyProviderElementsAsync(
+        IDbConnection db,
+        DmTable table,
+        bool applyChanges,
+        bool applyDrops,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(IgnoreProviderElements(table));
+
+    /// <inheritdoc/>
+    public virtual Task<IReadOnlyList<DmProviderElementChange>> ReleaseColumnsAsync(
+        IDbConnection db,
+        DmTable table,
+        IReadOnlyCollection<string> columnNames,
+        bool applyDrops,
+        IDbTransaction tx,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult<IReadOnlyList<DmProviderElementChange>>([]);
+
+    /// <summary>
+    /// Runs work in the caller's transaction, or in one of its own when the caller has none.
+    /// </summary>
+    /// <typeparam name="TResult">The type of the result.</typeparam>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The caller's transaction, or null.</param>
+    /// <param name="work">The work, given the transaction.</param>
+    /// <param name="commit">Whether to commit a transaction of its own. Otherwise it is rolled back.</param>
+    /// <returns>The result of the work.</returns>
+    protected internal static async Task<TResult> InTransactionAsync<TResult>(
+        IDbConnection db,
+        IDbTransaction? tx,
+        Func<IDbTransaction, Task<TResult>> work,
+        bool commit = true
+    )
+    {
+        if (tx is not null)
+        {
+            return await work(tx).ConfigureAwait(false);
+        }
+
+        var opened = db.State != ConnectionState.Open;
+        if (opened)
+        {
+            db.Open();
+        }
+
+        try
+        {
+            // Disposing a transaction that is not committed rolls it back
+            using var own = db.BeginTransaction();
+            var result = await work(own).ConfigureAwait(false);
+            if (commit)
+            {
+                own.Commit();
+            }
+
+            return result;
+        }
+        finally
+        {
+            if (opened)
+            {
+                db.Close();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Determines whether a model has elements for this database.
+    /// </summary>
+    /// <param name="table">The model.</param>
+    /// <returns><c>true</c> if it has any; otherwise, <c>false</c>.</returns>
+    protected bool HasOwnElements(DmTable table) => table.ProviderElements.Any(e => e.ProviderType == ProviderType);
+
     /// <summary>
     /// Reads the tables with the given names.
     /// </summary>
@@ -195,6 +281,22 @@ public abstract partial class DatabaseMethodsBase
         }
 
         return tables;
+    }
+
+    /// <summary>
+    /// Returns a plan that does nothing except list the elements of the model that are for other databases.
+    /// </summary>
+    /// <param name="table">The model.</param>
+    /// <returns>The plan.</returns>
+    /// <exception cref="NotSupportedException">The model has elements for this database, but the provider does not handle them.</exception>
+    protected DmProviderElementPlan IgnoreProviderElements(DmTable table)
+    {
+        if (table.ProviderElements.FirstOrDefault(e => e.ProviderType == ProviderType) is { } element)
+        {
+            throw new NotSupportedException($"Table '{table.TableName}' has {element}, which the {ProviderType} provider does not support.");
+        }
+
+        return new DmProviderElementPlan { Ignored = [.. table.ProviderElements] };
     }
 
     /// <summary>

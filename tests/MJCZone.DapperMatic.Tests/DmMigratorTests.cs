@@ -156,6 +156,32 @@ public class DmMigratorTests
         Assert.Equal($"v{RenameHistory.MaxModels + 10}", parsed[^1].Fingerprint);
     }
 
+    [Fact]
+    public void A_change_made_again_on_every_run_is_noted_once()
+    {
+        var history = new List<RenameHistoryEntry> { RenameHistoryEntry.ForModel("v0", default), new("v1", default, ["p"]) };
+        Assert.True(RenameHistory.IsCovered(history, new RenameHistoryEntry("v1", default, ["p"])));
+        Assert.True(RenameHistory.IsCovered(history, new RenameHistoryEntry(null, default, ["p"], ["x"])));
+        Assert.False(RenameHistory.IsCovered(history, new RenameHistoryEntry("v2", default, ["p"])));
+
+        history.Add(new RenameHistoryEntry("v1", default, ["p"], ["x"]));
+        Assert.False(RenameHistory.IsCovered(history, new RenameHistoryEntry("v1", default, ["p"])));
+        Assert.False(RenameHistory.IsCovered(history, new RenameHistoryEntry("v1", default, ["p"], ["y"])));
+        Assert.False(RenameHistory.IsCovered([RenameHistoryEntry.ForModel("v1", default)], new RenameHistoryEntry("v1", default, ["p"])));
+    }
+
+    /// <summary>
+    /// An instance with DapperMatic 0.3.1 writes the entries it does not know back without their content.
+    /// </summary>
+    [Fact]
+    public void Entries_that_an_older_version_emptied_replace_nothing()
+    {
+        var parsed = RenameHistory.Parse(
+            """[{"supersedes":"v0","at":"2026-12-28T00:00:00Z","renames":["r"]},{"supersedes":null,"at":"2026-12-28T00:00:00Z","renames":[]}]"""
+        );
+        Assert.Equal("v0", Assert.Single(parsed).Supersedes);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

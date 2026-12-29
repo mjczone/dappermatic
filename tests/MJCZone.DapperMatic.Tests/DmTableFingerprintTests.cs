@@ -71,6 +71,51 @@ public class DmTableFingerprintTests
         Assert.DoesNotContain("references-schema", DmTableFingerprint.GetCanonicalForm(table), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Every way in which two provider elements can differ, each one step from the first of its kind.
+    /// </summary>
+    [Fact]
+    public void Every_facet_of_a_provider_element_changes_the_fingerprint()
+    {
+        DmProviderElement[] elements =
+        [
+            new DmPostgreSqlPolicy("p", "a", "b"),
+            new DmPostgreSqlPolicy("p2", "a", "b"),
+            new DmPostgreSqlPolicy("p", "a2", "b"),
+            new DmPostgreSqlPolicy("p", "a", "b2"),
+            new DmPostgreSqlPolicy("p", "a"),
+            new DmPostgreSqlPolicy("p", null, "a"),
+            new DmPostgreSqlPolicy("p", "a", "b", DmPostgreSqlPolicyCommand.Update),
+            new DmPostgreSqlPolicy("p", "a", "b", roles: ["r"]),
+            new DmPostgreSqlPolicy("p", "a", "b", isRestrictive: true),
+            new DmPostgreSqlPolicy("p", "a", "b", previousNames: ["r"]),
+            new DmPostgreSqlRowSecurity(),
+            new DmPostgreSqlRowSecurity(isForced: true),
+            new DmPostgreSqlGrant("r", DmPostgreSqlTablePrivileges.Select),
+            new DmPostgreSqlGrant("r2", DmPostgreSqlTablePrivileges.Select),
+            new DmPostgreSqlGrant("r", DmPostgreSqlTablePrivileges.ReadWrite),
+            new DmPostgreSqlDroppedPolicy("p"),
+        ];
+        var fingerprints = elements.Select(e =>
+        {
+            var table = Model();
+            table.ProviderElements = [e];
+            return DmTableFingerprint.Compute(table);
+        });
+        Assert.Equal(elements.Length, fingerprints.Distinct().Count());
+
+        // The order of roles means nothing
+        var (one, other) = (Model(), Model());
+        one.ProviderElements = [new DmPostgreSqlPolicy("p", "a", roles: ["r", "s"])];
+        other.ProviderElements = [new DmPostgreSqlPolicy("p", "a", roles: ["s", "r"])];
+        Assert.Equal(DmTableFingerprint.Compute(one), DmTableFingerprint.Compute(other));
+
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlPolicy("p"));
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlPolicy("p", "a", "b", DmPostgreSqlPolicyCommand.Select));
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlPolicy("p", "a", "b", DmPostgreSqlPolicyCommand.Insert));
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlPolicy(new string('p', 64), "a"));
+    }
+
     [Fact]
     public void Equal_models_have_equal_fingerprints()
     {
@@ -192,6 +237,7 @@ public class DmTableFingerprintTests
         var table = Model();
         table.Columns[1].ReferencedSchemaName = null;
         table.ForeignKeyConstraints[0].ReferencedSchemaName = null;
+        table.ProviderElements = [];
         var actual = DmTableFingerprint.Compute(table);
 
         Assert.Equal(1, DmTableFingerprint.FormatVersion);
@@ -332,6 +378,7 @@ public class DmTableFingerprintTests
                     [new DmOrderedColumn("amount")]
                 ),
             ],
+            ProviderElements = [new DmPostgreSqlPolicy("org", "a = 1"), new DmPostgreSqlRowSecurity()],
         };
     }
 
@@ -448,6 +495,11 @@ public class DmTableFingerprintTests
                 IList List(DmTable table) => (IList)property.GetValue(locate(table))!;
 
                 into.Add(($"{name}[-]", table => List(table).RemoveAt(0)));
+                if (elementType.IsAbstract)
+                {
+                    // Provider elements cannot change: Every_facet_of_a_provider_element_changes_the_fingerprint
+                    continue;
+                }
                 CollectMutations(elementType, table => List(table)[0]!, $"{name}[0]", into, unknown);
             }
             else if (propertyType.Namespace == typeof(DmTable).Namespace && propertyType.IsClass)

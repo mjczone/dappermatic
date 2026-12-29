@@ -52,6 +52,7 @@ If the table exists, reconciliation adds the missing elements in this order:
 5. Default constraints
 6. Indexes
 7. Foreign keys
+8. On PostgreSQL, [policies and permissions](../row-level-security#policies-on-your-models)
 
 You can run reconciliation as often as you like. If nothing has changed, it does nothing.
 
@@ -127,8 +128,12 @@ Reconciliation also reports a column that exists in the database but not in the 
 | Check constraint | Name | The expression |
 | Default constraint | Whether the column has a default | The expression |
 | Foreign key | Name, columns, referenced schema, table and columns, `ON DELETE` and `ON UPDATE` | The difference between `NO ACTION` and `RESTRICT` |
+| PostgreSQL policy | Everything, including the conditions | — |
+| PostgreSQL permissions | The roles in the model | Roles that are not in the model |
 
 Reconciliation does not compare expressions and type names because databases rewrite them. For example, PostgreSQL returns `varchar` as `character varying`, and SQL Server returns the default `0` as `((0))`. A text comparison would report differences that do not exist.
+
+Policies are different: DapperMatic lets PostgreSQL rewrite the condition from your model too, and compares the two results.
 
 Reconciliation compares a length, precision or scale only when both the model and the database specify one.
 
@@ -160,6 +165,8 @@ Reconciliation keeps the column's type, collation, default and comment. For exam
 In a plan, `Alterations` lists these changes. If you do not pass `applySafeAlterations: true`, the plan lists them in `Drift` instead.
 
 A database can refuse a change even when it is safe for your data. For example, PostgreSQL does not let you change the type of a column that a view uses. Reconciliation then reports the change as [blocked](#blocked-elements) and continues with the others. See [Views, triggers, functions and procedures](../migrations#views-triggers-functions-and-procedures).
+
+The same parameter lets reconciliation change a PostgreSQL policy that differs from the model. `ProviderElementChanges` lists these changes, and also the policies that it creates, renames or drops.
 
 ## Renames
 
@@ -306,6 +313,7 @@ var plan = await connection.GetTableReconciliationPlanAsync<User>(DmReconcileEle
 | `DefaultConstraints` | Missing default constraints |
 | `Indexes` | Missing indexes |
 | `ForeignKeyConstraints` | Missing foreign keys |
+| `ProviderElements` | What only one database has, such as missing PostgreSQL policies |
 | `All` | Everything (the default) |
 
 The flags also decide which elements reconciliation renames. They have these exceptions:
@@ -338,7 +346,7 @@ if (fingerprint != storedFingerprint)
 
 Most applications do not need this code, because the [migrator](../migrations) does it for you.
 
-The fingerprint includes the table's names, every column and its settings, every index and constraint, and the names that you declare as dropped. The order of the columns matters, but the order in which you declare indexes and constraints does not. The same model always gives the same fingerprint, on every machine.
+The fingerprint includes the table's names, every column and its settings, every index and constraint, attributes for one database such as policies, and the names that you declare as dropped. The order of the columns matters, but the order in which you declare indexes and constraints does not. The same model always gives the same fingerprint, on every machine.
 
 Note the following:
 
@@ -358,5 +366,7 @@ To find out why a fingerprint changed, compare the output of `DmTableFingerprint
 ### Transactions
 
 To undo all changes after a failure, pass a transaction. This works on PostgreSQL, SQL Server and SQLite. MySQL and MariaDB commit each schema change immediately, so earlier changes remain after a failure.
+
+If the model has PostgreSQL policies or permissions and you do not pass a transaction, reconciliation uses its own. A failure then undoes every change.
 
 On SQLite, most changes rebuild the table. DapperMatic refuses to rebuild a table inside a transaction if foreign keys are on and another table references it. See [SQLite](../providers#sqlite).

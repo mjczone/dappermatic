@@ -156,4 +156,25 @@ public class DmTable
     /// Gets or sets the indexes of the table.
     /// </summary>
     public List<DmIndex> Indexes { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets what the table has on one database only, such as PostgreSQL policies. The other databases ignore it.
+    /// </summary>
+    public List<DmProviderElement> ProviderElements { get; set; } = [];
+
+    /// <summary>
+    /// Returns a table that shares everything with this one except the provider elements, which it does not have.
+    /// </summary>
+    /// <returns>This table when it has none, otherwise a copy.</returns>
+    internal DmTable WithoutProviderElements()
+    {
+        if (ProviderElements.Count == 0)
+        {
+            return this;
+        }
+
+        var copy = (DmTable)MemberwiseClone();
+        copy.ProviderElements = [];
+        return copy;
+    }
 }

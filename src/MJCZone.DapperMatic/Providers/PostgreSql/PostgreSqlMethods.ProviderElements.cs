@@ -1,0 +1,439 @@
+using System.Data;
+using System.Data.Common;
+using MJCZone.DapperMatic.Models;
+
+namespace MJCZone.DapperMatic.Providers.PostgreSql;
+
+public partial class PostgreSqlMethods
+{
+    /// <inheritdoc/>
+    public override Task<DmProviderElementPlan> GetProviderElementPlanAsync(
+        IDbConnection db,
+        DmTable table,
+        string existingTableName,
+        bool applyChanges,
+        bool applyDrops,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        async Task<DmProviderElementPlan> PlanAsync(IDbTransaction? transaction) =>
+            (
+                await PlanElementsAsync(db, table, existingTableName, applyChanges, applyDrops, transaction, cancellationToken)
+                    .ConfigureAwait(false)
+            ).Plan;
+
+        // Comparing a policy needs a temporary table, and with it a transaction, which is rolled back
+        return HasOwnElements(table) ? InTransactionAsync(db, tx, PlanAsync, commit: false) : PlanAsync(tx);
+    }
+
+    /// <inheritdoc/>
+    public override Task<DmProviderElementPlan> ApplyProviderElementsAsync(
+        IDbConnection db,
+        DmTable table,
+        bool applyChanges,
+        bool applyDrops,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        async Task<DmProviderElementPlan> ApplyAsync(IDbTransaction? transaction)
+        {
+            var (plan, statements) = await PlanElementsAsync(
+                    db,
+                    table,
+                    table.TableName,
+                    applyChanges,
+                    applyDrops,
+                    transaction,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            foreach (var sql in statements)
+            {
+                await ExecuteAsync(db, sql, tx: transaction, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            return plan;
+        }
+
+        return HasOwnElements(table) ? InTransactionAsync(db, tx, ApplyAsync) : ApplyAsync(tx);
+    }
+
+    /// <inheritdoc/>
+    public override async Task<IReadOnlyList<DmProviderElementChange>> ReleaseColumnsAsync(
+        IDbConnection db,
+        DmTable table,
+        IReadOnlyCollection<string> columnNames,
+        bool applyDrops,
+        IDbTransaction tx,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        var (sql, parameters) = SqlGetPolicyNamesOnColumns(table.SchemaName, table.TableName, columnNames);
+        var names = await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+
+        if (names.Count == 0)
+        {
+            return [];
+        }
+
+        // Only what the model creates again or drops. Another policy blocks the change.
+        var stored = await GetPoliciesAsync(db, table.SchemaName, table.TableName, null, tx, cancellationToken)
+            .ConfigureAwait(false);
+        var known = table
+            .ProviderElements.OfType<DmPostgreSqlPolicy>()
+            .Select(p =>
+                p.PreviousNames.Prepend(p.Name).Select(n => FindPolicy(stored, n)).FirstOrDefault(found => found is not null)?.Name
+            )
+            .ToList();
+        if (applyDrops)
+        {
+            known.AddRange(
+                table.ProviderElements.OfType<DmPostgreSqlDroppedPolicy>().Select(p => FindPolicy(stored, p.Name)?.Name)
+            );
+        }
+
+        var released = new List<DmProviderElementChange>();
+        foreach (var name in names.Where(known.Contains))
+        {
+            await ExecuteAsync(
+                    db,
+                    SqlDropPolicy(table.SchemaName, table.TableName, name),
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+            released.Add(PolicyChange(name, DmProviderElementChangeType.Dropped));
+        }
+
+        return released;
+    }
+
+    /// <summary>
+    /// Compares the PostgreSQL elements of a model with the database.
+    /// </summary>
+    /// <returns>The plan, and the statements that carry it out.</returns>
+    private async Task<(DmProviderElementPlan Plan, List<string> Statements)> PlanElementsAsync(
+        IDbConnection db,
+        DmTable table,
+        string existingTableName,
+        bool applyChanges,
+        bool applyDrops,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var schema = table.SchemaName;
+        var own = table.ProviderElements.Where(e => e.ProviderType == ProviderType).ToList();
+        var policies = own.OfType<DmPostgreSqlPolicy>().ToList();
+        var dropped = own.OfType<DmPostgreSqlDroppedPolicy>().Select(p => p.Name).ToList();
+        CheckElements(table, own, policies, dropped);
+
+        var changes = new List<DmProviderElementChange>();
+        var statements = new List<string>();
+        var drift = new List<DmSchemaDrift>();
+        var stored = await GetPoliciesAsync(db, schema, existingTableName, null, tx, cancellationToken).ConfigureAwait(false);
+
+        var rowSecurity = own.OfType<DmPostgreSqlRowSecurity>().ToList();
+        if (policies.Count > 0 || rowSecurity.Count > 0)
+        {
+            var (isEnabled, isForced) = await GetRowSecurityAsync(db, schema, existingTableName, tx, cancellationToken)
+                .ConfigureAwait(false);
+            if (!isEnabled)
+            {
+                changes.Add(RowSecurityChange("enabled"));
+                statements.Add(SqlSetRowSecurity(schema, existingTableName, isEnabled: true));
+            }
+
+            var force = rowSecurity.Exists(r => r.IsForced);
+            if (force && !isForced)
+            {
+                changes.Add(RowSecurityChange("forced"));
+                statements.Add(SqlForceRowSecurity(schema, existingTableName, isForced: true));
+            }
+            else if (isForced && !force)
+            {
+                drift.Add(
+                    Drift("forced", "not forced", "forced", "Row-level security also applies to the owner, which the model does not say.")
+                );
+            }
+        }
+
+        // Pair each declared policy with the stored one, which a declared rename can have under an earlier name
+        var pairs = new List<(DmPostgreSqlPolicy Declared, DmPostgreSqlPolicy Stored)>();
+        foreach (var policy in policies)
+        {
+            var match = FindPolicy(stored, policy.Name);
+            if (match is null)
+            {
+                match = policy.PreviousNames.Select(p => FindPolicy(stored, p)).FirstOrDefault(p => p is not null);
+                if (match is not null)
+                {
+                    changes.Add(PolicyChange(policy.Name, DmProviderElementChangeType.Renamed, $"was '{match.Name}'"));
+                    statements.Add(SqlRenamePolicy(schema, existingTableName, match.Name, policy.Name));
+                }
+            }
+
+            if (match is null)
+            {
+                changes.Add(PolicyChange(policy.Name, DmProviderElementChangeType.Created));
+                statements.Add(SqlCreatePolicy(schema, existingTableName, policy));
+                continue;
+            }
+
+            stored.Remove(match);
+            pairs.Add((policy, match));
+        }
+
+        var differences = await ComparePoliciesAsync(db, table, existingTableName, pairs, tx, cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var (policy, match) in pairs)
+        {
+            if (!differences.TryGetValue(policy.Name, out var difference))
+            {
+                continue;
+            }
+
+            if (!applyChanges)
+            {
+                drift.Add(
+                    Drift(policy.Name, Describe(schema, policy), Describe(match), $"Policy '{policy.Name}' differs: {difference}.")
+                );
+                continue;
+            }
+
+            var currentName = IsNameOf(match.Name, policy.Name) ? match.Name : NormalizeName(policy.Name);
+            changes.Add(PolicyChange(policy.Name, DmProviderElementChangeType.Changed, difference));
+            statements.AddRange(GetPolicyChangeStatements(schema, existingTableName, match, currentName, policy));
+        }
+
+        foreach (var policy in stored)
+        {
+            if (!dropped.Exists(d => IsNameOf(policy.Name, d)))
+            {
+                drift.Add(Drift(policy.Name, "absent", Describe(policy), $"Policy '{policy.Name}' is not in the model."));
+            }
+            else if (applyDrops)
+            {
+                changes.Add(PolicyChange(policy.Name, DmProviderElementChangeType.Dropped));
+                statements.Add(SqlDropPolicy(schema, existingTableName, policy.Name));
+            }
+            else
+            {
+                drift.Add(
+                    Drift(policy.Name, "absent", Describe(policy), $"Policy '{policy.Name}' is declared as dropped but still exists.")
+                );
+            }
+        }
+
+        foreach (var group in own.OfType<DmPostgreSqlGrant>().GroupBy(g => IsPublicRole(g.Role) ? "PUBLIC" : g.Role))
+        {
+            var grant = new DmPostgreSqlGrant(
+                group.Key,
+                group.Aggregate(DmPostgreSqlTablePrivileges.None, (all, g) => all | g.Privileges)
+            );
+            var (grants, missing, extra) = await GetGrantStatementsAsync(
+                    db,
+                    schema,
+                    existingTableName,
+                    grant,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (grants.Count > 0)
+            {
+                changes.Add(
+                    new DmProviderElementChange(
+                        ProviderType,
+                        grant.Kind,
+                        grant.Role,
+                        DmProviderElementChangeType.Created,
+                        string.Join(", ", missing)
+                    )
+                );
+                statements.AddRange(grants);
+            }
+
+            if (extra.Count > 0)
+            {
+                drift.Add(
+                    Drift(
+                        grant.Role,
+                        string.Join(", ", GetPrivilegeNames(grant.Privileges)),
+                        string.Join(", ", extra),
+                        $"Role '{grant.Role}' also has {string.Join(", ", extra)}, which the model does not grant."
+                    )
+                );
+            }
+        }
+
+        var plan = new DmProviderElementPlan
+        {
+            Changes = changes,
+            Drift = drift,
+            Ignored = [.. table.ProviderElements.Except(own)],
+        };
+        return (plan, statements);
+    }
+
+    /// <summary>
+    /// Compares declared policies with the stored ones. PostgreSQL rewrites conditions, so the text is not comparable: it is
+    /// given the declared policies too, on an empty temporary table, and the two rewritten texts are compared.
+    /// </summary>
+    /// <returns>What differs, by the declared name of the policy. Equal policies are left out.</returns>
+    private async Task<Dictionary<string, string>> ComparePoliciesAsync(
+        IDbConnection db,
+        DmTable table,
+        string existingTableName,
+        List<(DmPostgreSqlPolicy Declared, DmPostgreSqlPolicy Stored)> pairs,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var differences = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (pairs.Count == 0)
+        {
+            return differences;
+        }
+
+        const string savepoint = "dm_compare_policies";
+        await ExecuteAsync(db, $"SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+        foreach (var (declared, stored) in pairs)
+        {
+            try
+            {
+                await ExecuteAsync(
+                        db,
+                        SqlCreatePolicyComparisonTable(table.SchemaName, existingTableName, table.TableName),
+                        tx: tx,
+                        cancellationToken: cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                await ExecuteAsync(
+                        db,
+                        SqlCreatePolicyForComparison(table.SchemaName, table.TableName, declared),
+                        tx: tx,
+                        cancellationToken: cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                var (sql, parameters) = SqlComparePolicy(
+                    table.SchemaName,
+                    existingTableName,
+                    stored.Name,
+                    table.TableName,
+                    declared.Name
+                );
+                var same = (
+                    await QueryAsync<(bool command, bool kind, bool roles, bool condition, bool check)>(
+                            db,
+                            sql,
+                            parameters,
+                            tx: tx,
+                            cancellationToken: cancellationToken
+                        )
+                        .ConfigureAwait(false)
+                ).Single();
+                List<string> different =
+                [
+                    .. same.command ? Array.Empty<string>() : ["command"],
+                    .. same.kind ? Array.Empty<string>() : ["restrictive or not"],
+                    .. same.roles ? Array.Empty<string>() : ["roles"],
+                    .. same.condition ? Array.Empty<string>() : ["USING"],
+                    .. same.check ? Array.Empty<string>() : ["WITH CHECK"],
+                ];
+                if (different.Count > 0)
+                {
+                    differences[declared.Name] = string.Join(", ", different);
+                }
+            }
+            catch (DbException ex) when (!DmDatabaseErrors.IsDeadlock(ex))
+            {
+                // A column that is not there yet, a role that does not exist, or no permission to create temporary tables.
+                // Applying the policy anyway is always correct, and gives the error if there is one.
+                differences[declared.Name] = $"could not be compared: {ex.Message}";
+            }
+
+            await ExecuteAsync(db, $"ROLLBACK TO SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        await ExecuteAsync(db, $"RELEASE SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        return differences;
+    }
+
+    /// <summary>
+    /// Refuses elements that contradict each other.
+    /// </summary>
+    private void CheckElements(
+        DmTable table,
+        List<DmProviderElement> own,
+        List<DmPostgreSqlPolicy> policies,
+        List<string> dropped
+    )
+    {
+        InvalidOperationException Refuse(string reason) => new($"The model for table '{table.TableName}' {reason}.");
+
+        if (
+            own.Find(e =>
+                e is not DmPostgreSqlPolicy
+                    and not DmPostgreSqlDroppedPolicy
+                    and not DmPostgreSqlRowSecurity
+                    and not DmPostgreSqlGrant
+            )
+            is { } unknown
+        )
+        {
+            throw new NotSupportedException($"Table '{table.TableName}' has {unknown}, which the PostgreSQL provider does not know.");
+        }
+
+        var names = policies.ConvertAll(p => NormalizeName(p.Name));
+        if (names.GroupBy(n => n).FirstOrDefault(g => g.Count() > 1) is { } twice)
+        {
+            throw Refuse($"declares the policy '{twice.Key}' more than once");
+        }
+
+        var previous = policies.SelectMany(p => p.PreviousNames).Select(NormalizeName).ToList();
+        if (previous.Find(names.Contains) is { } both)
+        {
+            throw Refuse($"has the policy '{both}', and also declares it as a previous name");
+        }
+
+        if (dropped.Find(d => names.Concat(previous).Contains(NormalizeName(d))) is { } contradiction)
+        {
+            throw Refuse($"declares the policy '{contradiction}' as dropped, but still has it or renames it");
+        }
+    }
+
+    private bool IsNameOf(string storedName, string declaredName) =>
+        storedName.Equals(declaredName, StringComparison.OrdinalIgnoreCase) || storedName == NormalizeName(declaredName);
+
+    private string Describe(string? schemaName, DmPostgreSqlPolicy policy) =>
+        DescribeHeader(policy) + SqlPolicyBody(schemaName, policy);
+
+    private static string Describe(DmPostgreSqlPolicy stored)
+    {
+        var roles = stored.Roles.Count == 0 ? "PUBLIC" : string.Join(", ", stored.Roles.Select(QuoteRole));
+        return $"{DescribeHeader(stored)} TO {roles}"
+            + (stored.Using is null ? string.Empty : $" USING ({stored.Using})")
+            + (stored.WithCheck is null ? string.Empty : $" WITH CHECK ({stored.WithCheck})");
+    }
+
+    private static string DescribeHeader(DmPostgreSqlPolicy policy) =>
+        (policy.IsRestrictive ? "RESTRICTIVE " : string.Empty) + $"FOR {policy.Command.ToString().ToUpperInvariant()}";
+
+    private static DmSchemaDrift Drift(string name, string expected, string actual, string description) =>
+        new(DmSchemaElementType.ProviderElement, name, expected, actual, description);
+
+    private DmProviderElementChange PolicyChange(string name, DmProviderElementChangeType type, string? description = null) =>
+        new(ProviderType, "policy", name, type, description);
+
+    private DmProviderElementChange RowSecurityChange(string name) =>
+        new(ProviderType, "row-level security", name, DmProviderElementChangeType.Created);
+}

@@ -27,6 +27,7 @@ public static partial class DbConnectionExtensions
     /// <param name="drift">Drift already found, added to.</param>
     /// <param name="blocked">Blocked elements already found, added to.</param>
     /// <param name="doNotAdd">Elements never to plan as missing, because they exist under a previous name that was not renamed.</param>
+    /// <param name="elementPlan">What was found about the provider elements.</param>
     /// <returns>The reconciliation plan.</returns>
     /// <remarks>
     /// Drift is reported for every kind of element whatever the filter, which only decides what is planned.
@@ -46,7 +47,8 @@ public static partial class DbConnectionExtensions
         List<DmSchemaDrop> drops,
         List<DmSchemaDrift> drift,
         List<DmSchemaAddition> blocked,
-        HashSet<(DmSchemaElementType, string)> doNotAdd
+        HashSet<(DmSchemaElementType, string)> doNotAdd,
+        DmProviderElementPlan elementPlan
     )
     {
         List<DmSchemaAddition> BlockedIfIncluded(DmReconcileElements kind) => elements.HasFlag(kind) ? blocked : [];
@@ -151,6 +153,8 @@ public static partial class DbConnectionExtensions
             Alterations = alterations,
             Renames = renames,
             Drops = drops,
+            ProviderElementChanges = elements.HasFlag(DmReconcileElements.ProviderElements) ? elementPlan.Changes : [],
+            IgnoredProviderElements = elementPlan.Ignored,
             Drift = drift,
             Blocked = blocked,
         };
@@ -396,7 +400,10 @@ public static partial class DbConnectionExtensions
             );
         }
 
-        return new DmColumnAlteration(expected.ColumnName, sqlType, isNullable, changes);
+        return new DmColumnAlteration(expected.ColumnName, sqlType, isNullable, changes)
+        {
+            ChangesType = newLength is not null || newNumeric is not null,
+        };
     }
 
     /// <summary>
