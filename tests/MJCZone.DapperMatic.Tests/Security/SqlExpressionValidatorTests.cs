@@ -206,6 +206,34 @@ public class SqlExpressionValidatorTests
     }
 
     [Theory]
+    [InlineData("status IN ('new', 'update', 'delete')")]
+    [InlineData("name <> 'a; drop'")]
+    [InlineData("[state] <> 'it''s an update'")]
+    [InlineData("\"state\" <> 'delete' AND `state` <> 'create [x]'")]
+    [InlineData("TRIM(BOTH FROM name) = name")]
+    [InlineData("EXTRACT(year FROM created) > 2000")]
+    public void Should_validate_check_expression_harmless_words_does_not_throw(string expression)
+    {
+        Assert.Null(Record.Exception(() => SqlExpressionValidator.ValidateCheckExpression(expression)));
+        Assert.Null(Record.Exception(() => SqlExpressionValidator.ValidateDefaultExpression(expression)));
+    }
+
+    [Theory]
+    [InlineData("name <> '\\'' OR 1=1; DROP TABLE users; '")]
+    [InlineData("name <> 'a' OR EXISTS (SELECT 1 FROM users)")]
+    [InlineData("name <> 'a'; DELETE FROM users WHERE name <> 'b'")]
+    [InlineData("name <> 'a''; DROP TABLE users")]
+    [InlineData("x[\"] ' \" ; DROP TABLE users; x[\"] ' \"")]
+    [InlineData("`'` <> 1; DROP TABLE users; `'`")]
+    [InlineData("[a'] <> 1; DROP TABLE users; [b']")]
+    [InlineData("name <> \"'\"; DROP TABLE users; SELECT \"'\"")]
+    public void Should_validate_check_expression_words_outside_literals_does_throw(string expression)
+    {
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateCheckExpression(expression));
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateDefaultExpression(expression));
+    }
+
+    [Theory]
     [InlineData("'; DROP TABLE users; --")]
     [InlineData("1=1; EXEC xp_cmdshell 'format c:'")]
     [InlineData("1 OR (SELECT COUNT(*) FROM sys.tables) > 0")]

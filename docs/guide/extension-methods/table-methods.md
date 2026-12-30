@@ -307,22 +307,49 @@ A few things look different from the model that you wrote, or are missing:
 
 #### Copying a table to another kind of database
 
-The two databases can be of different kinds. For example, you can read a table from SQL Server and create it on SQLite. The columns, types, keys, unique constraints and indexes come along.
-
-Defaults, check constraints and generated columns contain SQL, and DapperMatic does not translate SQL. For example, `getdate()` exists only on SQL Server. If the target database refuses such an expression, replace it or remove it before you create the table:
+The two databases can be of different kinds. `TranslateTo` translates a table for the other one: its types, and the SQL in its defaults, check constraints, generated columns and indexes.
 
 ```csharp
 DmTable table = (await sqlServer.GetTableAsync("app", "projects"))!;
-table.CheckConstraints.Clear();
-table.DefaultConstraints.Clear();
-foreach (var column in table.Columns)
+DmTableTranslation copy = table.TranslateTo(DbProviderType.PostgreSql);
+
+foreach (DmUntranslatedPart part in copy.NotTranslated)
 {
-    column.CheckExpression = null;
-    column.DefaultExpression = null;
+    Console.WriteLine(part);
 }
 
-await sqlite.CreateTableIfNotExistsAsync(table);
+await postgreSql.CreateTableIfNotExistsAsync(copy.Table);
 ```
+
+For example, `(getdate())` becomes `(CURRENT_TIMESTAMP)`, and `([status]='b' OR [status]='a')` becomes `"status" IN ('b', 'a')`. The original table does not change. `TranslateTo` needs no connection, and it does not copy rows, views, triggers or functions.
+
+DapperMatic does not guess. It leaves out what it does not know for certain, and lists it in `NotTranslated`:
+
+| Property | Description |
+|----------|-------------|
+| `ElementType` | What the part is, such as `CheckConstraint` or `Index`. |
+| `Name` | Its name. For a default, the name of the column. |
+| `Sql` | The original SQL, so that you can write the part yourself. |
+| `Reason` | Why DapperMatic did not translate it. |
+| `IsLeftOut` | `true` if the new table does not have the part. `false` if it has the part in another form. |
+
+These are translated:
+
+- Comparisons, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `IS NULL`, `LIKE`, `CASE`, and calculations.
+- The current date and time, a new GUID, and values of any common type.
+- Functions such as the length of a text, `UPPER`, `LOWER`, `TRIM`, `SUBSTRING`, `REPLACE`, `COALESCE`, `NULLIF`, `ABS`, `ROUND`, `FLOOR`, `CEILING`, and the year, month and day of a date.
+- Joined texts, and casts that do the same in every database.
+
+These are left out: your own functions, regular expressions, `COLLATE`, `LIKE` with `ESCAPE`, and what only one database has, such as policies and [indexes for one database](../data-annotations#indexes-for-one-database).
+
+If you wrote the model yourself, its columns do not tell which database its SQL is for. Pass that database too: `table.TranslateTo(DbProviderType.Sqlite, source: DbProviderType.SqlServer)`.
+
+Some differences between databases remain:
+
+- By default, SQL Server and MySQL compare texts without regard to case. PostgreSQL and SQLite do not. `UPPER` and `LOWER` change only the letters A to Z on SQLite.
+- SQL Server does not count spaces at the end of a text in its length.
+- MySQL before 8.0.13 accepts only fixed values and the current time as defaults. It refuses a table with another default, such as a new GUID.
+- On PostgreSQL and SQLite, two tables cannot have an index with the same name. On SQL Server and MySQL they can, so you sometimes have to rename one.
 
 #### Saving a table as JSON
 

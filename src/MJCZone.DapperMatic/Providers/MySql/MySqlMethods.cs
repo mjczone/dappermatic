@@ -46,20 +46,6 @@ public partial class MySqlMethods : DatabaseMethodsBase<MySqlProviderTypeMap>, I
     }
 
     /// <inheritdoc/>
-    public override Task<bool> SupportsIndexConditionsAsync(
-        IDbConnection db,
-        IDbTransaction? tx = null,
-        CancellationToken cancellationToken = default
-    ) => Task.FromResult(false);
-
-    /// <inheritdoc/>
-    public override Task<bool> SupportsIncludedColumnsAsync(
-        IDbConnection db,
-        IDbTransaction? tx = null,
-        CancellationToken cancellationToken = default
-    ) => Task.FromResult(false);
-
-    /// <inheritdoc/>
     public override async Task<bool> SupportsIndexExpressionsAsync(
         IDbConnection db,
         IDbTransaction? tx = null,

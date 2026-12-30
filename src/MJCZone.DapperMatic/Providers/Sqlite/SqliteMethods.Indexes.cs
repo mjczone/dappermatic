@@ -6,13 +6,6 @@ namespace MJCZone.DapperMatic.Providers.Sqlite;
 public partial class SqliteMethods
 {
     /// <inheritdoc/>
-    public override Task<bool> SupportsIncludedColumnsAsync(
-        IDbConnection db,
-        IDbTransaction? tx = null,
-        CancellationToken cancellationToken = default
-    ) => Task.FromResult(false);
-
-    /// <inheritdoc/>
     public override Task<(DmIndex? Index, string? Note)> GetSupportedIndexAsync(
         IDbConnection db,
         DmIndex index,

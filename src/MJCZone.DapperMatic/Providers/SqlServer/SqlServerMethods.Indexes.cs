@@ -7,13 +7,6 @@ namespace MJCZone.DapperMatic.Providers.SqlServer;
 public partial class SqlServerMethods
 {
     /// <inheritdoc/>
-    public override Task<bool> SupportsIndexExpressionsAsync(
-        IDbConnection db,
-        IDbTransaction? tx = null,
-        CancellationToken cancellationToken = default
-    ) => Task.FromResult(false);
-
-    /// <inheritdoc/>
     public override async Task<(DmIndex? Index, string? Note)> GetSupportedIndexAsync(
         IDbConnection db,
         DmIndex index,

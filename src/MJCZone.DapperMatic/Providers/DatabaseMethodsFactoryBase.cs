@@ -48,6 +48,12 @@ public abstract class DatabaseMethodsFactoryBase : IDatabaseMethodsFactory
     public virtual DmDatabaseErrorKind? ClassifyError(DbException error) => null;
 
     /// <summary>
+    /// Gets the database methods for work that needs no connection.
+    /// </summary>
+    /// <returns>The database methods.</returns>
+    internal IDatabaseMethods GetMethods() => _methodsCache.GetOrAdd(typeof(IDbConnection), _ => CreateMethodsCore());
+
+    /// <summary>
     /// Creates the core database methods.
     /// </summary>
     /// <returns>The created database methods.</returns>

@@ -77,6 +77,19 @@ public static class DatabaseMethodsProvider
     }
 
     /// <summary>
+    /// Gets the methods of DapperMatic itself for a kind of database, for work that needs no connection.
+    /// </summary>
+    /// <param name="providerType">The kind of database.</param>
+    /// <returns>The methods.</returns>
+    internal static Base.DatabaseMethodsBase GetBuiltInMethods(DbProviderType providerType) =>
+        BuiltInFactories
+            .OfType<DatabaseMethodsFactoryBase>()
+            .Select(factory => factory.GetMethods())
+            .OfType<Base.DatabaseMethodsBase>()
+            .FirstOrDefault(methods => methods.ProviderType == providerType)
+        ?? throw new NotSupportedException($"DapperMatic has no methods for {providerType}.");
+
+    /// <summary>
     /// Classifies an error with the provider whose driver threw it.
     /// </summary>
     /// <param name="error">The error.</param>

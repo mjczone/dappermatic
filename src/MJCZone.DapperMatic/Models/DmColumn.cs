@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 
 namespace MJCZone.DapperMatic.Models;
 
@@ -225,6 +226,7 @@ public class DmColumn
     /// <remarks>
     /// The provider data type should include the length, precision, and scale if applicable.
     /// </remarks>
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<DbProviderType, string> ProviderDataTypes => _providerDataTypes;
 
     /// <summary>

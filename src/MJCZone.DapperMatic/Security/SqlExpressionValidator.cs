@@ -49,6 +49,9 @@ internal static partial class SqlExpressionValidator
     /// <summary>
     /// Additional dangerous patterns for DDL context (more restrictive).
     /// </summary>
+    /// <remarks>
+    /// FROM is not one of them: it reads no table without SELECT, and PostgreSQL stores TRIM(name) as TRIM(BOTH FROM name).
+    /// </remarks>
     private static readonly string[] DdlDangerousPatterns =
     [
         ";",
@@ -58,7 +61,6 @@ internal static partial class SqlExpressionValidator
         "SELECT",
         "UNION",
         "JOIN",
-        "FROM",
         "WHERE",
         "INTO",
     ];
@@ -153,6 +155,7 @@ internal static partial class SqlExpressionValidator
     public static void ValidateCheckExpression(string checkExpression, string parameterName = "checkExpression")
     {
         ValidateBasicExpression(checkExpression, parameterName);
+        checkExpression = WithoutLiterals(checkExpression);
         ValidateAgainstPatterns(
             checkExpression,
             DangerousPatterns.Concat(DdlDangerousPatterns).ToArray(),
@@ -178,6 +181,7 @@ internal static partial class SqlExpressionValidator
     public static void ValidateDefaultExpression(string defaultExpression, string parameterName = "defaultExpression")
     {
         ValidateBasicExpression(defaultExpression, parameterName);
+        defaultExpression = WithoutLiterals(defaultExpression);
         ValidateAgainstPatterns(
             defaultExpression,
             DangerousPatterns.Concat(DdlDangerousPatterns).ToArray(),
@@ -351,6 +355,25 @@ internal static partial class SqlExpressionValidator
     }
 
     /// <summary>
+    /// Empties the literals of an expression, because no word in them can do anything.
+    /// </summary>
+    /// <param name="expression">The expression.</param>
+    /// <returns>The expression, unchanged when a database could disagree about where a literal ends.</returns>
+    private static string WithoutLiterals(string expression)
+    {
+        // Each database has its own quotes for names, so a quote in a name can start a literal in one of them
+        var isClear =
+            !expression.Contains('\\', StringComparison.Ordinal)
+            && LiteralOrNameRegex()
+                .Matches(expression)
+                .All(m => m.Value[0] == '\'' || m.Value.AsSpan(1, m.Length - 2).IndexOfAny("'\"`[]") < 0)
+            && !LiteralOrNameRegex().Replace(expression, string.Empty).AsSpan().ContainsAny("'\"`[]");
+        return isClear
+            ? LiteralOrNameRegex().Replace(expression, m => m.Value[0] == '\'' ? "''" : m.Value)
+            : expression;
+    }
+
+    /// <summary>
     /// Removes SQL comments from an expression to prevent comment-based injection.
     /// </summary>
     /// <param name="expression">The expression to clean.</param>
@@ -372,6 +395,9 @@ internal static partial class SqlExpressionValidator
     // A literal with escapes (E'...'), an ordinary literal, or a quoted name
     [GeneratedRegex(@"(?<!\w)[eE]'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|""(?:[^""]|"""")*""", RegexOptions.Singleline)]
     private static partial Regex QuotedTextRegex();
+
+    [GeneratedRegex(@"'(?:[^']|'')*'|""[^""]*""|`[^`]*`|\[[^\]]*\]", RegexOptions.Singleline)]
+    private static partial Regex LiteralOrNameRegex();
 
     [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
     private static partial Regex MultiLineCommentsRegex();

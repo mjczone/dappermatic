@@ -128,7 +128,7 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
         IDbConnection db,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    ) => Task.FromResult(true);
+    ) => Task.FromResult(HasIndexConditions);
 
     /// <summary>
     /// Determines whether the database supports an expression as a key of an index, such as <c>lower(email)</c>.
@@ -141,7 +141,7 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
         IDbConnection db,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    ) => Task.FromResult(true);
+    ) => Task.FromResult(HasIndexExpressions);
 
     /// <summary>
     /// Determines whether the database supports included columns, which an index stores besides its keys.
@@ -154,7 +154,7 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
         IDbConnection db,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    ) => Task.FromResult(true);
+    ) => Task.FromResult(HasIncludedColumns);
 
     /// <summary>
     /// Determines whether the database supports descending keys in an index. A server without them accepts <c>DESC</c> and ignores it.
