@@ -124,6 +124,7 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
                     [.. CopyKeys(c.Columns)]
                 )
                 {
+                    HasOneNull = c.HasOneNull,
                     PreviousNames = [.. c.PreviousNames],
                 }),
             ],
@@ -215,6 +216,19 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
         column.ProviderDataTypes.Remove(source.ProviderType);
         if (column.Length >= UnlimitedLength || (column.DotnetType == typeof(string) && column.Length > target.MaxTextLength))
         {
+            if (column.Length < UnlimitedLength)
+            {
+                _notTranslated.Add(
+                    new DmUntranslatedPart(
+                        DmSchemaElementType.Column,
+                        column.ColumnName,
+                        $"a length of {column.Length}",
+                        $"{target.ProviderType} has no text with a limit that long, so the translated column has no limit",
+                        isLeftOut: false
+                    )
+                );
+            }
+
             column.Length = -1;
         }
 
@@ -508,12 +522,13 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
             if (CanHaveKey(copy, Type, unique.ConstraintName, unique.Columns))
             {
                 var nullable = FindNullable(copy, unique.Columns);
-                if (nullable.Count == 0 || source.HasOneNullInUnique == target.HasOneNullInUnique)
+                var hasOneNull = source.HasOneNullInUnique || unique.HasOneNull;
+                if (nullable.Count == 0 || hasOneNull == target.HasOneNullInUnique)
                 {
                     return false;
                 }
 
-                if (source.HasOneNullInUnique)
+                if (hasOneNull)
                 {
                     NoteNulls(Type, unique.ConstraintName, nullable, $"{target.ProviderType} allows several rows with NULL");
                     return false;
@@ -557,7 +572,17 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
                 )
             )
             {
-                return false;
+                if (!ReferencesUniqueIndex(copy, foreignKey))
+                {
+                    return false;
+                }
+
+                LeaveOut(
+                    DmSchemaElementType.ForeignKeyConstraint,
+                    foreignKey.ConstraintName,
+                    $"REFERENCES {foreignKey.ReferencedTableName} ({string.Join(", ", foreignKey.ReferencedColumns.Select(c => c.ColumnName))})",
+                    $"the unique constraint that it references is an index without the rows with NULL in {target.ProviderType}"
+                );
             }
 
             if (foreignKey.SourceColumns.Count == 1 && Find(foreignKey.SourceColumns[0].ColumnName) is { } column)
@@ -575,6 +600,19 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
             column.OnUpdate = column.OnUpdate is { } onUpdate ? target.GetSupportedAction(onUpdate) : null;
         }
     }
+
+    /// <summary>
+    /// Determines whether a foreign key references a unique constraint of its own table that became an index.
+    /// </summary>
+    private bool ReferencesUniqueIndex(DmTable copy, DmForeignKeyConstraint foreignKey) =>
+        foreignKey.ReferencedSchemaName is null
+        && IsSame(foreignKey.ReferencedTableName, copy.TableName)
+        && _uniqueIndexes.Exists(index =>
+            index.Columns.Count == foreignKey.ReferencedColumns.Count
+            && index.Columns.TrueForAll(c =>
+                foreignKey.ReferencedColumns.Exists(r => IsSame(r.ColumnName, c.ColumnName))
+            )
+        );
 
     private string? TranslateComment(DmSchemaElementType elementType, string name, string? comment)
     {
@@ -748,7 +786,7 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
                 : [];
         if (source.HasOneNullInUnique)
         {
-            var words = condition?.Replace("[", string.Empty, StringComparison.Ordinal).Replace("]", string.Empty, StringComparison.Ordinal);
+            var words = condition is null ? null : SqlExpressionText.WithoutNameQuotes(condition);
             nullable.RemoveAll(c =>
                 words?.Contains($"{c.ColumnName} IS NOT NULL", StringComparison.OrdinalIgnoreCase) == true
             );

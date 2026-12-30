@@ -1123,7 +1123,7 @@ public static partial class DbConnectionExtensions
     /// <param name="columnName">The column name.</param>
     /// <param name="generatedExpression">The new expression.</param>
     /// <param name="isStored">Whether to store the values. When false, the column stays as it is: stored or not.</param>
-    /// <param name="isNullable">Whether the column can be NULL. Null, the default, keeps it as it is.</param>
+    /// <param name="isNullable">Whether the column can be NULL. Null, the default, keeps it as it is. It is used only when the database has to drop the column and add it again.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column exists and now has the expression, otherwise false.</returns>
@@ -1167,7 +1167,7 @@ public static partial class DbConnectionExtensions
     /// <param name="columnName">The column name.</param>
     /// <param name="generatedExpression">The new expression.</param>
     /// <param name="isStored">Whether to store the values. When false, the column stays as it is: stored or not.</param>
-    /// <param name="isNullable">Whether the column can be NULL. Null, the default, keeps it as it is.</param>
+    /// <param name="isNullable">Whether the column can be NULL. Null, the default, keeps it as it is. It is used only when the database has to drop the column and add it again.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column exists and now has the expression, otherwise false.</returns>
@@ -1197,7 +1197,7 @@ public static partial class DbConnectionExtensions
     /// <param name="columnName">The column name.</param>
     /// <param name="generatedExpression">The new expression.</param>
     /// <param name="isStored">Whether to store the values. When false, the column stays as it is: stored or not.</param>
-    /// <param name="isNullable">Whether the column can be NULL. Null, the default, keeps it as it is.</param>
+    /// <param name="isNullable">Whether the column can be NULL. Null, the default, keeps it as it is. It is used only when the database has to drop the column and add it again.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column exists and now has the expression, otherwise false.</returns>

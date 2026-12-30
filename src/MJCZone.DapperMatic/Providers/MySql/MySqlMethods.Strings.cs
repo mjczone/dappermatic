@@ -121,13 +121,40 @@ public partial class MySqlMethods
         }
 
         // A primary key of one column brings AUTO_INCREMENT along
-        var clause = columnDefinition.Contains("AUTO_INCREMENT", StringComparison.OrdinalIgnoreCase)
+        var clause = MaskQuotedAndParenthesised(columnDefinition).Contains("AUTO_INCREMENT", StringComparison.OrdinalIgnoreCase)
             ? string.Empty
             : " AUTO_INCREMENT";
         var start = column.AutoIncrementStart is { } first
             ? FormattableString.Invariant($", AUTO_INCREMENT = {first}")
             : string.Empty;
         return $"{sql}{clause}, ADD {key}{start}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement that drops a column with the keys and indexes that use it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The name of the column.</param>
+    /// <param name="indexNames">The names of the indexes and unique constraints.</param>
+    /// <param name="hasPrimaryKey">Whether the primary key has the column.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlDropColumnWithKeys(
+        string? schemaName,
+        string tableName,
+        string columnName,
+        IEnumerable<string> indexNames,
+        bool hasPrimaryKey
+    )
+    {
+        List<string> changes = [.. indexNames.Select(name => $"DROP INDEX {QuoteStoredName(name)}")];
+        if (hasPrimaryKey)
+        {
+            changes.Add("DROP PRIMARY KEY");
+        }
+
+        changes.Add($"DROP COLUMN {QuoteStoredName(columnName)}");
+        return SqlAlterTable(schemaName, tableName, changes);
     }
 
     /// <summary>

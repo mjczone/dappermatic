@@ -123,9 +123,14 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
     }
 
     /// <inheritdoc/>
-    /// <remarks>The indexes that use the column are dropped with it.</remarks>
+    /// <remarks>
+    /// The indexes that use the column are dropped with it. A generated column is also dropped to change its expression, and
+    /// nobody has looked for the foreign keys of other tables then.
+    /// </remarks>
     public override string? ForColumnDrop(string columnName, IReadOnlyCollection<string>? changedFirst = null) =>
-        Reason(
+        _generated.Contains(columnName) && _referenced.Contains(columnName)
+            ? "SQL Server does not allow it for a column that a foreign key references"
+        : Reason(
             "column",
             [
                 .. _dependentsByColumn[columnName]

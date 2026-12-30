@@ -144,7 +144,8 @@ public partial class PostgreSqlMethods
                                 when r.confupdtype = 'n' then 'SET NULL'
                                 when r.confupdtype = 'd' then 'SET DEFAULT'
                                 else null
-                            end as update_rule
+                            end as update_rule,
+                            r.contype = 'u' and pg_catalog.pg_get_constraintdef(r.oid) like 'UNIQUE NULLS NOT DISTINCT %' as has_one_null
                         from pg_catalog.pg_constraint r
                             join pg_catalog.pg_namespace AS schemas ON r.connamespace = schemas.oid
                             join pg_class as tables on r.conrelid = tables.oid
@@ -175,7 +176,8 @@ public partial class PostgreSqlMethods
             string? column_ordinals_csv,
             string referenced_column_ordinals_csv,
             string delete_rule,
-            string update_rule
+            string update_rule,
+            bool has_one_null
         )>(db, constraintsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var referencedTableNames = constraintResults
@@ -347,7 +349,10 @@ public partial class PostgreSqlMethods
                             );
                         })
                         .ToArray();
-                    return new DmUniqueConstraint(row.schema_name, row.table_name, row.constraint_name, columns);
+                    return new DmUniqueConstraint(row.schema_name, row.table_name, row.constraint_name, columns)
+                    {
+                        HasOneNull = row.has_one_null,
+                    };
                 })
                 .ToArray();
 

@@ -569,4 +569,31 @@ public class TableTranslationTests
         Assert.Equal("a", copy.Columns.Single().ColumnName);
         Assert.Empty(copy.ProviderElements);
     }
+
+    [Fact]
+    public void A_foreign_key_to_a_unique_index_is_left_out()
+    {
+        var table = new DmTable(
+            null,
+            "t",
+            [
+                new DmColumn("code", typeof(int), isNullable: true),
+                new DmColumn("parent", typeof(int), isNullable: true),
+            ],
+            uniqueConstraints: [new DmUniqueConstraint("uq", [new("code")])],
+            foreignKeyConstraints: [new DmForeignKeyConstraint("fk", [new("parent")], "t", [new("code")])]
+        );
+        var translation = table.TranslateTo(DbProviderType.SqlServer, DbProviderType.PostgreSql);
+        Assert.Empty(translation.Table.ForeignKeyConstraints);
+        Assert.Equal("fk", Assert.Single(translation.NotTranslated, p => p.IsLeftOut).Name);
+        Assert.Single(table.TranslateTo(DbProviderType.Sqlite, DbProviderType.PostgreSql).Table.ForeignKeyConstraints);
+    }
+
+    [Fact]
+    public void A_limit_that_a_database_does_not_have_is_listed()
+    {
+        var table = new DmTable(null, "t", [new DmColumn("s", typeof(string), length: 20000)]);
+        var translation = table.TranslateTo(DbProviderType.MySql, DbProviderType.PostgreSql);
+        Assert.False(Assert.Single(translation.NotTranslated).IsLeftOut);
+    }
 }

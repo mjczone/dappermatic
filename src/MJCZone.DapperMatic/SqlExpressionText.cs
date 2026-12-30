@@ -38,6 +38,16 @@ internal static partial class SqlExpressionText
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
         );
 
+    /// <summary>
+    /// Removes the quotes around the names in an expression, whichever database they are of.
+    /// </summary>
+    /// <param name="expression">The expression.</param>
+    /// <returns>The expression without them.</returns>
+    public static string WithoutNameQuotes(string expression) => NameQuotes().Replace(expression, string.Empty);
+
+    [GeneratedRegex("""["`\[\]]""")]
+    private static partial Regex NameQuotes();
+
     // A literal, or a type such as ::timestamp(3) without time zone or AS date
     [GeneratedRegex(
         """

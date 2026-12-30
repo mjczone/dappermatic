@@ -10,7 +10,7 @@ public partial class MySqlMethods
     /// <inheritdoc/>
     /// <remarks>
     /// MySQL does not drop the last key of an auto-incremented column while the column is there, so the keys go in the same
-    /// statement.
+    /// statement. A foreign key on other columns keeps an index, which MySQL demands.
     /// </remarks>
     public override async Task<bool> DropColumnIfExistsAsync(
         IDbConnection db,
@@ -23,7 +23,13 @@ public partial class MySqlMethods
     {
         var table = await GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
         var column = table?.Columns.Find(c => c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
-        if (column is not { IsAutoIncrement: true })
+        if (column is null)
+        {
+            return false;
+        }
+
+        await KeepIndexesOfForeignKeysAsync(db, table!, column, tx, cancellationToken).ConfigureAwait(false);
+        if (!column.IsAutoIncrement)
         {
             return await base.DropColumnIfExistsAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
                 .ConfigureAwait(false);
@@ -47,22 +53,15 @@ public partial class MySqlMethods
         await DropCheckConstraintOnColumnIfExistsAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
             .ConfigureAwait(false);
 
-        var changes = table
+        var indexNames = table
             .UniqueConstraints.Where(uc => Uses(uc.Columns))
             .Select(uc => uc.ConstraintName)
             .Concat(table.Indexes.Where(ix => ix.Uses(column.ColumnName)).Select(ix => ix.IndexName))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(name => $"DROP INDEX {QuoteStoredName(name)}")
-            .ToList();
-        if (table.PrimaryKeyConstraint is { } primaryKey && Uses(primaryKey.Columns))
-        {
-            changes.Add("DROP PRIMARY KEY");
-        }
-
-        changes.Add($"DROP COLUMN {QuoteStoredName(column.ColumnName)}");
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        var hasPrimaryKey = table.PrimaryKeyConstraint is { } primaryKey && Uses(primaryKey.Columns);
         await ExecuteAsync(
                 db,
-                SqlAlterTable(schemaName, tableName, changes),
+                SqlDropColumnWithKeys(schemaName, tableName, column.ColumnName, indexNames, hasPrimaryKey),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -316,6 +315,50 @@ public partial class MySqlMethods
 
         // Nothing before the end of the type has moved, so it can be replaced last.
         return (sqlType.Trim() + text[type.Length..]).Trim();
+    }
+
+    /// <summary>
+    /// Creates an index for each foreign key that would lose its only one when a column is dropped.
+    /// </summary>
+    private async Task KeepIndexesOfForeignKeysAsync(
+        IDbConnection db,
+        DmTable table,
+        DmColumn dropped,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var keys = table
+            .UniqueConstraints.Select(uc => uc.Columns)
+            .Concat(table.Indexes.Select(ix => ix.Columns))
+            .Append(table.PrimaryKeyConstraint?.Columns ?? [])
+            .ToLookup(columns => columns.Exists(c => IsSameColumn(c.ColumnName, dropped)));
+        foreach (var foreignKey in table.ForeignKeyConstraints)
+        {
+            var names = foreignKey.SourceColumns.ConvertAll(c => c.ColumnName);
+            bool Serves(List<DmOrderedColumn> columns) =>
+                columns.Take(names.Count).Select(c => c.ColumnName).SequenceEqual(names, StringComparer.OrdinalIgnoreCase);
+
+            if (
+                !names.Exists(n => IsSameColumn(n, dropped))
+                && keys[true].Any(Serves)
+                && !keys[false].Any(Serves)
+            )
+            {
+                await CreateIndexIfNotExistsAsync(
+                        db,
+                        new DmIndex(
+                            table.SchemaName,
+                            table.TableName,
+                            DbProviderUtils.GenerateIndexName(table.TableName, [.. names]),
+                            [.. names.Select(n => new DmOrderedColumn(n))]
+                        ),
+                        tx,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+        }
     }
 
     // The type runs from the start through any length and numeric modifiers:

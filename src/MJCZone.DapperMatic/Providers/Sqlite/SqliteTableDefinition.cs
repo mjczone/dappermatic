@@ -118,13 +118,20 @@ internal sealed class SqliteTableDefinition
         _items.Insert(_items.FindLastIndex(i => i.ColumnName is not null) + 1, new SqliteTableItem(columnDefinition));
 
     /// <summary>
-    /// Drops a column, with the constraints that are part of its definition.
+    /// Drops a column, with the keys and unique constraints that have it, as the other databases do.
     /// </summary>
     /// <param name="columnName">The name of the column.</param>
     /// <exception cref="InvalidOperationException">A check or a generated column uses the column.</exception>
     public void DropColumn(string columnName)
     {
         _items.Remove(GetColumn(columnName));
+        DropClauses(
+            GetClauses()
+                .Where(c =>
+                    c.Clause.Type is SqliteClauseType.PrimaryKey or SqliteClauseType.Unique or SqliteClauseType.ForeignKey
+                    && c.Clause.Columns.Any(k => k.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase))
+                )
+        );
 
         // SQLite can take a name in double quotes for a string when there is no such column, and then does not refuse it
         var user = GetClauses()

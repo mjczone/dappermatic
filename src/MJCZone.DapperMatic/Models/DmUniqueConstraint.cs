@@ -60,4 +60,10 @@ public class DmUniqueConstraint : DmConstraint
     /// Gets the type of the constraint.
     /// </summary>
     public override DmConstraintType ConstraintType => DmConstraintType.Unique;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether a stored constraint allows only one row with <c>NULL</c>, although the others
+    /// of its database allow several.
+    /// </summary>
+    internal bool HasOneNull { get; set; }
 }

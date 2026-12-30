@@ -212,7 +212,7 @@ internal static partial class SqlExpressionValidator
             throw new ArgumentException("A literal in a condition cannot have a backslash before a quote", parameterName);
         }
 
-        // Another database could see the end of a literal or a comment somewhere else. An array of PostgreSQL has quotes in pairs.
+        // Another database could see the end of a literal or a comment somewhere else. An array of PostgreSQL has whole literals.
         var text = QuotedTextRegex().Replace(condition, m => m.Value[0] is 'e' or 'E' ? "''" : m.Value);
         var parts = LiteralOrNameRegex().Matches(text).Select(m => m.Value).ToList();
         if (
@@ -220,8 +220,8 @@ internal static partial class SqlExpressionValidator
                 p[0] switch
                 {
                     '\'' => false,
-                    '[' => p.Count(c => c == '\'') % 2 != 0,
-                    _ => p.AsSpan(1, p.Length - 2).IndexOfAny("'\\") >= 0,
+                    '[' => QuotedTextRegex().Replace(p, string.Empty).AsSpan().IndexOfAny('\'', '"') >= 0,
+                    _ => p.AsSpan(1, p.Length - 2).IndexOfAny("'\"\\") >= 0,
                 }
             )
             || (
@@ -382,13 +382,13 @@ internal static partial class SqlExpressionValidator
     /// <returns>The expression, unchanged when a database could disagree about where a literal ends.</returns>
     private static string WithoutLiterals(string expression)
     {
-        // Each database has its own quotes for names, so a quote in a name can start a literal in one of them. PostgreSQL also
-        // quotes with $$, and MySQL starts a comment with #.
+        // Each database has its own quotes for names, so what is a name in one of them can start a literal or a comment in
+        // another. That is why a name can have only characters that mean nothing anywhere.
         var isClear =
             !expression.Contains('\\', StringComparison.Ordinal)
             && LiteralOrNameRegex()
                 .Matches(expression)
-                .All(m => m.Value[0] == '\'' || m.Value.AsSpan(1, m.Length - 2).IndexOfAny("'\"`[]") < 0)
+                .All(m => m.Value[0] == '\'' || HarmlessNameRegex().IsMatch(m.Value))
             && !LiteralOrNameRegex().Replace(expression, string.Empty).AsSpan().ContainsAny("'\"`[]$#");
         return isClear
             ? LiteralOrNameRegex().Replace(expression, m => m.Value[0] == '\'' ? "''" : m.Value)
@@ -420,6 +420,9 @@ internal static partial class SqlExpressionValidator
 
     [GeneratedRegex(@"'(?:[^']|'')*'|""[^""]*""|`[^`]*`|\[[^\]]*\]", RegexOptions.Singleline)]
     private static partial Regex LiteralOrNameRegex();
+
+    [GeneratedRegex(@"^.[\w .,:()/%&@+-]*.\z", RegexOptions.Singleline)]
+    private static partial Regex HarmlessNameRegex();
 
     [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
     private static partial Regex MultiLineCommentsRegex();

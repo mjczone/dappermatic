@@ -197,4 +197,107 @@ public abstract partial class DatabaseMethodsTests
         );
         await db.DropTableIfExistsAsync(null, "kr_items");
     }
+
+    [Fact]
+    protected virtual async Task Postgresql_unique_constraints_with_one_null_are_translated_as_such_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        if (
+            db.GetDbProviderType() != DbProviderType.PostgreSql
+            || await db.GetDatabaseVersionAsync() < new Version(15, 0)
+        )
+        {
+            return;
+        }
+
+        await db.DropTableIfExistsAsync(null, "kr_items");
+        await db.ExecuteAsync("CREATE TABLE kr_items (a int, b int, CONSTRAINT uq_a UNIQUE NULLS NOT DISTINCT (a), CONSTRAINT uq_b UNIQUE (b))");
+        var translation = (await db.GetTableAsync(null, "kr_items"))!.TranslateTo(DbProviderType.SqlServer);
+        Assert.Equal("uq_a", Assert.Single(translation.Table.UniqueConstraints).ConstraintName);
+        Assert.Equal("uq_b", Assert.Single(translation.Table.Indexes).IndexName);
+        await db.DropTableIfExistsAsync(null, "kr_items");
+    }
+
+    [Fact]
+    protected virtual async Task A_foreign_key_stays_when_a_column_of_its_index_is_dropped_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await db.DropTableIfExistsAsync(null, "kr_items");
+        await db.DropTableIfExistsAsync(null, "kr_parents");
+        await db.CreateTableIfNotExistsAsync(
+            new DmTable(
+                null,
+                "kr_parents",
+                [new DmColumn("id", typeof(int))],
+                new DmPrimaryKeyConstraint("pk_kr_parents", [new("id")])
+            )
+        );
+        await db.CreateTableIfNotExistsAsync(
+            new DmTable(
+                null,
+                "kr_items",
+                [new DmColumn("a", typeof(int)), new DmColumn("b", typeof(int))],
+                uniqueConstraints: [new DmUniqueConstraint("uq_kr", [new("a"), new("b")])],
+                foreignKeyConstraints: [new DmForeignKeyConstraint("fk_kr", [new("a")], "kr_parents", [new("id")])]
+            )
+        );
+        Assert.True(await db.DropColumnIfExistsAsync(null, "kr_items", "b"));
+        var table = (await db.GetTableAsync(null, "kr_items"))!;
+        Assert.Equal("a", Assert.Single(table.Columns).ColumnName);
+        Assert.Single(table.ForeignKeyConstraints);
+        Assert.Empty(table.UniqueConstraints);
+        await db.DropTableIfExistsAsync(null, "kr_items");
+        await db.DropTableIfExistsAsync(null, "kr_parents");
+    }
+
+    [Fact]
+    protected virtual async Task An_auto_incremented_column_can_be_named_after_what_it_is_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        if (db.GetDbProviderType() != DbProviderType.MySql)
+        {
+            return;
+        }
+
+        await db.DropTableIfExistsAsync(null, "kr_items");
+        await db.ExecuteAsync("CREATE TABLE kr_items (x int)");
+        await db.ExecuteAsync("INSERT INTO kr_items VALUES (1), (2)");
+        Assert.True(
+            await db.CreateColumnIfNotExistsAsync(
+                new DmColumn(null, "kr_items", "auto_increment_no", typeof(int), isAutoIncrement: true, isUnique: true)
+            )
+        );
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT MAX(auto_increment_no) FROM kr_items"));
+        await db.DropTableIfExistsAsync(null, "kr_items");
+    }
+
+    [Fact]
+    protected virtual async Task Sql_server_refuses_another_expression_for_a_referenced_column_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        if (db.GetDbProviderType() != DbProviderType.SqlServer)
+        {
+            return;
+        }
+
+        await db.DropTableIfExistsAsync(null, "kr_items");
+        await db.DropTableIfExistsAsync(null, "kr_parents");
+        await db.ExecuteAsync(
+            "CREATE TABLE kr_parents (id int NOT NULL, code AS (id * 2) PERSISTED NOT NULL, CONSTRAINT uq_kr UNIQUE (code))"
+        );
+        await db.ExecuteAsync(
+            "CREATE TABLE kr_items (code int NOT NULL CONSTRAINT fk_kr REFERENCES kr_parents (code))"
+        );
+        var model = (await db.GetTableAsync(null, "kr_parents"))!;
+        model.Columns.Single(c => c.ColumnName == "code").GeneratedExpression = "id * 3";
+
+        using var tx = db.BeginTransaction();
+        await db.ExecuteAsync("INSERT INTO kr_parents (id) VALUES (1)", transaction: tx);
+        var result = await db.ReconcileTableAsync(model, updateGeneratedColumns: true, tx: tx);
+        Assert.Contains("foreign key", Assert.Single(result.Blocked).Note!, StringComparison.Ordinal);
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM kr_parents", transaction: tx));
+        tx.Commit();
+        await db.DropTableIfExistsAsync(null, "kr_items");
+        await db.DropTableIfExistsAsync(null, "kr_parents");
+    }
 }

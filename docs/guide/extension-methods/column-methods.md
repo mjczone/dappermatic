@@ -466,7 +466,7 @@ bool altered = await connection.AlterColumnIfExistsAsync<OrderLine>(l => l.Total
 - `columnName` - Name of the column
 - `generatedExpression` - The new expression
 - `isStored` (optional) - Whether to store the values (default: false). A column whose values are stored keeps them, also when this is `false`
-- `isNullable` (optional) - Whether the column can be `NULL`. By default, this stays as it is. SQL Server uses it only for stored values
+- `isNullable` (optional) - Whether the column can be `NULL`. By default, this stays as it is. DapperMatic uses it only when it has to drop the column and add it again: on SQL Server for stored values, and on PostgreSQL before 17
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 

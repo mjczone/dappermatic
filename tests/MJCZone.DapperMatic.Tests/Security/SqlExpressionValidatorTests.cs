@@ -271,6 +271,12 @@ public class SqlExpressionValidatorTests
     [InlineData("x > 0 #'\n) ; DROP TABLE users ; SELECT (1 #'\n")]
     // Names of MySQL and SQL Server with a quote, and a text of MySQL with an escaped one
     [InlineData("`a'` > 0) ; DROP TABLE users ; SELECT (`a'`")]
+    [InlineData("a = (ARRAY[$$] ' [$$])[1]); DROP TABLE users; SELECT ((ARRAY[$$] ' [$$])[1]")]
+    [InlineData("`#` > 0 AND x = '\n'); DROP TABLE users; SELECT (`#` = '\n'")]
+    // Names of SQLite with the other kind of quotes, or both
+    [InlineData("CAST(c AS `x\"`) = 1; DROP TABLE users; SELECT CAST(1 AS `\"`)")]
+    [InlineData("CAST(c AS [x\"]) = 1; DROP TABLE users; SELECT CAST(1 AS [\"])")]
+    [InlineData("[\"'\"'] = 1; DROP TABLE users; SELECT ['\"'\"]")]
     [InlineData("[a'] > 0) ; DROP TABLE users ; SELECT ([a']")]
     [InlineData("\"\\\"'\" = x) ; DROP TABLE users ; SELECT (\"\\\"'\", \"")]
     public void What_only_one_database_sees_as_sql_is_refused(string sql)
@@ -287,5 +293,16 @@ public class SqlExpressionValidatorTests
     [InlineData("name <> E'it\\'s'")]
     [InlineData("[status] = 'it''s' AND `x` > 1 AND \"y\" > 2")]
     [InlineData("note <> 'two\nlines'")]
+    [InlineData("tags && ARRAY['it''s', 'b'] AND kind = ANY (ARRAY[\"a\", \"b\"])")]
     public void Ordinary_conditions_are_accepted(string sql) => SqlExpressionValidator.ValidateCondition(sql);
+
+    [Theory]
+    [InlineData("[Order Date] <> 'drop; create'")]
+    [InlineData("`größe (cm)` > 1 AND note <> 'select'")]
+    [InlineData("\"unit-price\" > 0 AND note <> 'update'")]
+    public void Words_in_literals_are_accepted_next_to_ordinary_names(string sql)
+    {
+        SqlExpressionValidator.ValidateCheckExpression(sql);
+        SqlExpressionValidator.ValidateDefaultExpression(sql);
+    }
 }
