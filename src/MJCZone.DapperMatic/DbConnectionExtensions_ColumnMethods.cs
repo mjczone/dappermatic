@@ -478,6 +478,7 @@ public static partial class DbConnectionExtensions
     /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
     /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
+    /// <param name="comment">A text that the database keeps with the column. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -508,6 +509,7 @@ public static partial class DbConnectionExtensions
         string? collation = null,
         long? autoIncrementStart = null,
         long? autoIncrementStep = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.CreateColumnIfNotExistsAsync(
@@ -537,6 +539,7 @@ public static partial class DbConnectionExtensions
             collation,
             autoIncrementStart,
             autoIncrementStep,
+            comment,
             tx,
             cancellationToken
         );
@@ -571,6 +574,7 @@ public static partial class DbConnectionExtensions
     /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
     /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
+    /// <param name="comment">A text that the database keeps with the column. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -602,6 +606,7 @@ public static partial class DbConnectionExtensions
         string? collation = null,
         long? autoIncrementStart = null,
         long? autoIncrementStep = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -638,6 +643,7 @@ public static partial class DbConnectionExtensions
                 collation,
                 autoIncrementStart,
                 autoIncrementStep,
+                comment,
                 tx,
                 cancellationToken
             )
@@ -711,6 +717,7 @@ public static partial class DbConnectionExtensions
     /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
     /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
+    /// <param name="comment">A text that the database keeps with the column. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -743,6 +750,7 @@ public static partial class DbConnectionExtensions
         string? collation = null,
         long? autoIncrementStart = null,
         long? autoIncrementStep = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -777,6 +785,7 @@ public static partial class DbConnectionExtensions
                 collation,
                 autoIncrementStart,
                 autoIncrementStep,
+                comment,
                 tx,
                 cancellationToken
             )
@@ -1283,6 +1292,77 @@ public static partial class DbConnectionExtensions
         var (schemaName, tableName) = DmTableFactory.GetTableName(type);
         return await Database(db)
             .AlterColumnCollationIfExistsAsync(db, schemaName, tableName, columnName, collation, tx, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Changes the comment of a column if the column exists.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="comment">The new comment, or null or an empty text to remove it.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the comment, otherwise false. Always false on SQLite, which has no comments.</returns>
+    [OverloadResolutionPriority(1)]
+    public static async Task<bool> AlterColumnCommentIfExistsAsync(
+        this IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string? comment,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db)
+            .AlterColumnCommentIfExistsAsync(db, schemaName, tableName, columnName, comment, tx, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Changes the comment of a column if the column exists.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="db">The database connection.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="comment">The new comment, or null or an empty text to remove it.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the comment, otherwise false. Always false on SQLite, which has no comments.</returns>
+    public static Task<bool> AlterColumnCommentIfExistsAsync<T>(
+        this IDbConnection db,
+        string columnName,
+        string? comment,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => db.AlterColumnCommentIfExistsAsync(typeof(T), columnName, comment, tx, cancellationToken);
+
+    /// <summary>
+    /// Changes the comment of a column if the column exists.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="comment">The new comment, or null or an empty text to remove it.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the comment, otherwise false. Always false on SQLite, which has no comments.</returns>
+    public static async Task<bool> AlterColumnCommentIfExistsAsync(
+        this IDbConnection db,
+        Type type,
+        string columnName,
+        string? comment,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return await Database(db)
+            .AlterColumnCommentIfExistsAsync(db, schemaName, tableName, columnName, comment, tx, cancellationToken)
             .ConfigureAwait(false);
     }
     #endregion // IDatabaseColumnMethods

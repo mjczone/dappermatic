@@ -86,7 +86,7 @@ public partial class MySqlMethods
         var columnName = NormalizeName(column.ColumnName);
         var definition = await GetCompleteColumnDefinitionAsync(db, tableName, columnName, tx, cancellationToken)
             .ConfigureAwait(false);
-        if (!definition.Contains("AUTO_INCREMENT", StringComparison.OrdinalIgnoreCase))
+        if (!MaskQuotedAndParenthesised(definition).Contains("AUTO_INCREMENT", StringComparison.OrdinalIgnoreCase))
         {
             await ExecuteAsync(
                     db,

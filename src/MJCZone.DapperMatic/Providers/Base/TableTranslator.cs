@@ -44,6 +44,10 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
         TranslateKeys(copy);
         TranslateIndexes(copy);
         TranslateAutoIncrement(copy);
+        copy.Comment = TranslateComment(DmSchemaElementType.Table, copy.TableName, copy.Comment);
+        copy.Columns.ForEach(c =>
+            c.Comment = TranslateComment(DmSchemaElementType.Column, c.ColumnName, c.Comment)
+        );
 
         foreach (var element in table.ProviderElements.Where(e => e.ProviderType != target.ProviderType))
         {
@@ -138,6 +142,7 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
             ]
         )
         {
+            Comment = table.Comment,
             PreviousNames = [.. table.PreviousNames],
             DroppedColumns = [.. table.DroppedColumns],
             DroppedConstraints = [.. table.DroppedConstraints],
@@ -383,6 +388,29 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
             column.OnDelete = column.OnDelete is { } onDelete ? target.GetSupportedAction(onDelete) : null;
             column.OnUpdate = column.OnUpdate is { } onUpdate ? target.GetSupportedAction(onUpdate) : null;
         }
+    }
+
+    private string? TranslateComment(DmSchemaElementType elementType, string name, string? comment)
+    {
+        var limit = target.GetMaxCommentLength(isOfColumn: elementType == DmSchemaElementType.Column);
+        if (string.IsNullOrEmpty(comment) || (target.SupportsComments && !(comment.Length > limit)))
+        {
+            return comment;
+        }
+
+        // The table or column itself is there
+        _notTranslated.Add(
+            new DmUntranslatedPart(
+                elementType,
+                name,
+                $"COMMENT '{comment}'",
+                target.SupportsComments
+                    ? $"a comment has at most {limit} characters in {target.ProviderType}"
+                    : $"{target.ProviderType} has no comments",
+                isLeftOut: false
+            )
+        );
+        return null;
     }
 
     // After the keys and indexes, because MySQL and SQLite need one

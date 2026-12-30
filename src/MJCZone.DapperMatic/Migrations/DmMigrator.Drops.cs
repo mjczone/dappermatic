@@ -208,6 +208,7 @@ public sealed partial class DmMigrator
                     ReplacedIndexes = before.ReplacedIndexes,
                     UpdatedGeneratedColumns = before.UpdatedGeneratedColumns,
                     UpdatedCollations = before.UpdatedCollations,
+                    UpdatedComments = before.UpdatedComments,
                     ReducedIndexes = before.ReducedIndexes,
                     IgnoredIndexes = before.IgnoredIndexes,
                     Drift = before.Drift,

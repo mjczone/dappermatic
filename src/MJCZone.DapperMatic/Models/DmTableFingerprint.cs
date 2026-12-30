@@ -73,6 +73,7 @@ public static class DmTableFingerprint
                 .Add("schema", table.SchemaName)
                 .Add("name", table.TableName)
                 .Add("previous", table.PreviousNames)
+                .AddWhenSet("comment", table.Comment)
                 .ToString(),
         };
 
@@ -248,6 +249,7 @@ public static class DmTableFingerprint
             .AddWhenSet("stored", column.IsStored ? "1" : null)
             .AddWhenSet("auto-increment-start", column.AutoIncrementStart?.ToString(CultureInfo.InvariantCulture))
             .AddWhenSet("auto-increment-step", column.AutoIncrementStep?.ToString(CultureInfo.InvariantCulture))
+            .AddWhenSet("comment", column.Comment)
             .AddWhenSet(
                 "collations",
                 column.Collations.Select(c => $"{c.Key}={c.Value}").Order(StringComparer.Ordinal).ToList()

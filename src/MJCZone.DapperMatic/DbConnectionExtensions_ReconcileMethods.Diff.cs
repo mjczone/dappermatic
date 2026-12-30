@@ -36,6 +36,7 @@ public static partial class DbConnectionExtensions
     /// <param name="changedGeneratedColumns">The generated columns with another expression than in the model.</param>
     /// <param name="updateGeneratedColumns">Whether to change those, rather than report them as drift.</param>
     /// <param name="updateCollations">Whether to change columns with another collation, rather than report them as drift.</param>
+    /// <param name="updateComments">Whether to change other comments, rather than report them as drift.</param>
     /// <returns>The reconciliation plan.</returns>
     /// <remarks>
     /// Drift is reported for every kind of element whatever the filter, which only decides what is planned.
@@ -64,7 +65,8 @@ public static partial class DbConnectionExtensions
         bool replaceIndexes,
         List<DmGeneratedColumnUpdate> changedGeneratedColumns,
         bool updateGeneratedColumns,
-        bool updateCollations
+        bool updateCollations,
+        bool updateComments
     )
     {
         List<DmSchemaAddition> BlockedIfIncluded(DmReconcileElements kind) => elements.HasFlag(kind) ? blocked : [];
@@ -117,6 +119,7 @@ public static partial class DbConnectionExtensions
             blocked
         );
 
+        var commentUpdates = PlanCommentUpdates(expected, actual, updateComments, elements, methods, drift);
         var collationUpdates = PlanCollationUpdates(
             expected,
             actual,
@@ -213,6 +216,7 @@ public static partial class DbConnectionExtensions
             IndexReplacements = indexReplacements,
             GeneratedColumnUpdates = generatedColumnUpdates,
             CollationUpdates = collationUpdates,
+            CommentUpdates = commentUpdates,
             ReducedIndexes = elements.HasFlag(DmReconcileElements.Indexes) ? reducedIndexes : [],
             IgnoredIndexes = ignoredIndexes,
             ProviderElementChanges = elements.HasFlag(DmReconcileElements.ProviderElements) ? elementPlan.Changes : [],

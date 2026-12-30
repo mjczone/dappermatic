@@ -386,8 +386,8 @@ public abstract partial class DatabaseMethodsTests
         await GcInsertAsync(db);
         await db.ExecuteAsync(
             isPostgreSql
-                ? "COMMENT ON COLUMN gc_lines.total IS 'made by hand'"
-                : "EXEC sp_addextendedproperty 'MS_Description', 'made by hand', 'SCHEMA', 'dbo', 'TABLE', 'gc_lines', 'COLUMN', 'total'"
+                ? "GRANT SELECT (total) ON gc_lines TO PUBLIC"
+                : "EXEC sp_addextendedproperty 'Owner', 'made by hand', 'SCHEMA', 'dbo', 'TABLE', 'gc_lines', 'COLUMN', 'total'"
         );
 
         // PostgreSQL 18 changes the expression in place, but not whether the column is stored
@@ -395,7 +395,7 @@ public abstract partial class DatabaseMethodsTests
             GcTable(GcColumn("total", "price * quantity * 2", isStored: true)),
             updateGeneratedColumns: true
         );
-        Assert.Contains(isPostgreSql ? "a comment" : "extended property", Assert.Single(result.Blocked).Note);
+        Assert.Contains(isPostgreSql ? "permissions" : "extended property", Assert.Single(result.Blocked).Note);
         Assert.False(result.Changed);
         await AssertGcTotalsAsync(db, [30, 14]);
     }

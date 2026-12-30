@@ -51,6 +51,8 @@ public partial class PostgreSqlMethods
                                 when elements.typtype = 'd' then format_type(elements.typbasetype, elements.typtypmod) || '[]'
                             end as base_data_type,
                             columns.attgenerated::text as generated,
+                            obj_description(tables.oid, 'pg_class') as table_comment,
+                            col_description(tables.oid, columns.attnum) as column_comment,
                             sequences.seqstart as sequence_start,
                             sequences.seqincrement as sequence_step,
                             collations.collname::text as collation_name,
@@ -92,6 +94,8 @@ public partial class PostgreSqlMethods
             bool is_serial,
             string? base_data_type,
             string generated,
+            string? table_comment,
+            string? column_comment,
             long? sequence_start,
             long? sequence_step,
             string? collation_name,
@@ -471,6 +475,7 @@ public partial class PostgreSqlMethods
                         : null,
                     isStored: tableColumn.generated == "s"
                 );
+                column.Comment = tableColumn.column_comment;
                 column.StoredCollation = tableColumn.full_collation_name;
                 if (tableColumn.is_default_collation == false)
                 {
@@ -507,6 +512,8 @@ public partial class PostgreSqlMethods
                 tableForeignKeyConstraints,
                 tableIndexes
             );
+            var tableComment = tableColumnResults.First().table_comment;
+            table.Comment = string.IsNullOrEmpty(tableComment) ? null : tableComment;
             tables.Add(table);
         }
 

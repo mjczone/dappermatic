@@ -18,6 +18,7 @@ Column methods provide comprehensive functionality for managing table columns ac
   - [AlterColumnIfExistsAsync](#altercolumnifexistsasync) - Change a column's type and nullability
   - [AlterGeneratedColumnIfExistsAsync](#altergeneratedcolumnifexistsasync) - Change the expression of a generated column
   - [AlterColumnCollationIfExistsAsync](#altercolumncollationifexistsasync) - Change the collation of a column
+  - [AlterColumnCommentIfExistsAsync](#altercolumncommentifexistsasync) - Change the comment of a column
 - [Column Deletion](#column-deletion)
   - [DropColumnIfExistsAsync](#dropcolumnifexistsasync) - Drop column permanently
 
@@ -182,6 +183,7 @@ bool emailCreated = await connection.CreateColumnIfNotExistsAsync(
 - `collation` (optional) - Name of the collation in this database. See [Collations](../data-annotations#collations)
 - `autoIncrementStart` (optional) - First number of an auto-incremented column (default: 1). See [Auto-increment columns](../data-annotations#auto-increment-columns)
 - `autoIncrementStep` (optional) - Difference between two numbers of an auto-incremented column (default: 1)
+- `comment` (optional) - Text that the database keeps with the column. See [Comments](../data-annotations#comments)
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
@@ -416,6 +418,32 @@ How DapperMatic makes the change, and when the database refuses it:
 
 Every database also refuses a collation that makes two rows of a unique index equal. A refused change throws a `DbException`, and the column stays as it was.
 
+### AlterColumnCommentIfExistsAsync
+
+Change the [comment](../data-annotations#comments) of a column. DapperMatic keeps the rest of the column.
+
+```csharp
+await connection.AlterColumnCommentIfExistsAsync("app", "orders", "total", "Total in euros, with tax");
+
+// Or name the table by its model class
+await connection.AlterColumnCommentIfExistsAsync<Order>("total", "Total in euros, with tax");
+
+// Remove the comment
+await connection.AlterColumnCommentIfExistsAsync("app", "orders", "total", null);
+```
+
+**Parameters:**
+- `schemaName` - Schema containing the table
+- `tableName` - Name of the table containing the column
+- `columnName` - Name of the column
+- `comment` - New comment, or `null` to remove it
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if the column exists and now has the comment, `false` if the table or column doesn't exist. On SQLite, always `false`, because SQLite has no comments.
+
+To change the comment of the table itself, use [AlterTableCommentIfExistsAsync](./table-methods#altertablecommentifexistsasync).
+
 ### AlterGeneratedColumnIfExistsAsync
 
 Change the expression of a [generated column](../data-annotations#generated-columns).
@@ -458,7 +486,7 @@ If DapperMatic drops the column and adds it again:
 
 - The indexes and constraints that use the column come back too.
 - On PostgreSQL and SQL Server, the column moves to the end of the table. This affects code that reads columns by position, such as `INSERT` without column names.
-- DapperMatic refuses the change if something would be lost, such as a comment on the column or a permission on only this column.
+- DapperMatic refuses the change if something would be lost, such as a permission on only this column.
 
 MySQL, MariaDB and SQLite do not check a foreign key when the expression changes. DapperMatic refuses the change if the column is in a foreign key. Drop the foreign key first, and create it again afterwards.
 

@@ -79,6 +79,7 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
     /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
+    /// <param name="comment">A text that the database keeps with the column. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -111,6 +112,7 @@ public abstract partial class DatabaseMethodsBase
         string? collation = null,
         long? autoIncrementStart = null,
         long? autoIncrementStep = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -151,6 +153,7 @@ public abstract partial class DatabaseMethodsBase
                 {
                     AutoIncrementStart = autoIncrementStart,
                     AutoIncrementStep = autoIncrementStep,
+                    Comment = comment,
                 },
                 tx,
                 cancellationToken
@@ -626,6 +629,9 @@ public abstract partial class DatabaseMethodsBase
             await CompleteAutoIncrementAsync(db, table.SchemaName, table.TableName, column, tx, cancellationToken)
                 .ConfigureAwait(false);
         }
+
+        await CreateCommentsAsync(db, table.SchemaName, table.TableName, null, [column], tx, cancellationToken)
+            .ConfigureAwait(false);
 
         return true;
     }

@@ -43,6 +43,7 @@ public sealed class DmColumnAttribute : Attribute
     /// <param name="collation">The collation of the column, which decides how the database compares and sorts its text. Collations have other names in each database, for example <c>{sqlserver:Latin1_General_CS_AS,mysql:utf8mb4_bin}</c>. Null, the default, leaves it to the database.</param>
     /// <param name="autoIncrementStart">The first number of an auto-incremented column. The default is 1. MySQL and SQLite cannot start below 1.</param>
     /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. The default is 1. MySQL and SQLite ignore it.</param>
+    /// <param name="comment">A text that the database keeps with the column. Null, the default, for none. SQLite ignores it. An empty text removes the comment of an existing column.</param>
     public DmColumnAttribute(
         string? columnName = null,
         string? providerDataType = null,
@@ -67,7 +68,8 @@ public sealed class DmColumnAttribute : Attribute
         bool isStored = false,
         string? collation = null,
         long autoIncrementStart = 1,
-        long autoIncrementStep = 1
+        long autoIncrementStep = 1,
+        string? comment = null
     )
     {
         ColumnName = columnName;
@@ -99,6 +101,7 @@ public sealed class DmColumnAttribute : Attribute
         Collation = collation;
         AutoIncrementStart = autoIncrementStart == 1 ? null : autoIncrementStart;
         AutoIncrementStep = autoIncrementStep == 1 ? null : autoIncrementStep;
+        Comment = comment;
     }
 
     /// <summary>
@@ -177,6 +180,11 @@ public sealed class DmColumnAttribute : Attribute
     /// Gets the difference between two numbers of an auto-incremented column, or null for 1.
     /// </summary>
     public long? AutoIncrementStep { get; }
+
+    /// <summary>
+    /// Gets the text that the database keeps with the column.
+    /// </summary>
+    public string? Comment { get; }
 
     /// <summary>
     /// Gets a value indicating whether the column is unique.

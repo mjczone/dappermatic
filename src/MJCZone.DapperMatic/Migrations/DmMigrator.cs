@@ -23,7 +23,7 @@ namespace MJCZone.DapperMatic.Migrations;
 /// query instead of reading every table back from the database.
 /// </para>
 /// <para>
-/// Reconciling is what <see cref="DbConnectionExtensions.ReconcileTableAsync(IDbConnection, DmTable, DmReconcileElements, bool, bool, bool, bool, bool, IDbTransaction?, CancellationToken)"/>
+/// Reconciling is what <see cref="DbConnectionExtensions.ReconcileTableAsync(IDbConnection, DmTable, DmReconcileElements, bool, bool, bool, bool, bool, bool, IDbTransaction?, CancellationToken)"/>
 /// does: it adds what is missing, renames what is declared through previous names, and, unless
 /// <see cref="DmMigrationOptions.ApplySafeAlterations"/> or <see cref="DmMigrationOptions.ApplyDrops"/> is off, makes safe
 /// column alterations and drops what is declared as dropped. Across the tables of one run, foreign keys are
@@ -379,6 +379,7 @@ public sealed partial class DmMigrator
             ReplacedIndexes = first.ReplacedIndexes,
             UpdatedGeneratedColumns = first.UpdatedGeneratedColumns,
             UpdatedCollations = first.UpdatedCollations,
+            UpdatedComments = first.UpdatedComments,
             ReducedIndexes = first.ReducedIndexes,
             IgnoredIndexes = first.IgnoredIndexes,
             Drift = [.. first.Drift, .. second.Drift.Where(d => IsForeignKey(d.ElementType))],
@@ -430,6 +431,11 @@ public sealed partial class DmMigrator
             if (result.UpdatedCollations.Count > 0)
             {
                 parts.Add($"updated {string.Join("; ", result.UpdatedCollations)}");
+            }
+
+            if (result.UpdatedComments.Count > 0)
+            {
+                parts.Add($"updated {string.Join("; ", result.UpdatedComments)}");
             }
         }
 
@@ -733,7 +739,8 @@ public sealed partial class DmMigrator
                     withElements,
                     replaceIndexes: Options.ReplaceIndexes,
                     updateGeneratedColumns: Options.UpdateGeneratedColumns,
-                    updateCollations: Options.UpdateCollations
+                    updateCollations: Options.UpdateCollations,
+                    updateComments: Options.UpdateComments
                 )
                 .ConfigureAwait(false);
             await RecordReplacedAsync(

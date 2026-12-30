@@ -62,6 +62,11 @@ public sealed class DmTableReconciliationResult
     public IReadOnlyList<DmCollationUpdate> UpdatedCollations { get; init; } = [];
 
     /// <summary>
+    /// Gets the comments that changed. Empty unless the reconciliation was asked to update comments.
+    /// </summary>
+    public IReadOnlyList<DmCommentUpdate> UpdatedComments { get; init; } = [];
+
+    /// <summary>
     /// Gets the indexes that this database has without a part that the model declares, each with a note that says which part.
     /// </summary>
     /// <remarks>
@@ -116,6 +121,7 @@ public sealed class DmTableReconciliationResult
         || ReplacedIndexes.Count > 0
         || UpdatedGeneratedColumns.Count > 0
         || UpdatedCollations.Count > 0
+        || UpdatedComments.Count > 0
         || ProviderElementChanges.Count > 0;
 
     /// <summary>
@@ -157,6 +163,7 @@ public sealed class DmTableReconciliationResult
             ReplacedIndexes = ReplacedIndexes,
             UpdatedGeneratedColumns = UpdatedGeneratedColumns,
             UpdatedCollations = UpdatedCollations,
+            UpdatedComments = UpdatedComments,
             ReducedIndexes = ReducedIndexes,
             IgnoredIndexes = IgnoredIndexes,
             Blocked = Blocked,

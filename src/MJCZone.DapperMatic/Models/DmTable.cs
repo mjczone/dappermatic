@@ -98,6 +98,15 @@ public class DmTable
     public required string TableName { get; set; }
 
     /// <summary>
+    /// Gets or sets the text that the database keeps with the table. SQLite ignores it.
+    /// </summary>
+    /// <remarks>
+    /// Null is no comment for a new table, and reconciliation does not compare it. An empty text removes the comment of an
+    /// existing table.
+    /// </remarks>
+    public string? Comment { get; set; }
+
+    /// <summary>
     /// Gets or sets the names this table has had before, most recent first.
     /// </summary>
     /// <remarks>

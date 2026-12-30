@@ -18,6 +18,7 @@ To reconcile many tables when your application starts, use the [migrator](../mig
 - [Replacing indexes](#replacing-indexes) - Replace indexes that differ from the model
 - [Updating generated columns](#updating-generated-columns) - Change expressions that differ from the model
 - [Updating collations](#updating-collations) - Change collations that differ from the model
+- [Updating comments](#updating-comments) - Change comments that differ from the model
 - [Drops](#drops) - Drop columns, indexes and constraints
 - [Blocked elements](#blocked-elements) - Changes that reconciliation could not make
 - [Choosing what to reconcile](#choosing-what-to-reconcile) - Limit reconciliation to some kinds of element
@@ -124,7 +125,7 @@ Reconciliation also reports a column that exists in the database but not in the 
 
 | Element | Compared | Not compared |
 |---------|----------|--------------|
-| Column | Nullability, length, precision, scale, whether it auto-increments, and the collation, start and step if the model names them | The SQL type name |
+| Column | Nullability, length, precision, scale, whether it auto-increments, and the collation, start, step and comment if the model names them | The SQL type name |
 | Generated column | The expression, and whether the model asks for stored values | — |
 | Primary key | Columns | The constraint name |
 | Unique constraint | Name and columns | — |
@@ -280,6 +281,22 @@ foreach (var u in result.UpdatedCollations)
 ```
 
 If the model does not name a collation, reconciliation does not compare it. See [the rules for changing a collation](../migrations#changing-a-collation).
+
+## Updating comments
+
+If the [comment](../data-annotations#comments) of the table or a column differs from the model, reconciliation reports drift. To change the comments, pass `updateComments: true`:
+
+```csharp
+var result = await connection.ReconcileTableAsync<Order>(updateComments: true);
+
+foreach (var u in result.UpdatedComments)
+{
+    Console.WriteLine($"Updated {u}");
+    // Updated Column 'total': comment (none) is now 'Total in euros, with tax'
+}
+```
+
+If the model has no comment, reconciliation does not compare it. An empty text in the model removes the comment.
 
 ## Drops
 

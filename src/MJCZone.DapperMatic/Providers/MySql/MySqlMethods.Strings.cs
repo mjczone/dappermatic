@@ -430,6 +430,34 @@ public partial class MySqlMethods
     protected virtual string SqlDropColumnComparisonTable() =>
         $"DROP TEMPORARY TABLE IF EXISTS {ColumnComparisonTable}";
 
+    /// <summary>
+    /// Generates the clause with the comment of a table or a column.
+    /// </summary>
+    /// <param name="comment">The comment, or null for none.</param>
+    /// <param name="escapesBackslashes">Whether a backslash in a text has to be escaped.</param>
+    /// <returns>The clause.</returns>
+    protected virtual string SqlComment(string? comment, bool escapesBackslashes)
+    {
+        var text = (comment ?? string.Empty).Replace("'", "''", StringComparison.Ordinal);
+        return $"COMMENT '{(escapesBackslashes ? text.Replace("\\", "\\\\", StringComparison.Ordinal) : text)}'";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement that makes several changes to a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="changes">The changes.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlAlterTable(string? schemaName, string tableName, IEnumerable<string> changes) =>
+        $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} {string.Join(", ", changes)}";
+
+    /// <summary>
+    /// Generates an SQL query that gets the SQL mode of the connection.
+    /// </summary>
+    /// <returns>The SQL query.</returns>
+    protected virtual string SqlGetSqlMode() => "SELECT @@sql_mode";
+
     #endregion // Column Strings
 
     #region Check Constraint Strings

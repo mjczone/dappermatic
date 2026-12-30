@@ -51,6 +51,8 @@ public partial class MySqlMethods
                             c.NUMERIC_PRECISION AS numeric_precision,
                             c.NUMERIC_SCALE AS numeric_scale,
                             c.EXTRA as extra,
+                            t.TABLE_COMMENT AS table_comment,
+                            c.COLUMN_COMMENT AS column_comment,
                             c.COLLATION_NAME AS collation_name,
                             @@collation_database AS database_collation
                         FROM INFORMATION_SCHEMA.TABLES t
@@ -81,6 +83,8 @@ public partial class MySqlMethods
             int? numeric_precision,
             int? numeric_scale,
             string? extra,
+            string? table_comment,
+            string? column_comment,
             string? collation_name,
             string? database_collation
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
@@ -560,6 +564,7 @@ public partial class MySqlMethods
 
                 // Apply standardized auto-increment detection
                 column.IsAutoIncrement = DetermineIsAutoIncrement(column, tableColumn.extra, tableColumn.data_type);
+                column.Comment = string.IsNullOrEmpty(tableColumn.column_comment) ? null : tableColumn.column_comment;
                 if (column.IsAutoIncrement)
                 {
                     var next = await GetNextAutoIncrementAsync(db, tableColumn.table_name, tx, cancellationToken)
@@ -581,6 +586,8 @@ public partial class MySqlMethods
                 foreignKeyConstraints,
                 indexes
             );
+            var tableComment = tableColumns.First().table_comment;
+            table.Comment = string.IsNullOrEmpty(tableComment) ? null : tableComment;
             tables.Add(table);
         }
 

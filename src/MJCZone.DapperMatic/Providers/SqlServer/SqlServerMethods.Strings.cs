@@ -187,7 +187,7 @@ public partial class SqlServerMethods
             SELECT 'extended property ' + p.name
             FROM sys.columns c
                 JOIN sys.extended_properties p ON p.class = 1 AND p.major_id = c.object_id AND p.minor_id = c.column_id
-            WHERE @isDropped = 1 AND c.object_id = OBJECT_ID(@table) AND c.name = @columnName
+            WHERE @isDropped = 1 AND c.object_id = OBJECT_ID(@table) AND c.name = @columnName AND p.name <> 'MS_Description'
             UNION ALL
             SELECT 'check constraint ' + name + ', which is disabled or not trusted'
             FROM sys.check_constraints
@@ -202,6 +202,44 @@ public partial class SqlServerMethods
             """;
 
         return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), columnName, isDropped });
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>SQL Server has different procedures to add, change and remove a property, so an old one is removed first.</remarks>
+    protected override (string sql, object? parameters) SqlSetComment(
+        string? schemaName,
+        string tableName,
+        string? columnName,
+        string? comment
+    )
+    {
+        const string sql = $"""
+            IF EXISTS (
+                SELECT 1 FROM sys.extended_properties p
+                    LEFT JOIN sys.columns c ON c.object_id = p.major_id AND c.column_id = p.minor_id
+                WHERE p.class = 1 AND p.major_id = OBJECT_ID(@table) AND p.name = '{CommentProperty}'
+                    AND ((@columnName IS NULL AND p.minor_id = 0) OR c.name = @columnName)
+            )
+                EXEC sys.sp_dropextendedproperty @name = N'{CommentProperty}', @level0type = N'SCHEMA', @level0name = @schemaName,
+                    @level1type = N'TABLE', @level1name = @tableName, @level2type = @columnType, @level2name = @columnName;
+            IF @comment IS NOT NULL
+                EXEC sys.sp_addextendedproperty @name = N'{CommentProperty}', @value = @comment, @level0type = N'SCHEMA',
+                    @level0name = @schemaName, @level1type = N'TABLE', @level1name = @tableName, @level2type = @columnType,
+                    @level2name = @columnName;
+            """;
+
+        return (
+            sql,
+            new
+            {
+                table = GetSchemaQualifiedIdentifierName(schemaName, tableName),
+                schemaName = string.IsNullOrWhiteSpace(schemaName) ? DefaultSchema : schemaName,
+                tableName,
+                columnType = columnName is null ? null : "COLUMN",
+                columnName,
+                comment,
+            }
+        );
     }
 
     #endregion // Column Strings

@@ -866,6 +866,21 @@ public abstract partial class DatabaseMethodsBase
     }
 
     /// <summary>
+    /// Generates an SQL statement that sets or removes the comment of a table or a column.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The name of the table, as the database has it.</param>
+    /// <param name="columnName">The name of the column, as the database has it, or null for the table itself.</param>
+    /// <param name="comment">The comment, or null to remove it.</param>
+    /// <returns>The SQL statement and its parameters, or null if it has none.</returns>
+    protected virtual (string sql, object? parameters) SqlSetComment(
+        string? schemaName,
+        string tableName,
+        string? columnName,
+        string? comment
+    ) => throw new NotSupportedException($"{ProviderType} has no comments.");
+
+    /// <summary>
     /// Generates an SQL statement to add a column to a table.
     /// </summary>
     /// <param name="schemaName">The schema name.</param>

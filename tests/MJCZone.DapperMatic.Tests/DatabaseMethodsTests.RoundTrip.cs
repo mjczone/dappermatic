@@ -257,7 +257,7 @@ public abstract partial class DatabaseMethodsTests
                             WHERE c.relname = @tableName AND n.nspname = @schema)
                         SELECT line FROM (
                             SELECT 'column ' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull
-                                || ' identity:' || a.attidentity::text || coalesce((SELECT s.seqstart || '/' || s.seqincrement || '/' || s.seqmin || '/' || s.seqmax FROM pg_sequence s WHERE s.seqrelid = pg_get_serial_sequence(quote_ident(@schema) || '.' || quote_ident(@tableName), a.attname)::regclass), '') || ' generated:' || a.attgenerated::text || ' default:'
+                                || ' comment:' || coalesce(col_description(a.attrelid, a.attnum), '') || ' identity:' || a.attidentity::text || coalesce((SELECT s.seqstart || '/' || s.seqincrement || '/' || s.seqmin || '/' || s.seqmax FROM pg_sequence s WHERE s.seqrelid = pg_get_serial_sequence(quote_ident(@schema) || '.' || quote_ident(@tableName), a.attname)::regclass), '') || ' generated:' || a.attgenerated::text || ' default:'
                                 || coalesce(pg_get_expr(d.adbin, d.adrelid), '') || ' collation:' || a.attcollation AS line
                             FROM t JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped
                                 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -281,7 +281,7 @@ public abstract partial class DatabaseMethodsTests
                         DECLARE @t int = OBJECT_ID(@name);
                         SELECT line FROM (
                             SELECT CONCAT('column ', c.name, ' ', TYPE_NAME(c.user_type_id), ' ', c.max_length, ' ', c.precision, ' ', c.scale, ' null:',
-                                c.is_nullable, ' identity:', c.is_identity, ' ', (SELECT CONCAT(CONVERT(varchar(40), n.seed_value), '/', CONVERT(varchar(40), n.increment_value)) FROM sys.identity_columns n WHERE n.object_id = c.object_id AND n.column_id = c.column_id), ' computed:', p.definition, p.is_persisted, ' default:', d.name, ' ', d.definition, ' ', c.collation_name COLLATE DATABASE_DEFAULT) AS line
+                                c.is_nullable, ' comment:', (SELECT CONVERT(nvarchar(4000), x.value) FROM sys.extended_properties x WHERE x.class = 1 AND x.major_id = c.object_id AND x.minor_id = c.column_id AND x.name = 'MS_Description'), ' identity:', c.is_identity, ' ', (SELECT CONCAT(CONVERT(varchar(40), n.seed_value), '/', CONVERT(varchar(40), n.increment_value)) FROM sys.identity_columns n WHERE n.object_id = c.object_id AND n.column_id = c.column_id), ' computed:', p.definition, p.is_persisted, ' default:', d.name, ' ', d.definition, ' ', c.collation_name COLLATE DATABASE_DEFAULT) AS line
                             FROM sys.columns c LEFT JOIN sys.default_constraints d ON d.object_id = c.default_object_id
                                 LEFT JOIN sys.computed_columns p ON p.object_id = c.object_id AND p.column_id = c.column_id WHERE c.object_id = @t
                             UNION ALL SELECT CONCAT('check ', name, ' ', definition) FROM sys.check_constraints WHERE parent_object_id = @t

@@ -39,6 +39,13 @@ public partial class SqlServerMethods
                 COALESCE(computed.is_persisted, 0) AS is_stored,
                 TRY_CONVERT(bigint, numbers.seed_value) AS identity_start,
                 TRY_CONVERT(bigint, numbers.increment_value) AS identity_step,
+                (SELECT CONVERT(nvarchar(4000), p.value) FROM sys.extended_properties p
+                    WHERE p.class = 1 AND p.minor_id = 0 AND p.name = '{CommentProperty}'
+                        AND p.major_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME))) AS table_comment,
+                (SELECT CONVERT(nvarchar(4000), p.value) FROM sys.extended_properties p
+                    WHERE p.class = 1 AND p.name = '{CommentProperty}'
+                        AND p.major_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME))
+                        AND p.minor_id = COLUMNPROPERTY(p.major_id, c.COLUMN_NAME, 'ColumnId')) AS column_comment,
                 c.COLLATION_NAME AS collation_name,
                 CONVERT(sysname, DATABASEPROPERTYEX(DB_NAME(), 'Collation')) AS database_collation
 
@@ -80,6 +87,8 @@ public partial class SqlServerMethods
             bool is_stored,
             long? identity_start,
             long? identity_step,
+            string? table_comment,
+            string? column_comment,
             string? collation_name,
             string? database_collation
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
@@ -516,6 +525,7 @@ public partial class SqlServerMethods
                 );
 
                 SetStoredAutoIncrement(column, tableColumn.identity_start, tableColumn.identity_step);
+                column.Comment = string.IsNullOrEmpty(tableColumn.column_comment) ? null : tableColumn.column_comment;
 
                 // The collation of a computed column comes from its expression
                 column.StoredCollation = tableColumn.collation_name;
@@ -549,6 +559,8 @@ public partial class SqlServerMethods
                 foreignKeyConstraints,
                 indexes
             );
+            var tableComment = tableColumns.First().table_comment;
+            table.Comment = string.IsNullOrEmpty(tableComment) ? null : tableComment;
             tables.Add(table);
         }
 

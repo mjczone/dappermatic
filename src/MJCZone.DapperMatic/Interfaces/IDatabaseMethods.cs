@@ -36,6 +36,11 @@ public interface IDatabaseMethods
     bool SupportsSchemas { get; }
 
     /// <summary>
+    /// Gets a value indicating whether the database keeps comments of tables and columns.
+    /// </summary>
+    bool SupportsComments { get; }
+
+    /// <summary>
     /// Determines whether the database supports check constraints.
     /// </summary>
     /// <param name="db">The database connection.</param>

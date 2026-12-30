@@ -292,6 +292,27 @@ public class TableTranslationTests
     }
 
     [Fact]
+    public void Comments_go_along_where_the_other_database_keeps_them()
+    {
+        var table = new DmTable(
+            null,
+            "t",
+            [new DmColumn("a", typeof(int)) { Comment = "short" }, new DmColumn("b", typeof(int)) { Comment = new string('x', 1025) }]
+        )
+        {
+            Comment = "table",
+        };
+
+        Assert.Empty(table.TranslateTo(DbProviderType.SqlServer, DbProviderType.PostgreSql).NotTranslated);
+        var mySql = table.TranslateTo(DbProviderType.MySql, DbProviderType.PostgreSql);
+        Assert.Equal("b", mySql.NotTranslated.Single().Name);
+        Assert.Equal(("table", "short", null), (mySql.Table.Comment, mySql.Table.Columns[0].Comment, mySql.Table.Columns[1].Comment));
+        var sqlite = table.TranslateTo(DbProviderType.Sqlite, DbProviderType.PostgreSql);
+        Assert.Equal(["t", "a", "b"], sqlite.NotTranslated.Select(p => p.Name));
+        Assert.Null(sqlite.Table.Comment);
+    }
+
+    [Fact]
     public void Auto_increment_follows_what_the_other_database_can_do()
     {
         DmTable Create(long? start, long? step, bool isKey = true) =>

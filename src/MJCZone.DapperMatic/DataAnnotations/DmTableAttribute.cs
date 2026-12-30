@@ -15,10 +15,12 @@ public sealed class DmTableAttribute : Attribute
     /// </summary>
     /// <param name="schemaName">The name of the schema.</param>
     /// <param name="tableName">The name of the table.</param>
-    public DmTableAttribute(string? schemaName = null, string? tableName = null)
+    /// <param name="comment">A text that the database keeps with the table. Null, the default, for none. SQLite ignores it. An empty text removes the comment of an existing table.</param>
+    public DmTableAttribute(string? schemaName = null, string? tableName = null, string? comment = null)
     {
         SchemaName = schemaName;
         TableName = tableName;
+        Comment = comment;
     }
 
     /// <summary>
@@ -30,6 +32,11 @@ public sealed class DmTableAttribute : Attribute
     /// Gets the name of the table.
     /// </summary>
     public string? TableName { get; }
+
+    /// <summary>
+    /// Gets the text that the database keeps with the table.
+    /// </summary>
+    public string? Comment { get; }
 
     /// <summary>
     /// Gets or sets the names this table has had before, most recent first.

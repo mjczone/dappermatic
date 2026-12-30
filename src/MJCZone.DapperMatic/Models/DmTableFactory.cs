@@ -427,6 +427,7 @@ public static class DmTableFactory
             {
                 AutoIncrementStart = columnAttribute?.AutoIncrementStart,
                 AutoIncrementStep = columnAttribute?.AutoIncrementStep,
+                Comment = columnAttribute?.Comment,
             };
             column.PreviousNames = [.. columnAttribute?.PreviousNames ?? []];
             columns.Add(column);
@@ -912,6 +913,7 @@ public static class DmTableFactory
             [.. foreignKeyConstraints],
             [.. indexes]
         );
+        table.Comment = type.GetCustomAttribute<DmTableAttribute>()?.Comment;
         table.PreviousNames = [.. type.GetCustomAttribute<DmTableAttribute>()?.PreviousNames ?? []];
         table.DroppedColumns = [.. type.GetCustomAttributes<DmDroppedColumnsAttribute>().SelectMany(a => a.ColumnNames)];
         table.DroppedConstraints = [.. type.GetCustomAttributes<DmDroppedConstraintsAttribute>().SelectMany(a => a.ConstraintNames)];

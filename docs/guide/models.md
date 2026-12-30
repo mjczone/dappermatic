@@ -71,6 +71,7 @@ var table = new DmTable(null /* or schemaName */, "Users")
 **Properties:**
 
 - `TableName` - Name of the table
+- `Comment` - Text that the database keeps with the table. See [Comments](./data-annotations#comments)
 - `Columns` - Array of column definitions
 - `PrimaryKeyConstraint` - Primary key constraint (optional)
 - `ForeignKeyConstraints` - Foreign key constraints
@@ -167,6 +168,7 @@ var fullNameColumn = new DmColumn("FullName", typeof(string))
 - `IsAutoIncrement` - Whether the column auto-increments
 - `AutoIncrementStart` - First number of an auto-incremented column (default: 1). See [Auto-increment columns](./data-annotations#auto-increment-columns)
 - `AutoIncrementStep` - Difference between two numbers of an auto-incremented column (default: 1)
+- `Comment` - Text that the database keeps with the column. See [Comments](./data-annotations#comments)
 - `IsUnique` - Whether the column has a unique constraint
 - `IsUnicode` - Whether the column explicitly supports unicode characters
 - `IsFixedLength` - Whether the column has fixed length (e.g., CHAR vs VARCHAR)

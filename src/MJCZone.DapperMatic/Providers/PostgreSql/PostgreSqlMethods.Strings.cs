@@ -354,8 +354,6 @@ public partial class PostgreSqlMethods
                 CROSS JOIN LATERAL (
                     SELECT 'permissions on only this column' AS feature WHERE a.attacl IS NOT NULL
                     UNION ALL
-                    SELECT 'a comment' WHERE pg_catalog.col_description(a.attrelid, a.attnum) IS NOT NULL
-                    UNION ALL
                     SELECT 'exclusion constraint ' || x.conname
                     FROM pg_catalog.pg_constraint x
                         JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_constraint'::regclass AND d.objid = x.oid
@@ -374,6 +372,27 @@ public partial class PostgreSqlMethods
             """;
 
         return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), columnName });
+    }
+
+    /// <inheritdoc/>
+    protected override (string sql, object? parameters) SqlSetComment(
+        string? schemaName,
+        string tableName,
+        string? columnName,
+        string? comment
+    )
+    {
+        // The statement takes no parameters. A backslash means the same in an E'' text whatever the settings are.
+        var text = comment is null
+            ? "NULL"
+            : $"E'{comment.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "''", StringComparison.Ordinal)}'";
+        var table = GetSchemaQualifiedIdentifierName(schemaName, tableName);
+        return (
+            columnName is null
+                ? $"COMMENT ON TABLE {table} IS {text}"
+                : $"COMMENT ON COLUMN {table}.{QuoteStoredName(columnName)} IS {text}",
+            null
+        );
     }
 
     #endregion // Column Strings

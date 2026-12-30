@@ -110,6 +110,12 @@ public sealed class DmTableReconciliationPlan
     public IReadOnlyList<DmCollationUpdate> CollationUpdates { get; init; } = [];
 
     /// <summary>
+    /// Gets the comments to change, because the model declares other ones. Planned only when the plan was asked to update
+    /// comments; otherwise the differences appear in <see cref="Drift"/>.
+    /// </summary>
+    public IReadOnlyList<DmCommentUpdate> CommentUpdates { get; init; } = [];
+
+    /// <summary>
     /// Gets the indexes that this database has without a part that the model declares, each with a note that says which part.
     /// </summary>
     /// <remarks>
@@ -172,6 +178,7 @@ public sealed class DmTableReconciliationPlan
         || IndexReplacements.Count > 0
         || GeneratedColumnUpdates.Count > 0
         || CollationUpdates.Count > 0
+        || CommentUpdates.Count > 0
         || ProviderElementChanges.Count > 0;
 
     /// <summary>

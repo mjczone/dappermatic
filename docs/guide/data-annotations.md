@@ -398,6 +398,7 @@ DmTable table = DmTableFactory.GetTable(typeof(User));
 **Parameters:**
 - `schemaName` (optional) - The database schema name
 - `tableName` (optional) - The table name (defaults to class name)
+- `comment` (optional) - Text that the database keeps with the table (see [Comments](#comments))
 
 **Usage Patterns:**
 ```csharp
@@ -497,6 +498,7 @@ public class Product
 - `isAutoIncrement` - Whether column auto-increments (see [Auto-increment columns](#auto-increment-columns))
 - `autoIncrementStart` - First number of an auto-incremented column (default: 1)
 - `autoIncrementStep` - Difference between two numbers of an auto-incremented column (default: 1)
+- `comment` - Text that the database keeps with the column (see [Comments](#comments))
 - `isUnique` - Whether column has unique constraint
 - `isUnicode` - Set to `false` to create `varchar` instead of `nvarchar` on SQL Server. If you omit it, the database's default applies
 - `isIndexed` - Whether to create an index
@@ -866,6 +868,33 @@ Some databases have special rules:
 - **MySQL, MariaDB:** The collation also decides the character set. `latin1_bin` creates a `latin1` column.
 
 To change a collation later, see [Changing a collation](./migrations#changing-a-collation).
+
+## Comments
+
+A comment is a text that the database keeps with a table or a column. Database tools show it, so people who do not see your code know what the data means:
+
+```csharp
+[DmTable("app", "orders", comment: "Orders from the web shop")]
+public class Order
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public int Id { get; set; }
+
+    [DmColumn("total", comment: "Total in euros, with tax")]
+    public decimal Total { get; set; }
+}
+```
+
+| Database | Where the comment is | Longest comment |
+|---|---|---|
+| PostgreSQL | `COMMENT ON` | No limit |
+| SQL Server | Extended property `MS_Description` | 3,750 characters |
+| MySQL, MariaDB | `COMMENT` | 1,024 characters for a column, 2,048 for a table |
+| SQLite | SQLite has no comments, and DapperMatic ignores them | — |
+
+If a comment is too long, the database refuses it.
+
+If you change the text in your model, the migrator changes the comment in the database. If your model has no comment, DapperMatic leaves the comment in the database as it is. To remove a comment, use an empty text: `comment: ""`.
 
 ## Index Annotations
 

@@ -219,6 +219,12 @@ If you turn on `UpdateCollations` later, the migrator does not look at tables wh
 
 If an instance of the previous version restarts after the change, it does not put the old collation back. Its outcome is `Superseded`.
 
+## Changing a comment
+
+If you change the [comment](./data-annotations#comments) of a table or a column in your model, the migrator changes it in the database. If you remove it from the model, the comment in the database stays. To remove it there too, use an empty text.
+
+To change comments yourself, set `UpdateComments` to `false`. The migrator then reports the difference as drift.
+
 ## Dropping columns, constraints, indexes and tables
 
 If you remove a property from a model, the migrator leaves the column in the database. To drop the column, declare it:
@@ -610,6 +616,7 @@ A tenant's table can have a foreign key to a shared table. You do not need to na
 | `ReplaceIndexes` | `true` | Replace an index that differs from the model. |
 | `UpdateGeneratedColumns` | `true` | Change a generated column whose expression differs from the model. |
 | `UpdateCollations` | `false` | Change the collation of a column that differs from the model. |
+| `UpdateComments` | `true` | Change the comment of a table or column that differs from the model. |
 | `ThrowOnBlocked` | `false` | Throw an exception if any table is `Pending` after the run. |
 | `AppliedBy` | `null` | A name to save with each updated table, such as the machine name. |
 | `Log` | `null` | A callback that receives a message for each step. |

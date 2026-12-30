@@ -238,6 +238,8 @@ public abstract partial class DatabaseMethodsBase
                             cancellationToken: cancellationToken
                         )
                         .ConfigureAwait(false);
+                    await CreateCommentsAsync(db, schemaName, tableName, null, [existing], own, cancellationToken)
+                        .ConfigureAwait(false);
                 },
                 tx,
                 cancellationToken

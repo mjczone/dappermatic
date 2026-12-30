@@ -54,6 +54,7 @@ public interface IDatabaseColumnMethods
     /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
     /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
+    /// <param name="comment">A text that the database keeps with the column. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, false otherwise.</returns>
@@ -86,6 +87,7 @@ public interface IDatabaseColumnMethods
         string? collation = null,
         long? autoIncrementStart = null,
         long? autoIncrementStep = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
@@ -360,6 +362,27 @@ public interface IDatabaseColumnMethods
         IDbConnection db,
         DmColumn declared,
         DmColumn stored,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Changes the comment of a column if the column exists.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="comment">The new comment, or null or an empty text to remove it.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the comment, otherwise false. Always false on SQLite, which has no comments.</returns>
+    Task<bool> AlterColumnCommentIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string? comment,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );

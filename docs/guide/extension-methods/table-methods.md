@@ -15,6 +15,7 @@ Table methods provide comprehensive functionality for managing database tables a
   - [GetTableAsync](#gettableasync) - Get single table model by name
 - [Table Modification](#table-modification)
   - [RenameTableIfExistsAsync](#renametableifexistsasync) - Rename existing table
+  - [AlterTableCommentIfExistsAsync](#altertablecommentifexistsasync) - Change the comment of a table
   - [TruncateTableIfExistsAsync](#truncatetableifexistsasync) - Remove all data from table
 - [Table Deletion](#table-deletion)
   - [DropTableIfExistsAsync](#droptableifexistsasync) - Drop table permanently
@@ -305,7 +306,7 @@ A few things look different from the model that you wrote, or are missing:
 - On MySQL and MariaDB, a unique constraint and a unique index are the same thing. An ordinary one is in both `UniqueConstraints` and `Indexes`.
 - A column has a collation in the model only if it would get another one without it. See [Collations](../data-annotations#collations).
 - MySQL, MariaDB and SQLite keep only the next number of an auto-incremented column. `AutoIncrementStart` is that number, so a table that you create from the model continues from there.
-- Features that a model cannot describe are not read. Examples are comments, triggers, partitions, and a `DENY` on SQL Server.
+- Features that a model cannot describe are not read. Examples are triggers, partitions, and a `DENY` on SQL Server.
 
 #### Copying a table to another kind of database
 
@@ -343,6 +344,8 @@ These are translated:
 - Joined texts, and casts that do the same in every database.
 
 Each database has its own collations, so a column gets the default one of the new database, and `NotTranslated` lists the original one. To choose the collation, set it for the other database before you translate: `column.SetCollation(DbProviderType.PostgreSql, "C")`.
+
+[Comments](../data-annotations#comments) go along, except to SQLite, and except those that are too long for the new database. `NotTranslated` lists them.
 
 Auto-incremented columns keep their start and step if the new database supports them. MySQL and SQLite cannot auto-increment every column. If they cannot, the column becomes an ordinary one, and `NotTranslated` lists it. See [Auto-increment columns](../data-annotations#auto-increment-columns).
 
@@ -416,6 +419,29 @@ bool renamed = await connection.RenameTableIfExistsAsync(
 - `cancellationToken` (optional) - Cancellation token
 
 **Returns:** `bool` - `true` if table was renamed, `false` if it didn't exist
+
+### AlterTableCommentIfExistsAsync
+
+Change the [comment](../data-annotations#comments) of a table.
+
+```csharp
+await connection.AlterTableCommentIfExistsAsync("app", "orders", "Orders from the web shop");
+
+// Or name the table by its model class
+await connection.AlterTableCommentIfExistsAsync<Order>("Orders from the web shop");
+
+// Remove the comment
+await connection.AlterTableCommentIfExistsAsync("app", "orders", null);
+```
+
+**Parameters:**
+- `schemaName` - Schema containing the table
+- `tableName` - Name of the table
+- `comment` - New comment, or `null` to remove it
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if the table exists and now has the comment, `false` if it doesn't exist. On SQLite, always `false`, because SQLite has no comments. `connection.SupportsComments()` tells whether the database has them.
 
 ### TruncateTableIfExistsAsync
 

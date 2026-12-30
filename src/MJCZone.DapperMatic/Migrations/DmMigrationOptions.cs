@@ -99,6 +99,13 @@ public sealed class DmMigrationOptions
     public bool UpdateCollations { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the migrator changes the comment of a table or column when the model declares
+    /// another one. The default is true. Otherwise it reports the difference in
+    /// <see cref="Models.DmTableReconciliationResult.Drift"/>.
+    /// </summary>
+    public bool UpdateComments { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a run that leaves any table blocked throws a
     /// <see cref="DmMigrationException"/> once its work is saved. When false, blocked tables are reported in the
     /// result and tried again on the next run.

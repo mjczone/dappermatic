@@ -330,6 +330,9 @@ public abstract partial class DatabaseMethodsBase
                 .ConfigureAwait(false);
         }
 
+        await CreateCommentsAsync(db, schemaName, tableName, table.Comment, table.Columns, tx, cancellationToken)
+            .ConfigureAwait(false);
+
         return true;
     }
 
@@ -346,6 +349,7 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="uniqueConstraints">The unique constraints.</param>
     /// <param name="foreignKeyConstraints">The foreign key constraints.</param>
     /// <param name="indexes">The indexes.</param>
+    /// <param name="comment">A text that the database keeps with the table. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the table was created, otherwise false.</returns>
@@ -365,6 +369,7 @@ public abstract partial class DatabaseMethodsBase
         DmUniqueConstraint[]? uniqueConstraints = null,
         DmForeignKeyConstraint[]? foreignKeyConstraints = null,
         DmIndex[]? indexes = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -397,7 +402,10 @@ public abstract partial class DatabaseMethodsBase
                     uniqueConstraints,
                     foreignKeyConstraints,
                     indexes
-                ),
+                )
+                {
+                    Comment = comment,
+                },
                 tx,
                 cancellationToken
             )

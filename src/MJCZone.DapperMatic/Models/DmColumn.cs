@@ -446,6 +446,15 @@ public class DmColumn
     public long? AutoIncrementStep { get; set; }
 
     /// <summary>
+    /// Gets or sets the text that the database keeps with the column. SQLite ignores it.
+    /// </summary>
+    /// <remarks>
+    /// Null is no comment in a new column, and reconciliation does not compare it. An empty text removes the comment of an
+    /// existing column.
+    /// </remarks>
+    public string? Comment { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the column is unique.
     /// </summary>
     public bool IsUnique { get; set; }

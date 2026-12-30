@@ -39,6 +39,10 @@ public static partial class DbConnectionExtensions
     /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
     /// reported as drift.
     /// </param>
+    /// <param name="updateComments">
+    /// Whether to change the comment of the table or a column when the model declares another one. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -50,6 +54,7 @@ public static partial class DbConnectionExtensions
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
         bool updateCollations = false,
+        bool updateComments = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.GetTableReconciliationPlanAsync(
@@ -60,6 +65,7 @@ public static partial class DbConnectionExtensions
             replaceIndexes,
             updateGeneratedColumns,
             updateCollations,
+            updateComments,
             tx,
             cancellationToken
         );
@@ -92,6 +98,10 @@ public static partial class DbConnectionExtensions
     /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
     /// reported as drift.
     /// </param>
+    /// <param name="updateComments">
+    /// Whether to change the comment of the table or a column when the model declares another one. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -104,6 +114,7 @@ public static partial class DbConnectionExtensions
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
         bool updateCollations = false,
+        bool updateComments = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -117,6 +128,7 @@ public static partial class DbConnectionExtensions
                 replaceIndexes,
                 updateGeneratedColumns,
                 updateCollations,
+                updateComments,
                 tx,
                 cancellationToken
             )
@@ -151,6 +163,10 @@ public static partial class DbConnectionExtensions
     /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
     /// reported as drift.
     /// </param>
+    /// <param name="updateComments">
+    /// Whether to change the comment of the table or a column when the model declares another one. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -163,6 +179,7 @@ public static partial class DbConnectionExtensions
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
         bool updateCollations = false,
+        bool updateComments = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -176,6 +193,7 @@ public static partial class DbConnectionExtensions
                 replaceIndexes,
                 updateGeneratedColumns,
                 updateCollations,
+                updateComments,
                 includeProviderElements: true,
                 release: elements.HasFlag(DmReconcileElements.ProviderElements)
                 && table.ProviderElements.Any(e => e.ProviderType == Database(db).ProviderType)
@@ -215,6 +233,10 @@ public static partial class DbConnectionExtensions
     /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
     /// reported as drift.
     /// </param>
+    /// <param name="updateComments">
+    /// Whether to change the comment of the table or a column when the model declares another one. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
@@ -239,6 +261,7 @@ public static partial class DbConnectionExtensions
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
         bool updateCollations = false,
+        bool updateComments = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) =>
@@ -250,6 +273,7 @@ public static partial class DbConnectionExtensions
             replaceIndexes,
             updateGeneratedColumns,
             updateCollations,
+            updateComments,
             tx,
             cancellationToken
         );
@@ -282,6 +306,10 @@ public static partial class DbConnectionExtensions
     /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
     /// reported as drift.
     /// </param>
+    /// <param name="updateComments">
+    /// Whether to change the comment of the table or a column when the model declares another one. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
@@ -307,6 +335,7 @@ public static partial class DbConnectionExtensions
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
         bool updateCollations = false,
+        bool updateComments = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -320,6 +349,7 @@ public static partial class DbConnectionExtensions
                 replaceIndexes,
                 updateGeneratedColumns,
                 updateCollations,
+                updateComments,
                 tx,
                 cancellationToken
             )
@@ -354,6 +384,10 @@ public static partial class DbConnectionExtensions
     /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
     /// reported as drift.
     /// </param>
+    /// <param name="updateComments">
+    /// Whether to change the comment of the table or a column when the model declares another one. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
@@ -379,6 +413,7 @@ public static partial class DbConnectionExtensions
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
         bool updateCollations = false,
+        bool updateComments = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -394,7 +429,8 @@ public static partial class DbConnectionExtensions
                 cancellationToken,
                 replaceIndexes: replaceIndexes,
                 updateGeneratedColumns: updateGeneratedColumns,
-                updateCollations: updateCollations
+                updateCollations: updateCollations,
+                updateComments: updateComments
             )
             .ConfigureAwait(false);
     }
@@ -415,6 +451,7 @@ public static partial class DbConnectionExtensions
     /// <param name="replaceIndexes">Whether to replace indexes that differ.</param>
     /// <param name="updateGeneratedColumns">Whether to change generated columns with another expression.</param>
     /// <param name="updateCollations">Whether to change columns with another collation.</param>
+    /// <param name="updateComments">Whether to change comments.</param>
     /// <returns>What was done.</returns>
     internal static async Task<DmTableReconciliationResult> ReconcileTableAsync(
         this IDbConnection db,
@@ -429,7 +466,8 @@ public static partial class DbConnectionExtensions
         bool inTransaction = false,
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
-        bool updateCollations = false
+        bool updateCollations = false,
+        bool updateComments = false
     )
     {
         var methods = Database(db);
@@ -453,7 +491,8 @@ public static partial class DbConnectionExtensions
                             inTransaction: true,
                             replaceIndexes: replaceIndexes,
                             updateGeneratedColumns: updateGeneratedColumns,
-                            updateCollations: updateCollations
+                            updateCollations: updateCollations,
+                            updateComments: updateComments
                         ),
                     cancellationToken: cancellationToken
                 )
@@ -479,6 +518,7 @@ public static partial class DbConnectionExtensions
                 replaceIndexes,
                 updateGeneratedColumns,
                 updateCollations,
+                updateComments,
                 includeProviderElements: !appliesElements && !providerElementsFollow,
                 release,
                 tx,
@@ -582,6 +622,7 @@ public static partial class DbConnectionExtensions
                     replaceIndexes,
                     updateGeneratedColumns,
                     updateCollations,
+                    updateComments,
                     includeProviderElements: false,
                     release,
                     tx,
@@ -755,6 +796,9 @@ public static partial class DbConnectionExtensions
             }
         }
 
+        var updatedComments = await UpdateCommentsAsync(db, methods, table, plan.CommentUpdates, refused, tx, cancellationToken)
+            .ConfigureAwait(false);
+
         var updated = new List<DmGeneratedColumnUpdate>();
         foreach (var update in generatedColumnUpdates)
         {
@@ -927,6 +971,7 @@ public static partial class DbConnectionExtensions
                         replaceIndexes,
                         updateGeneratedColumns,
                         updateCollations,
+                        updateComments,
                         includeProviderElements: false,
                         release,
                         tx,
@@ -966,6 +1011,7 @@ public static partial class DbConnectionExtensions
             ReplacedIndexes = replaced,
             UpdatedGeneratedColumns = updated,
             UpdatedCollations = updatedCollations,
+            UpdatedComments = updatedComments,
             ReducedIndexes = plan.ReducedIndexes,
             IgnoredIndexes = plan.IgnoredIndexes,
             Drift = drift,
@@ -996,6 +1042,7 @@ public static partial class DbConnectionExtensions
         bool replaceIndexes,
         bool updateGeneratedColumns,
         bool updateCollations,
+        bool updateComments,
         bool includeProviderElements,
         DmChangeRelease? release,
         IDbTransaction? tx,
@@ -1236,7 +1283,8 @@ public static partial class DbConnectionExtensions
             replaceIndexes,
             changedGeneratedColumns,
             updateGeneratedColumns,
-            updateCollations
+            updateCollations,
+            updateComments
         );
 
         RequireSupportedNames(Database(db), plan);
