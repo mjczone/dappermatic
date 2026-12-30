@@ -88,6 +88,17 @@ public sealed class DmMigrationOptions
     public bool UpdateGeneratedColumns { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the migrator changes the collation of a column when the model declares another
+    /// one. By default, it only reports the difference in <see cref="Models.DmTableReconciliationResult.Drift"/>.
+    /// </summary>
+    /// <remarks>
+    /// Another collation can make two values equal, such as "ANNA" and "anna". The database refuses it when that gives two
+    /// equal rows in a unique index. It also builds the indexes that use the column again, which can take a while and block a
+    /// large table.
+    /// </remarks>
+    public bool UpdateCollations { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether a run that leaves any table blocked throws a
     /// <see cref="DmMigrationException"/> once its work is saved. When false, blocked tables are reported in the
     /// result and tried again on the next run.

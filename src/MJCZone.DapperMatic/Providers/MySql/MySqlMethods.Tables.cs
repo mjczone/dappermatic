@@ -50,7 +50,9 @@ public partial class MySqlMethods
                             c.CHARACTER_MAXIMUM_LENGTH AS max_length,
                             c.NUMERIC_PRECISION AS numeric_precision,
                             c.NUMERIC_SCALE AS numeric_scale,
-                            c.EXTRA as extra
+                            c.EXTRA as extra,
+                            c.COLLATION_NAME AS collation_name,
+                            @@collation_database AS database_collation
                         FROM INFORMATION_SCHEMA.TABLES t
                             LEFT OUTER JOIN INFORMATION_SCHEMA.COLUMNS c ON t.TABLE_SCHEMA = c.TABLE_SCHEMA and t.TABLE_NAME = c.TABLE_NAME
                         WHERE t.TABLE_TYPE = 'BASE TABLE'
@@ -78,7 +80,9 @@ public partial class MySqlMethods
             long? max_length,
             int? numeric_precision,
             int? numeric_scale,
-            string? extra
+            string? extra,
+            string? collation_name,
+            string? database_collation
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
@@ -456,6 +460,9 @@ public partial class MySqlMethods
                     || tableColumn.data_type.StartsWith("char", StringComparison.OrdinalIgnoreCase)
                     || tableColumn.data_type.StartsWith("text", StringComparison.OrdinalIgnoreCase);
 
+                // MariaDB stores json as a text, with a collation that json itself does not have
+                var collation = dataType == "json" ? null : tableColumn.collation_name;
+
                 // Normalize large/unlimited length values to -1
                 int? normalizedLength = null;
                 if (tableColumn.max_length.HasValue)
@@ -505,7 +512,7 @@ public partial class MySqlMethods
                     ) == true,
                     false, // Set to false initially, will be determined by DetermineIsAutoIncrement
                     columnIsUniqueViaUniqueConstraintOrIndex,
-                    isUnicode,
+                    isUnicode && (collation is null || IsUnicodeCollation(collation)),
                     columnIsPartOfIndex,
                     foreignKeyConstraint != null,
                     foreignKeyConstraint?.ReferencedTableName,
@@ -540,6 +547,16 @@ public partial class MySqlMethods
                     // MariaDB before 10.2 wrote PERSISTENT
                     isStored: isGenerated && !extra.Contains("VIRTUAL", StringComparison.OrdinalIgnoreCase)
                 );
+                column.StoredCollation = collation;
+                column.HasDatabaseCollation = tableColumn.database_collation?.Equals(
+                    collation,
+                    StringComparison.OrdinalIgnoreCase
+                ) == true;
+                if (collation is not null && !collation.Equals(DefaultCollation, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Also when the database has it by default, because DapperMatic would create the column with another one
+                    column.SetCollation(ProviderType, collation);
+                }
 
                 // Apply standardized auto-increment detection
                 column.IsAutoIncrement = DetermineIsAutoIncrement(column, tableColumn.extra, tableColumn.data_type);

@@ -475,6 +475,7 @@ public static partial class DbConnectionExtensions
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -502,6 +503,7 @@ public static partial class DbConnectionExtensions
         string? referencedSchemaName = null,
         string? generatedExpression = null,
         bool isStored = false,
+        string? collation = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.CreateColumnIfNotExistsAsync(
@@ -528,6 +530,7 @@ public static partial class DbConnectionExtensions
             referencedSchemaName,
             generatedExpression,
             isStored,
+            collation,
             tx,
             cancellationToken
         );
@@ -559,6 +562,7 @@ public static partial class DbConnectionExtensions
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -587,6 +591,7 @@ public static partial class DbConnectionExtensions
         string? referencedSchemaName = null,
         string? generatedExpression = null,
         bool isStored = false,
+        string? collation = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -620,6 +625,7 @@ public static partial class DbConnectionExtensions
                 referencedSchemaName,
                 generatedExpression,
                 isStored,
+                collation,
                 tx,
                 cancellationToken
             )
@@ -690,6 +696,7 @@ public static partial class DbConnectionExtensions
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -719,6 +726,7 @@ public static partial class DbConnectionExtensions
         string? referencedSchemaName = null,
         string? generatedExpression = null,
         bool isStored = false,
+        string? collation = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -750,6 +758,7 @@ public static partial class DbConnectionExtensions
                 referencedSchemaName,
                 generatedExpression,
                 isStored,
+                collation,
                 tx,
                 cancellationToken
             )
@@ -1181,6 +1190,81 @@ public static partial class DbConnectionExtensions
                 tx,
                 cancellationToken
             )
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Changes the collation of a column if the column exists, keeping the rest of its definition.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="collation">The name of the new collation in this database.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the collation, otherwise false.</returns>
+    /// <remarks>
+    /// The database compares all rows again for the indexes and constraints that use the column. It refuses the change when two
+    /// rows of a unique one are equal with the new collation. SQL Server drops the indexes and constraints first, and
+    /// DapperMatic creates them again.
+    /// </remarks>
+    public static async Task<bool> AlterColumnCollationIfExistsAsync(
+        this IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string collation,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db)
+            .AlterColumnCollationIfExistsAsync(db, schemaName, tableName, columnName, collation, tx, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Changes the collation of a column if the column exists, keeping the rest of its definition.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="db">The database connection.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="collation">The name of the new collation in this database.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the collation, otherwise false.</returns>
+    public static Task<bool> AlterColumnCollationIfExistsAsync<T>(
+        this IDbConnection db,
+        string columnName,
+        string collation,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => db.AlterColumnCollationIfExistsAsync(typeof(T), columnName, collation, tx, cancellationToken);
+
+    /// <summary>
+    /// Changes the collation of a column if the column exists, keeping the rest of its definition.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="collation">The name of the new collation in this database.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the collation, otherwise false.</returns>
+    public static async Task<bool> AlterColumnCollationIfExistsAsync(
+        this IDbConnection db,
+        Type type,
+        string columnName,
+        string collation,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return await Database(db)
+            .AlterColumnCollationIfExistsAsync(db, schemaName, tableName, columnName, collation, tx, cancellationToken)
             .ConfigureAwait(false);
     }
     #endregion // IDatabaseColumnMethods

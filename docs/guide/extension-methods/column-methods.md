@@ -17,6 +17,7 @@ Column methods provide comprehensive functionality for managing table columns ac
   - [RenameColumnIfExistsAsync](#renamecolumnifexistsasync) - Rename existing column
   - [AlterColumnIfExistsAsync](#altercolumnifexistsasync) - Change a column's type and nullability
   - [AlterGeneratedColumnIfExistsAsync](#altergeneratedcolumnifexistsasync) - Change the expression of a generated column
+  - [AlterColumnCollationIfExistsAsync](#altercolumncollationifexistsasync) - Change the collation of a column
 - [Column Deletion](#column-deletion)
   - [DropColumnIfExistsAsync](#dropcolumnifexistsasync) - Drop column permanently
 
@@ -178,6 +179,7 @@ bool emailCreated = await connection.CreateColumnIfNotExistsAsync(
 - `referencedSchemaName` (optional) - Schema of the referenced table (default: the table's own schema)
 - `generatedExpression` (optional) - Expression that the database calculates the column from. See [Generated columns](../data-annotations#generated-columns)
 - `isStored` (optional) - Whether the database stores the values of a generated column (default: false)
+- `collation` (optional) - Name of the collation in this database. See [Collations](../data-annotations#collations)
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
@@ -378,6 +380,39 @@ How DapperMatic makes the change:
 | PostgreSQL | `ALTER COLUMN ... TYPE`, `SET NOT NULL`, `DROP NOT NULL` | If only the nullability changes, DapperMatic does not restate the type. This works even when a view uses the column. |
 | MySQL / MariaDB | `MODIFY COLUMN` | DapperMatic copies the rest of the definition from `SHOW CREATE TABLE`, including `ON UPDATE` and generated expressions. |
 | SQLite | Table recreation | See [SQLite](../providers#sqlite). |
+
+### AlterColumnCollationIfExistsAsync
+
+Change the [collation](../data-annotations#collations) of a column.
+
+```csharp
+bool altered = await connection.AlterColumnCollationIfExistsAsync(
+    "app", "users", "code", "Latin1_General_BIN2");
+
+// Or name the table by its model class
+bool altered = await connection.AlterColumnCollationIfExistsAsync<User>("code", "Latin1_General_BIN2");
+```
+
+**Parameters:**
+- `schemaName` - Schema containing the table
+- `tableName` - Name of the table containing the column
+- `columnName` - Name of the column
+- `collation` - Name of the new collation
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if the column exists and now has the collation, `false` if the table or column doesn't exist
+
+How DapperMatic makes the change, and when the database refuses it:
+
+| Database | How | Refused for |
+|----------|-----|-------------|
+| PostgreSQL | `ALTER COLUMN ... TYPE` | A column that a view, a policy or a generated column uses |
+| SQL Server | `ALTER COLUMN`. DapperMatic drops the indexes, unique constraints and checks that use the column, and creates them again. | A column in a primary or foreign key, a generated column, and a column that a generated column, a schema-bound view or statistics created by hand use |
+| MySQL, MariaDB | `MODIFY COLUMN` | A column in a foreign key |
+| SQLite | Table recreation | — |
+
+Every database also refuses a collation that makes two rows of a unique index equal. A refused change throws a `DbException`, and the column stays as it was.
 
 ### AlterGeneratedColumnIfExistsAsync
 

@@ -25,9 +25,13 @@ public partial class MySqlMethods
     {
         var nameAndType = base.SqlInlineColumnNameAndType(column, dbVersion);
 
+        // A collation belongs to a character set, so it says both
         if (
-            !nameAndType.Contains(" varchar", StringComparison.OrdinalIgnoreCase)
-            && !nameAndType.Contains(" text", StringComparison.OrdinalIgnoreCase)
+            column.GetCollation(ProviderType) is not null
+            || (
+                !nameAndType.Contains(" varchar", StringComparison.OrdinalIgnoreCase)
+                && !nameAndType.Contains(" text", StringComparison.OrdinalIgnoreCase)
+            )
         )
         {
             return nameAndType;
@@ -43,7 +47,7 @@ public partial class MySqlMethods
         if (!doNotAddUtf8Mb4 && column.IsUnicode == true)
         {
             // make it unicode by default
-            nameAndType += " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci";
+            nameAndType += $" CHARACTER SET utf8mb4 COLLATE {DefaultCollation}";
         }
 
         return nameAndType;
@@ -206,7 +210,7 @@ public partial class MySqlMethods
     /// <inheritdoc/>
     protected override string SqlCreateTableOptions()
     {
-        return " DEFAULT CHARACTER SET utf8mb4 COLLATE `utf8mb4_unicode_ci` ENGINE = InnoDB";
+        return $" DEFAULT CHARACTER SET utf8mb4 COLLATE `{DefaultCollation}` ENGINE = InnoDB";
     }
 
     /// <summary>
@@ -1132,7 +1136,7 @@ public partial class MySqlMethods
         // With DETERMINISTIC the server calls the function once for a query, and can use an index
         var collation =
             usesTableCollation && sqlType.Contains("char", StringComparison.OrdinalIgnoreCase)
-                ? " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                ? $" CHARACTER SET utf8mb4 COLLATE {DefaultCollation}"
                 : string.Empty;
         return $"CREATE FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}() RETURNS {sqlType}{collation}"
             + $" DETERMINISTIC NO SQL RETURN @{sessionValueName}";

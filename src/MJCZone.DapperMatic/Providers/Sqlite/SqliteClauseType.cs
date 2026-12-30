@@ -49,4 +49,9 @@ internal enum SqliteClauseType
     /// A GENERATED ALWAYS AS clause.
     /// </summary>
     Generated,
+
+    /// <summary>
+    /// A COLLATE clause.
+    /// </summary>
+    Collate,
 }

@@ -17,6 +17,7 @@ To reconcile many tables when your application starts, use the [migrator](../mig
 - [Renames](#renames) - Rename tables, columns, indexes and constraints
 - [Replacing indexes](#replacing-indexes) - Replace indexes that differ from the model
 - [Updating generated columns](#updating-generated-columns) - Change expressions that differ from the model
+- [Updating collations](#updating-collations) - Change collations that differ from the model
 - [Drops](#drops) - Drop columns, indexes and constraints
 - [Blocked elements](#blocked-elements) - Changes that reconciliation could not make
 - [Choosing what to reconcile](#choosing-what-to-reconcile) - Limit reconciliation to some kinds of element
@@ -123,7 +124,7 @@ Reconciliation also reports a column that exists in the database but not in the 
 
 | Element | Compared | Not compared |
 |---------|----------|--------------|
-| Column | Nullability, length, precision, scale | The SQL type name |
+| Column | Nullability, length, precision, scale, and the collation if the model names one | The SQL type name |
 | Generated column | The expression, and whether the model asks for stored values | — |
 | Primary key | Columns | The constraint name |
 | Unique constraint | Name and columns | — |
@@ -263,6 +264,22 @@ foreach (var u in result.UpdatedGeneratedColumns)
 ```
 
 See [the rules for changing a generated column](../migrations#changing-a-generated-column). The migrator updates generated columns by default.
+
+## Updating collations
+
+If a column has another [collation](../data-annotations#collations) than the model names, reconciliation reports drift. To change the collation, pass `updateCollations: true`:
+
+```csharp
+var result = await connection.ReconcileTableAsync<User>(updateCollations: true);
+
+foreach (var u in result.UpdatedCollations)
+{
+    Console.WriteLine($"Updated {u}");
+    // Updated Column 'code': collation SQL_Latin1_General_CP1_CI_AS is now Latin1_General_BIN2
+}
+```
+
+If the model does not name a collation, reconciliation does not compare it. See [the rules for changing a collation](../migrations#changing-a-collation).
 
 ## Drops
 

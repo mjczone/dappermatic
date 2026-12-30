@@ -26,6 +26,24 @@ public class DmTableFingerprintTests
         ),
     ];
 
+    [Fact]
+    public void Another_collation_changes_the_fingerprint()
+    {
+        static string Compute(string? collation)
+        {
+            var table = Model();
+            if (collation is not null)
+            {
+                table.Columns[1].SetCollation(DbProviderType.Sqlite, collation);
+            }
+
+            return DmTableFingerprint.Compute(table);
+        }
+
+        Assert.NotEqual(Compute("NOCASE"), Compute("RTRIM"));
+        Assert.NotEqual(Compute("NOCASE"), Compute(null));
+    }
+
     /// <summary>
     /// The migrator notices a change only when the feature is in <see cref="DmIndex.GetFeatures"/>. A property added to an
     /// index for one database fails here until it is.
@@ -532,6 +550,12 @@ public class DmTableFingerprintTests
                             ] = "mutated"
                     )
                 );
+                if (property.Name == nameof(DmColumn.Collations))
+                {
+                    // No column of the sample has one, so that its fingerprint stays what it was before there were collations
+                    continue;
+                }
+
                 into.Add(
                     (
                         $"{name}[changed]",

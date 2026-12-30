@@ -88,6 +88,7 @@ public partial class PostgreSqlMethods
     protected override async Task<List<string>> GetOtherColumnFeaturesAsync(
         IDbConnection db,
         DmColumn column,
+        bool isDropped,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     )

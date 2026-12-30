@@ -509,7 +509,26 @@ public abstract partial class DatabaseMethodsBase
     /// <returns>A string representing the column name and its data type, suitable for use in SQL inline statements.</returns>
     protected virtual string SqlInlineColumnNameAndType(DmColumn column, Version dbVersion)
     {
-        return $"{QuoteName(column.ColumnName)} {SqlColumnType(column, dbVersion)}";
+        ArgumentNullException.ThrowIfNull(column);
+        var collate = column.GetCollation(ProviderType) is { } collation ? $" {SqlCollate(collation)}" : string.Empty;
+        return $"{QuoteName(column.ColumnName)} {SqlColumnType(column, dbVersion)}{collate}";
+    }
+
+    /// <summary>
+    /// Generates the clause that gives a column a collation.
+    /// </summary>
+    /// <param name="collation">The name of the collation.</param>
+    /// <returns>The clause.</returns>
+    /// <remarks>SQL Server and MySQL do not accept a collation in quotes, so the name is checked instead.</remarks>
+    protected virtual string SqlCollate(string collation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(collation);
+        return CollationName().IsMatch(collation)
+            ? $"COLLATE {collation}"
+            : throw new ArgumentException(
+                $"'{collation}' is not the name of a collation. It can have only letters, digits and underscores.",
+                nameof(collation)
+            );
     }
 
     /// <summary>

@@ -38,9 +38,12 @@ public partial class SqlServerMethods
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
+        var (sql, parameters) = SqlGetReferencedColumns(table.SchemaName, table.TableName);
+        var referenced = await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
         if (dependents.Count == 0)
         {
-            return new SqlServerChangeRefusals(table, [], [], statistics);
+            return new SqlServerChangeRefusals(table, [], [], statistics, referenced);
         }
 
         // The policies of the models step aside for a change, and those of the table go along with it when it is dropped
@@ -58,7 +61,8 @@ public partial class SqlServerMethods
             table,
             [.. dependents.Where(d => !released.Contains(d.DependentId))],
             [.. dependents.Where(d => !dropped.Contains(d.DependentId))],
-            statistics
+            statistics,
+            referenced
         );
     }
 

@@ -57,6 +57,11 @@ public sealed class DmTableReconciliationResult
     public IReadOnlyList<DmGeneratedColumnUpdate> UpdatedGeneratedColumns { get; init; } = [];
 
     /// <summary>
+    /// Gets the columns that got another collation. Empty unless the reconciliation was asked to update collations.
+    /// </summary>
+    public IReadOnlyList<DmCollationUpdate> UpdatedCollations { get; init; } = [];
+
+    /// <summary>
     /// Gets the indexes that this database has without a part that the model declares, each with a note that says which part.
     /// </summary>
     /// <remarks>
@@ -110,6 +115,7 @@ public sealed class DmTableReconciliationResult
         || Dropped.Count > 0
         || ReplacedIndexes.Count > 0
         || UpdatedGeneratedColumns.Count > 0
+        || UpdatedCollations.Count > 0
         || ProviderElementChanges.Count > 0;
 
     /// <summary>
@@ -150,6 +156,7 @@ public sealed class DmTableReconciliationResult
             Dropped = Dropped,
             ReplacedIndexes = ReplacedIndexes,
             UpdatedGeneratedColumns = UpdatedGeneratedColumns,
+            UpdatedCollations = UpdatedCollations,
             ReducedIndexes = ReducedIndexes,
             IgnoredIndexes = IgnoredIndexes,
             Blocked = Blocked,

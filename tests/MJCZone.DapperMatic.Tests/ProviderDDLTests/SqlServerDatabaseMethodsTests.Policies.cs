@@ -397,6 +397,34 @@ public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
     }
 
     [Fact]
+    public async Task Policies_step_aside_for_a_collation_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        const string collation = "Latin1_General_BIN2";
+        static DmTable Members(bool withCollation)
+        {
+            var table = Guide("members", new DmSqlServerPolicy("admins", "role = N'admin'"));
+            if (withCollation)
+            {
+                table.Columns.Single(c => c.ColumnName == "role").SetCollation(DbProviderType.SqlServer, collation);
+            }
+
+            return table;
+        }
+
+        Assert.True((await PolicyMigrator(Members(false)).MigrateAsync(db)).IsComplete);
+
+        // The migrator without the setting reports it, and leaves the policy alone
+        var model = Members(true);
+        Assert.Contains((await db.GetTableReconciliationPlanAsync(model)).Drift, d => d.Name == "role");
+        var result = await db.ReconcileTableAsync(model, updateCollations: true);
+        Assert.Empty(result.Blocked);
+        Assert.Single(result.UpdatedCollations);
+        Assert.Equal(["admins"], await db.SqlServer().GetPolicyNamesAsync("rls", "members"));
+        Assert.Equal(collation, (await db.GetColumnAsync("rls", "members", "role"))!.GetCollation(DbProviderType.SqlServer));
+    }
+
+    [Fact]
     public async Task A_policy_that_cannot_be_created_rolls_everything_back_Async()
     {
         using var db = await OpenPolicyDatabaseAsync();

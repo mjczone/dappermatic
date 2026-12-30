@@ -129,16 +129,19 @@ public abstract partial class DatabaseMethodsBase
     ) => Task.FromResult<bool?>(false);
 
     /// <summary>
-    /// Gets what a generated column has that DapperMatic does not read, and that dropping the column would lose.
+    /// Gets what a column has that DapperMatic does not read, and that dropping it, or the constraints and indexes that use it,
+    /// would lose.
     /// </summary>
     /// <param name="db">The database connection.</param>
     /// <param name="column">The column in the database.</param>
+    /// <param name="isDropped">Whether the column itself is dropped too, and not only the constraints and indexes that use it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A description of each feature.</returns>
     protected virtual Task<List<string>> GetOtherColumnFeaturesAsync(
         IDbConnection db,
         DmColumn column,
+        bool isDropped,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     ) => Task.FromResult<List<string>>([]);
@@ -186,6 +189,68 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken
     )
     {
+        var (schemaName, tableName) = (table.SchemaName, table.TableName);
+        var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
+
+        // Only the column itself. The rest comes back with the names that it has.
+        var plain = column.Copy();
+        plain.IsUnique = plain.IsIndexed = plain.IsForeignKey = false;
+        plain.CheckExpression = null;
+        var definition = SqlInlineColumnDefinition(table, plain, new DmTable(schemaName, tableName), dbVersion);
+
+        await WithoutDependentsAsync(
+                db,
+                table,
+                existing,
+                isDropped: true,
+                async own =>
+                {
+                    await ExecuteAsync(
+                            db,
+                            SqlDropColumn(schemaName, tableName, existing.ColumnName),
+                            tx: own,
+                            cancellationToken: cancellationToken
+                        )
+                        .ConfigureAwait(false);
+                    await ExecuteAsync(
+                            db,
+                            SqlAddColumn(schemaName, tableName, definition),
+                            tx: own,
+                            cancellationToken: cancellationToken
+                        )
+                        .ConfigureAwait(false);
+                },
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Changes a column that the database does not change while something uses it. The constraints and indexes that use it are
+    /// dropped first, and created again afterwards.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="table">The table in the database.</param>
+    /// <param name="existing">The column in the database.</param>
+    /// <param name="isDropped">Whether the change drops the column itself.</param>
+    /// <param name="change">Changes the column. It receives the transaction.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
+    /// <exception cref="ChangeRefusedException">DapperMatic could not create something again.</exception>
+    protected async Task WithoutDependentsAsync(
+        IDbConnection db,
+        DmTable table,
+        DmColumn existing,
+        bool isDropped,
+        Func<IDbTransaction?, Task> change,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(existing);
         var (schemaName, tableName, name) = (table.SchemaName, table.TableName, existing.ColumnName);
         bool Uses(IEnumerable<DmOrderedColumn> columns) =>
             columns.Any(c => c.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -200,7 +265,7 @@ public abstract partial class DatabaseMethodsBase
             && !uniques.Exists(uc => uc.ConstraintName.Equals(ix.IndexName, StringComparison.OrdinalIgnoreCase))
         );
 
-        var other = await GetOtherColumnFeaturesAsync(db, existing, tx, cancellationToken).ConfigureAwait(false);
+        var other = await GetOtherColumnFeaturesAsync(db, existing, isDropped, tx, cancellationToken).ConfigureAwait(false);
         other.AddRange(
             indexes.Where(ix => ix.OtherFeatures is not null).Select(ix => $"index '{ix.IndexName}' with {ix.OtherFeatures}")
         );
@@ -212,18 +277,10 @@ public abstract partial class DatabaseMethodsBase
         if (other.Count > 0)
         {
             throw new ChangeRefusedException(
-                $"Column '{name}' of table '{tableName}' must be dropped and added again to change it, and DapperMatic "
-                    + $"cannot add this again: {string.Join(", ", other)}."
+                $"{(isDropped ? $"Column '{name}'" : $"What uses column '{name}'")} of table '{tableName}' must be dropped and "
+                    + $"added again to change it, and DapperMatic cannot add this again: {string.Join(", ", other)}."
             );
         }
-
-        var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
-
-        // Only the column itself. The rest comes back below, with the names that it has.
-        var plain = column.Copy();
-        plain.IsUnique = plain.IsIndexed = plain.IsForeignKey = false;
-        plain.CheckExpression = null;
-        var definition = SqlInlineColumnDefinition(table, plain, new DmTable(schemaName, tableName), dbVersion);
 
         await InTransactionAsync(
                 db,
@@ -282,20 +339,7 @@ public abstract partial class DatabaseMethodsBase
                             .ConfigureAwait(false);
                     }
 
-                    await ExecuteAsync(
-                            db,
-                            SqlDropColumn(schemaName, tableName, name),
-                            tx: own,
-                            cancellationToken: cancellationToken
-                        )
-                        .ConfigureAwait(false);
-                    await ExecuteAsync(
-                            db,
-                            SqlAddColumn(schemaName, tableName, definition),
-                            tx: own,
-                            cancellationToken: cancellationToken
-                        )
-                        .ConfigureAwait(false);
+                    await change(own).ConfigureAwait(false);
 
                     foreach (var unique in uniques)
                     {

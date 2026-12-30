@@ -189,7 +189,12 @@ var fullNameColumn = new DmColumn("FullName", typeof(string))
 - `GeneratedExpressionFunc` - Function that returns the expression for each database
 - `IsStored` - Whether the database stores the values
 
+**[Collation](./data-annotations#collations):**
+- `Collations` - Name of the collation in each database
+- `SetCollation(DbProviderType, string)` - Sets the collation in one database
+
 **Helper Methods:**
+- `GetCollation(DbProviderType)` - Gets the name of the collation for provider
 - `GetDefaultExpression(DbProviderType)` - Gets appropriate default expression for provider
 - `GetCheckExpression(DbProviderType)` - Gets appropriate check expression for provider
 - `GetGeneratedExpression(DbProviderType)` - Gets the expression of a generated column for provider

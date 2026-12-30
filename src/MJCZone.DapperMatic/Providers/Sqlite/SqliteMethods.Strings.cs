@@ -24,6 +24,14 @@ public partial class SqliteMethods
     }
 
     /// <inheritdoc/>
+    /// <remarks>An application can register collations with any name.</remarks>
+    protected override string SqlCollate(string collation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(collation);
+        return $"COLLATE {QuoteStoredName(collation)}";
+    }
+
+    /// <inheritdoc/>
     protected override string SqlInlinePrimaryKeyAutoIncrementColumnConstraint(DmColumn column, string columnType)
     {
         return "AUTOINCREMENT";

@@ -48,4 +48,11 @@ public class DmChangeRefusals
     /// </summary>
     /// <returns>The reason, or null when no reason is known.</returns>
     public virtual string? ForTableDrop() => null;
+
+    /// <summary>
+    /// Finds why the database would refuse another collation for a column.
+    /// </summary>
+    /// <param name="columnName">The name of the column in the database.</param>
+    /// <returns>The reason, or null if none is known.</returns>
+    public virtual string? ForCollation(string columnName) => null;
 }

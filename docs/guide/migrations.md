@@ -33,6 +33,7 @@ It does not do the following:
 - **It does not drop anything that you only remove from a model.** The column, index or constraint stays in the database until you [declare it as dropped](#dropping-columns-constraints-indexes-and-tables).
 - **It does not change your data.** Write your own code to fill a new column, split a column or insert seed data. Run that code after `MigrateAsync`.
 - **It does not manage views.**
+- **It does not change a collation**, unless you [turn that on](#changing-a-collation).
 
 This comparison is called *reconciliation*. You can also reconcile a single table without the migrator. See [Reconciliation Methods](./extension-methods/reconciliation-methods) for the full rules.
 
@@ -200,6 +201,23 @@ To change expressions yourself, set `UpdateGeneratedColumns` to `false`. The mig
 ```csharp
 var migrator = new DmMigrator(new DmMigrationOptions { UpdateGeneratedColumns = false });
 ```
+
+## Changing a collation
+
+If you change the [collation](./data-annotations#collations) of a column in your model, the migrator reports the difference as drift, and does not change the column. To let the migrator change it, set `UpdateCollations` to `true`:
+
+```csharp
+var migrator = new DmMigrator(new DmMigrationOptions { UpdateCollations = true });
+```
+
+This is off by default for two reasons. Your queries can find other rows afterwards. And the database builds the indexes that use the column again, which can take a while and block a large table.
+
+- **If the database refuses the change, the old collation stays.** The migrator lists the reason in `Blocked`, and the table becomes `Pending`. See [when each database refuses it](./extension-methods/column-methods#altercolumncollationifexistsasync).
+- **If you remove the collation from the model, nothing changes.** To go back to the default collation, name it.
+
+If you turn on `UpdateCollations` later, the migrator does not look at tables whose model did not change. Run `MigrateAsync(connection, force: true)` once.
+
+If an instance of the previous version restarts after the change, it does not put the old collation back. Its outcome is `Superseded`.
 
 ## Dropping columns, constraints, indexes and tables
 
@@ -591,6 +609,7 @@ A tenant's table can have a foreign key to a shared table. You do not need to na
 | `ApplyDrops` | `true` | Drop what you declare as dropped. |
 | `ReplaceIndexes` | `true` | Replace an index that differs from the model. |
 | `UpdateGeneratedColumns` | `true` | Change a generated column whose expression differs from the model. |
+| `UpdateCollations` | `false` | Change the collation of a column that differs from the model. |
 | `ThrowOnBlocked` | `false` | Throw an exception if any table is `Pending` after the run. |
 | `AppliedBy` | `null` | A name to save with each updated table, such as the machine name. |
 | `Log` | `null` | A callback that receives a message for each step. |

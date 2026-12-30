@@ -17,6 +17,7 @@ public class DmColumn
     private string? _generatedExpression;
     private Func<DbProviderType, string>? _generatedExpressionFunc;
     private Dictionary<DbProviderType, string> _providerDataTypes = new();
+    private Dictionary<DbProviderType, string> _collations = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DmColumn"/> class.
@@ -51,6 +52,7 @@ public class DmColumn
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="generatedExpressionFunc">A function that returns that expression for each database.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collations">The name of the collation in each database. See <see cref="Collations"/>.</param>
     [SetsRequiredMembers]
     public DmColumn(
         string columnName,
@@ -77,7 +79,8 @@ public class DmColumn
         string? referencedSchemaName = null,
         string? generatedExpression = null,
         Func<DbProviderType, string>? generatedExpressionFunc = null,
-        bool isStored = false
+        bool isStored = false,
+        Dictionary<DbProviderType, string>? collations = null
     )
         : this(
             null,
@@ -106,7 +109,8 @@ public class DmColumn
             referencedSchemaName,
             generatedExpression,
             generatedExpressionFunc,
-            isStored
+            isStored,
+            collations
         ) { }
 
     /// <summary>
@@ -139,6 +143,7 @@ public class DmColumn
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="generatedExpressionFunc">A function that returns that expression for each database.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collations">The name of the collation in each database. See <see cref="Collations"/>.</param>
     [SetsRequiredMembers]
     public DmColumn(
         string? schemaName,
@@ -167,7 +172,8 @@ public class DmColumn
         string? referencedSchemaName = null,
         string? generatedExpression = null,
         Func<DbProviderType, string>? generatedExpressionFunc = null,
-        bool isStored = false
+        bool isStored = false,
+        Dictionary<DbProviderType, string>? collations = null
     )
     {
         SchemaName = schemaName;
@@ -197,6 +203,7 @@ public class DmColumn
         GeneratedExpression = generatedExpression;
         GeneratedExpressionFunc = generatedExpressionFunc;
         IsStored = isStored;
+        _collations = collations ?? [];
     }
 
     /// <summary>
@@ -228,6 +235,17 @@ public class DmColumn
     /// </remarks>
     [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<DbProviderType, string> ProviderDataTypes => _providerDataTypes;
+
+    /// <summary>
+    /// Gets the name of the collation in each database. A collation decides how the database compares and sorts text.
+    /// </summary>
+    /// <remarks>
+    /// Without a name for a database, that database decides, and reconciliation does not compare the collation. A name for
+    /// <see cref="DbProviderType.Other"/> counts in every database without a name of its own. A column that DapperMatic reads
+    /// has a name only when it would get another collation without one.
+    /// </remarks>
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
+    public Dictionary<DbProviderType, string> Collations => _collations;
 
     /// <summary>
     /// Gets or sets the length of the column.
@@ -478,6 +496,18 @@ public class DmColumn
     public List<string> PreviousNames { get; set; } = [];
 
     /// <summary>
+    /// Gets or sets the collation that the column has in the database it was read from, also when that is the default one.
+    /// Null for a column that was not read, and for one whose type has no collation.
+    /// </summary>
+    internal string? StoredCollation { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether <see cref="StoredCollation"/> is the default one of that database, although
+    /// <see cref="Collations"/> has a name for it.
+    /// </summary>
+    internal bool HasDatabaseCollation { get; set; }
+
+    /// <summary>
     /// Determines whether the column is numeric.
     /// </summary>
     /// <returns><c>true</c> if the column is numeric; otherwise, <c>false</c>.</returns>
@@ -638,6 +668,7 @@ public class DmColumn
     public override string ToString()
     {
         return $"{ColumnName} ({string.Join(", ", ProviderDataTypes.Select(pdt => $"{pdt.Key}={pdt.Value}"))}) {(IsNullable ? "NULL" : "NOT NULL")}"
+            + $"{(Collations.Count > 0 ? $" COLLATE ({string.Join(", ", Collations.Select(c => $"{c.Key}={c.Value}"))})" : string.Empty)}"
             + $"{(IsPrimaryKey ? " PRIMARY KEY" : string.Empty)}"
             + $"{(IsUnique ? " UNIQUE" : string.Empty)}"
             + $"{(IsIndexed ? " INDEXED" : string.Empty)}"
@@ -667,6 +698,29 @@ public class DmColumn
     public DmColumn SetProviderDataType(DbProviderType providerType, string providerDataType)
     {
         ProviderDataTypes[providerType] = providerDataType;
+        return this;
+    }
+
+    /// <summary>
+    /// Gets the name of the collation in a database.
+    /// </summary>
+    /// <param name="providerType">The database provider type.</param>
+    /// <returns>The name, or null to leave the collation to the database.</returns>
+    public string? GetCollation(DbProviderType providerType)
+    {
+        var name = _collations.GetValueOrDefault(providerType) ?? _collations.GetValueOrDefault(DbProviderType.Other);
+        return string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+    }
+
+    /// <summary>
+    /// Sets the name of the collation in a database.
+    /// </summary>
+    /// <param name="providerType">The database provider type.</param>
+    /// <param name="collation">The name.</param>
+    /// <returns>The current <see cref="DmColumn"/> instance.</returns>
+    public DmColumn SetCollation(DbProviderType providerType, string collation)
+    {
+        _collations[providerType] = collation;
         return this;
     }
 
@@ -711,14 +765,15 @@ public class DmColumn
     /// <remarks>
     /// <see cref="DmTableFactory"/> caches one model per .NET type and shares its columns process-wide, so a
     /// column taken from a model must be copied, never modified. The copy has its own
-    /// <see cref="ProviderDataTypes"/> and <see cref="PreviousNames"/>, so changing those leaves the original
-    /// alone too.
+    /// <see cref="ProviderDataTypes"/>, <see cref="Collations"/> and <see cref="PreviousNames"/>, so changing those leaves
+    /// the original alone too.
     /// </remarks>
     /// <returns>A copy of this column.</returns>
     internal DmColumn Copy()
     {
         var copy = (DmColumn)MemberwiseClone();
         copy._providerDataTypes = new(_providerDataTypes);
+        copy._collations = new(_collations);
         copy.PreviousNames = [.. PreviousNames];
         return copy;
     }

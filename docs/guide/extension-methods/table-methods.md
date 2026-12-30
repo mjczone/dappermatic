@@ -303,7 +303,8 @@ A few things look different from the model that you wrote, or are missing:
 - PostgreSQL and SQL Server store expressions in their own words. For example, `age > 0` can come back as `([age]>(0))`.
 - A security policy on SQL Server that you created by hand calls your own function. Its condition is read as `EXISTS (SELECT 1 FROM [schema].[function]([column]))`.
 - On MySQL and MariaDB, a unique constraint and a unique index are the same thing. An ordinary one is in both `UniqueConstraints` and `Indexes`.
-- Features that a model cannot describe are not read. Examples are collations, comments, triggers, partitions, and a `DENY` on SQL Server.
+- A column has a collation in the model only if it would get another one without it. See [Collations](../data-annotations#collations).
+- Features that a model cannot describe are not read. Examples are comments, triggers, partitions, and a `DENY` on SQL Server.
 
 #### Copying a table to another kind of database
 
@@ -339,6 +340,8 @@ These are translated:
 - The current date and time, a new GUID, and values of any common type.
 - Functions such as the length of a text, `UPPER`, `LOWER`, `TRIM`, `SUBSTRING`, `REPLACE`, `COALESCE`, `NULLIF`, `ABS`, `ROUND`, `FLOOR`, `CEILING`, and the year, month and day of a date.
 - Joined texts, and casts that do the same in every database.
+
+Each database has its own collations, so a column gets the default one of the new database, and `NotTranslated` lists the original one. To choose the collation, set it for the other database before you translate: `column.SetCollation(DbProviderType.PostgreSql, "C")`.
 
 These are left out: your own functions, regular expressions, `COLLATE`, `LIKE` with `ESCAPE`, and what only one database has, such as policies and [indexes for one database](../data-annotations#indexes-for-one-database).
 

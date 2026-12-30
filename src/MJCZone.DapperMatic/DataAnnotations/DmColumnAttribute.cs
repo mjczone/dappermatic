@@ -40,6 +40,7 @@ public sealed class DmColumnAttribute : Attribute
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collation">The collation of the column, which decides how the database compares and sorts its text. Collations have other names in each database, for example <c>{sqlserver:Latin1_General_CS_AS,mysql:utf8mb4_bin}</c>. Null, the default, leaves it to the database.</param>
     public DmColumnAttribute(
         string? columnName = null,
         string? providerDataType = null,
@@ -61,7 +62,8 @@ public sealed class DmColumnAttribute : Attribute
         DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
         string? referencedSchemaName = null,
         string? generatedExpression = null,
-        bool isStored = false
+        bool isStored = false,
+        string? collation = null
     )
     {
         ColumnName = columnName;
@@ -90,6 +92,7 @@ public sealed class DmColumnAttribute : Attribute
         OnUpdate = onUpdate;
         GeneratedExpression = generatedExpression;
         IsStored = isStored;
+        Collation = collation;
     }
 
     /// <summary>
@@ -137,6 +140,12 @@ public sealed class DmColumnAttribute : Attribute
     /// Gets a value indicating whether the database stores the values of a generated column.
     /// </summary>
     public bool IsStored { get; }
+
+    /// <summary>
+    /// Gets the collation of the column, with a name for each database.
+    /// Format: {sqlserver:Latin1_General_CS_AS,mysql:utf8mb4_bin}. One name without a database counts in all of them.
+    /// </summary>
+    public string? Collation { get; }
 
     /// <summary>
     /// Gets a value indicating whether the column is nullable.

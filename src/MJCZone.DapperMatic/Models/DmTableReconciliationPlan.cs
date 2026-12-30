@@ -104,6 +104,12 @@ public sealed class DmTableReconciliationPlan
     public IReadOnlyList<DmGeneratedColumnUpdate> GeneratedColumnUpdates { get; init; } = [];
 
     /// <summary>
+    /// Gets the columns to give another collation, because the model declares another one. Planned only when the plan was asked
+    /// to update collations; otherwise the differences appear in <see cref="Drift"/>.
+    /// </summary>
+    public IReadOnlyList<DmCollationUpdate> CollationUpdates { get; init; } = [];
+
+    /// <summary>
     /// Gets the indexes that this database has without a part that the model declares, each with a note that says which part.
     /// </summary>
     /// <remarks>
@@ -165,6 +171,7 @@ public sealed class DmTableReconciliationPlan
         || Drops.Count > 0
         || IndexReplacements.Count > 0
         || GeneratedColumnUpdates.Count > 0
+        || CollationUpdates.Count > 0
         || ProviderElementChanges.Count > 0;
 
     /// <summary>

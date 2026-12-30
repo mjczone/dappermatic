@@ -173,10 +173,10 @@ public abstract partial class DatabaseMethodsTests
         var read = (await db.GetTableAsync(schema, tableName))!;
 
         // What was read is what is there
-        var plan = await db.GetTableReconciliationPlanAsync(read, applySafeAlterations: true, replaceIndexes: true, updateGeneratedColumns: true);
+        var plan = await db.GetTableReconciliationPlanAsync(read, applySafeAlterations: true, replaceIndexes: true, updateGeneratedColumns: true, updateCollations: true);
         Assert.True(plan.Drift.Count == 0, string.Join("\n", plan.Drift));
         Assert.True(plan.Blocked.Count == 0, string.Join("\n", plan.Blocked));
-        Assert.False(plan.HasChanges, string.Join("; ", [.. plan.Additions, .. plan.GeneratedColumnUpdates]));
+        Assert.False(plan.HasChanges, string.Join("; ", [.. plan.Additions, .. plan.GeneratedColumnUpdates, .. plan.CollationUpdates]));
 
         var referencing = (await db.GetTablesAsync(schema))
             .SelectMany(t => t.ForeignKeyConstraints)

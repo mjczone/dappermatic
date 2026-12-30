@@ -34,6 +34,11 @@ public static partial class DbConnectionExtensions
     /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
     /// row again when the values are stored. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateCollations">
+    /// Whether to change the collation of a column when the model declares another one. The database builds the indexes that use
+    /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -44,6 +49,7 @@ public static partial class DbConnectionExtensions
         bool applyDrops = false,
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
+        bool updateCollations = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.GetTableReconciliationPlanAsync(
@@ -53,6 +59,7 @@ public static partial class DbConnectionExtensions
             applyDrops,
             replaceIndexes,
             updateGeneratedColumns,
+            updateCollations,
             tx,
             cancellationToken
         );
@@ -80,6 +87,11 @@ public static partial class DbConnectionExtensions
     /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
     /// row again when the values are stored. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateCollations">
+    /// Whether to change the collation of a column when the model declares another one. The database builds the indexes that use
+    /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -91,6 +103,7 @@ public static partial class DbConnectionExtensions
         bool applyDrops = false,
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
+        bool updateCollations = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -103,6 +116,7 @@ public static partial class DbConnectionExtensions
                 applyDrops,
                 replaceIndexes,
                 updateGeneratedColumns,
+                updateCollations,
                 tx,
                 cancellationToken
             )
@@ -132,6 +146,11 @@ public static partial class DbConnectionExtensions
     /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
     /// row again when the values are stored. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateCollations">
+    /// Whether to change the collation of a column when the model declares another one. The database builds the indexes that use
+    /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -143,6 +162,7 @@ public static partial class DbConnectionExtensions
         bool applyDrops = false,
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
+        bool updateCollations = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -155,6 +175,7 @@ public static partial class DbConnectionExtensions
                 applyDrops,
                 replaceIndexes,
                 updateGeneratedColumns,
+                updateCollations,
                 includeProviderElements: true,
                 release: elements.HasFlag(DmReconcileElements.ProviderElements)
                 && table.ProviderElements.Any(e => e.ProviderType == Database(db).ProviderType)
@@ -189,6 +210,11 @@ public static partial class DbConnectionExtensions
     /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
     /// row again when the values are stored. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateCollations">
+    /// Whether to change the collation of a column when the model declares another one. The database builds the indexes that use
+    /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
@@ -212,6 +238,7 @@ public static partial class DbConnectionExtensions
         bool applyDrops = false,
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
+        bool updateCollations = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) =>
@@ -222,6 +249,7 @@ public static partial class DbConnectionExtensions
             applyDrops,
             replaceIndexes,
             updateGeneratedColumns,
+            updateCollations,
             tx,
             cancellationToken
         );
@@ -249,6 +277,11 @@ public static partial class DbConnectionExtensions
     /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
     /// row again when the values are stored. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateCollations">
+    /// Whether to change the collation of a column when the model declares another one. The database builds the indexes that use
+    /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
@@ -273,6 +306,7 @@ public static partial class DbConnectionExtensions
         bool applyDrops = false,
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
+        bool updateCollations = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -285,6 +319,7 @@ public static partial class DbConnectionExtensions
                 applyDrops,
                 replaceIndexes,
                 updateGeneratedColumns,
+                updateCollations,
                 tx,
                 cancellationToken
             )
@@ -314,6 +349,11 @@ public static partial class DbConnectionExtensions
     /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
     /// row again when the values are stored. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateCollations">
+    /// Whether to change the collation of a column when the model declares another one. The database builds the indexes that use
+    /// the column again, and refuses the change when it makes two rows of a unique one equal. Otherwise the difference is
+    /// reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
@@ -338,6 +378,7 @@ public static partial class DbConnectionExtensions
         bool applyDrops = false,
         bool replaceIndexes = false,
         bool updateGeneratedColumns = false,
+        bool updateCollations = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -352,7 +393,8 @@ public static partial class DbConnectionExtensions
                 tx,
                 cancellationToken,
                 replaceIndexes: replaceIndexes,
-                updateGeneratedColumns: updateGeneratedColumns
+                updateGeneratedColumns: updateGeneratedColumns,
+                updateCollations: updateCollations
             )
             .ConfigureAwait(false);
     }
@@ -372,6 +414,7 @@ public static partial class DbConnectionExtensions
     /// <param name="inTransaction">Whether the connection is in a transaction, also when <paramref name="tx"/> is null.</param>
     /// <param name="replaceIndexes">Whether to replace indexes that differ.</param>
     /// <param name="updateGeneratedColumns">Whether to change generated columns with another expression.</param>
+    /// <param name="updateCollations">Whether to change columns with another collation.</param>
     /// <returns>What was done.</returns>
     internal static async Task<DmTableReconciliationResult> ReconcileTableAsync(
         this IDbConnection db,
@@ -385,7 +428,8 @@ public static partial class DbConnectionExtensions
         IReadOnlyList<DmTable>? relatedTables = null,
         bool inTransaction = false,
         bool replaceIndexes = false,
-        bool updateGeneratedColumns = false
+        bool updateGeneratedColumns = false,
+        bool updateCollations = false
     )
     {
         var methods = Database(db);
@@ -408,7 +452,8 @@ public static partial class DbConnectionExtensions
                             cancellationToken,
                             inTransaction: true,
                             replaceIndexes: replaceIndexes,
-                            updateGeneratedColumns: updateGeneratedColumns
+                            updateGeneratedColumns: updateGeneratedColumns,
+                            updateCollations: updateCollations
                         ),
                     cancellationToken: cancellationToken
                 )
@@ -433,6 +478,7 @@ public static partial class DbConnectionExtensions
                 applyDrops,
                 replaceIndexes,
                 updateGeneratedColumns,
+                updateCollations,
                 includeProviderElements: !appliesElements && !providerElementsFollow,
                 release,
                 tx,
@@ -535,6 +581,7 @@ public static partial class DbConnectionExtensions
                     applyDrops,
                     replaceIndexes,
                     updateGeneratedColumns,
+                    updateCollations,
                     includeProviderElements: false,
                     release,
                     tx,
@@ -568,6 +615,7 @@ public static partial class DbConnectionExtensions
             [
                 .. plan.Alterations.Where(methods.NeedsRelease).Select(a => a.ColumnName),
                 .. generatedColumnUpdates.Select(u => u.ColumnName),
+                .. plan.CollationUpdates.Select(u => u.ColumnName),
                 .. plan.Drops.Where(d => d.ElementType == DmSchemaElementType.Column).Select(d => d.Name),
             ];
             if (columns.Count > 0)
@@ -655,6 +703,42 @@ public static partial class DbConnectionExtensions
                         DmSchemaElementType.Column,
                         alteration.ColumnName,
                         $"{string.Join("; ", alteration.Changes)} refused by the database: {refusal}"
+                    )
+                );
+            }
+        }
+
+        var updatedCollations = new List<DmCollationUpdate>();
+        foreach (var update in plan.CollationUpdates)
+        {
+            var refusal = await methods
+                .TryChangeAsync(
+                    db,
+                    () =>
+                        methods.AlterColumnCollationIfExistsAsync(
+                            db,
+                            table.SchemaName,
+                            table.TableName,
+                            update.ColumnName,
+                            update.Collation,
+                            tx,
+                            cancellationToken
+                        ),
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (refusal is null)
+            {
+                updatedCollations.Add(update);
+            }
+            else
+            {
+                refused.Add(
+                    new DmSchemaAddition(
+                        DmSchemaElementType.Column,
+                        update.ColumnName,
+                        $"changing its collation to {update.Collation} was refused by the database: {refusal}"
                     )
                 );
             }
@@ -831,6 +915,7 @@ public static partial class DbConnectionExtensions
                         applyDrops,
                         replaceIndexes,
                         updateGeneratedColumns,
+                        updateCollations,
                         includeProviderElements: false,
                         release,
                         tx,
@@ -869,6 +954,7 @@ public static partial class DbConnectionExtensions
             Dropped = dropped,
             ReplacedIndexes = replaced,
             UpdatedGeneratedColumns = updated,
+            UpdatedCollations = updatedCollations,
             ReducedIndexes = plan.ReducedIndexes,
             IgnoredIndexes = plan.IgnoredIndexes,
             Drift = drift,
@@ -898,6 +984,7 @@ public static partial class DbConnectionExtensions
         bool applyDrops,
         bool replaceIndexes,
         bool updateGeneratedColumns,
+        bool updateCollations,
         bool includeProviderElements,
         DmChangeRelease? release,
         IDbTransaction? tx,
@@ -1015,6 +1102,7 @@ public static partial class DbConnectionExtensions
                 updateGeneratedColumns
                 && table.Columns.Any(c => c.GetGeneratedExpression(Database(db).ProviderType) is not null)
             )
+            || (updateCollations && table.Columns.Any(c => c.GetCollation(Database(db).ProviderType) is not null))
             || table.Columns.Any(c => c.PreviousNames.Count > 0)
                 ? await Database(db).GetChangeRefusalsAsync(db, actual, release, tx, cancellationToken).ConfigureAwait(false)
                 : DmChangeRefusals.None;
@@ -1136,7 +1224,8 @@ public static partial class DbConnectionExtensions
             elements.HasFlag(DmReconcileElements.Indexes) ? table.GetIndexesForOthers(Database(db).ProviderType) : [],
             replaceIndexes,
             changedGeneratedColumns,
-            updateGeneratedColumns
+            updateGeneratedColumns,
+            updateCollations
         );
 
         RequireSupportedNames(Database(db), plan);

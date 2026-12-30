@@ -7,6 +7,9 @@ namespace MJCZone.DapperMatic.Providers.Sqlite;
 /// </summary>
 internal static class SqliteSqlParser
 {
+    // The collation of a column without a COLLATE clause
+    private const string BinaryCollation = "BINARY";
+
     /// <summary>
     /// Parses a CREATE TABLE statement to extract the table schema.
     /// </summary>
@@ -53,6 +56,15 @@ internal static class SqliteSqlParser
                 case SqliteClauseType.Generated when column is not null:
                     column.GeneratedExpression = StripParentheses(clause.Expression);
                     column.IsStored = clause.IsStored;
+                    break;
+                case SqliteClauseType.Collate when column is not null && clause.Collation is { } collation:
+                    column.StoredCollation = collation;
+                    column.Collations.Clear();
+                    if (!collation.Equals(BinaryCollation, StringComparison.OrdinalIgnoreCase))
+                    {
+                        column.SetCollation(DbProviderType.Sqlite, collation);
+                    }
+
                     break;
                 case SqliteClauseType.ForeignKey:
                     AddForeignKeyConstraint(table, column, clause);
@@ -108,6 +120,7 @@ internal static class SqliteSqlParser
         {
             // SQLite allows nulls unless the column says NOT NULL
             IsNullable = true,
+            StoredCollation = BinaryCollation,
         };
     }
 

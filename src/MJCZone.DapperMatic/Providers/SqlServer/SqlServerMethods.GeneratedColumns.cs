@@ -23,6 +23,15 @@ public partial class SqlServerMethods
             return column;
         }
 
+        if (column.GetCollation(ProviderType) is not null)
+        {
+            throw new ArgumentException(
+                $"Column '{column.ColumnName}' is generated, and SQL Server takes its collation from the expression. Write "
+                    + "COLLATE in the expression instead.",
+                nameof(column)
+            );
+        }
+
         var supported = column.Copy();
         (supported.Length, supported.Precision, supported.Scale) = (null, null, null);
         supported.IsNullable =
@@ -76,11 +85,12 @@ public partial class SqlServerMethods
     protected override async Task<List<string>> GetOtherColumnFeaturesAsync(
         IDbConnection db,
         DmColumn column,
+        bool isDropped,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     )
     {
-        var (sql, parameters) = SqlGetOtherColumnFeatures(column.SchemaName, column.TableName, column.ColumnName);
+        var (sql, parameters) = SqlGetOtherColumnFeatures(column.SchemaName, column.TableName, column.ColumnName, isDropped);
         return await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
     }

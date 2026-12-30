@@ -693,6 +693,34 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         Assert.True(await pg.DropRoleIfExistsAsync("Dm Member"));
     }
 
+    [Fact]
+    public async Task Policies_step_aside_for_a_collation_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        const string collation = "C";
+        static DmTable Members(bool withCollation)
+        {
+            var table = Guide("members", new DmPostgreSqlPolicy("admins", "role = 'admin'"));
+            if (withCollation)
+            {
+                table.Columns.Single(c => c.ColumnName == "role").SetCollation(DbProviderType.PostgreSql, collation);
+            }
+
+            return table;
+        }
+
+        Assert.True((await PolicyMigrator(Members(false)).MigrateAsync(db)).IsComplete);
+
+        // The migrator without the setting reports it, and leaves the policy alone
+        var model = Members(true);
+        Assert.Contains((await db.GetTableReconciliationPlanAsync(model)).Drift, d => d.Name == "role");
+        var result = await db.ReconcileTableAsync(model, updateCollations: true);
+        Assert.Empty(result.Blocked);
+        Assert.Single(result.UpdatedCollations);
+        Assert.Equal(["admins"], await db.PostgreSql().GetPolicyNamesAsync("rls", "members"));
+        Assert.Equal(collation, (await db.GetColumnAsync("rls", "members", "role"))!.GetCollation(DbProviderType.PostgreSql));
+    }
+
     /// <summary>
     /// The policy of one table reads a column of another. It steps aside too, whether or not its own model changes.
     /// </summary>

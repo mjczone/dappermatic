@@ -36,7 +36,9 @@ public partial class SqlServerMethods
                 c.DATETIME_PRECISION AS datetime_precision,
                 c.NUMERIC_SCALE AS numeric_scale,
                 computed.definition AS generated_expression,
-                COALESCE(computed.is_persisted, 0) AS is_stored
+                COALESCE(computed.is_persisted, 0) AS is_stored,
+                c.COLLATION_NAME AS collation_name,
+                CONVERT(sysname, DATABASEPROPERTYEX(DB_NAME(), 'Collation')) AS database_collation
 
             FROM INFORMATION_SCHEMA.TABLES t
                 LEFT OUTER JOIN INFORMATION_SCHEMA.COLUMNS c ON t.TABLE_SCHEMA = c.TABLE_SCHEMA and t.TABLE_NAME = c.TABLE_NAME
@@ -71,7 +73,9 @@ public partial class SqlServerMethods
             int? datetime_precision,
             int? numeric_scale,
             string? generated_expression,
-            bool is_stored
+            bool is_stored,
+            string? collation_name,
+            string? database_collation
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
@@ -504,6 +508,17 @@ public partial class SqlServerMethods
                         : null,
                     isStored: tableColumn.is_stored
                 );
+
+                // The collation of a computed column comes from its expression
+                column.StoredCollation = tableColumn.collation_name;
+                if (
+                    tableColumn.collation_name is { } collation
+                    && tableColumn.generated_expression is null
+                    && !collation.Equals(tableColumn.database_collation, StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    column.SetCollation(ProviderType, collation);
+                }
 
                 // Apply standardized auto-increment detection
                 column.IsAutoIncrement = DetermineIsAutoIncrement(

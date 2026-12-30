@@ -421,7 +421,8 @@ public static class DmTableFactory
                 generatedExpression: string.IsNullOrWhiteSpace(columnAttribute?.GeneratedExpression)
                     ? null
                     : columnAttribute.GeneratedExpression,
-                isStored: columnAttribute?.IsStored ?? false
+                isStored: columnAttribute?.IsStored ?? false,
+                collations: TypeMappingHelpers.ParseProviderDataTypes(columnAttribute?.Collation)
             );
             column.PreviousNames = [.. columnAttribute?.PreviousNames ?? []];
             columns.Add(column);

@@ -502,6 +502,7 @@ public class Product
 - `defaultExpression` - Default value expression
 - `generatedExpression` - Expression that the database calculates the column from (see [Generated columns](#generated-columns))
 - `isStored` - Whether the database stores the values of a generated column
+- `collation` - How the database compares and sorts the text (see [Collations](#collations))
 - `isForeignKey` - Whether column is a foreign key
 - `referencedTableName` - Referenced table for foreign keys
 - `referencedSchemaName` - Schema of the referenced table. Omit it if it is the table's own schema
@@ -797,6 +798,41 @@ SQL Server ignores the type, length and precision in your model. To choose the t
 :::
 
 If the databases need different expressions, use a `DmColumn` with [`GeneratedExpressionFunc`](./models#dmcolumn). To change an expression later, see [Changing a generated column](./migrations#changing-a-generated-column).
+
+## Collations
+
+A collation decides how a database compares and sorts text. For example, it decides whether `anna` and `ANNA` are the same. Each database has its own collations, so name one for each database that you use:
+
+```csharp
+[DmTable("app", "users")]
+public class User
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public int Id { get; set; }
+
+    [DmColumn("code", length: 20, collation: "{sqlserver:Latin1_General_BIN2,postgresql:C,mysql:utf8mb4_bin,sqlite:NOCASE}")]
+    public string Code { get; set; } = string.Empty;
+}
+```
+
+If you use only one database, you can write only the name: `collation: "utf8mb4_bin"`.
+
+If you do not name a collation, the column gets the default one:
+
+| Database | Default collation of a new column |
+|---|---|
+| SQL Server | The default of the database |
+| PostgreSQL | The default of the database |
+| MySQL, MariaDB | `utf8mb4_unicode_ci`. DapperMatic creates every table with it. |
+| SQLite | `BINARY` |
+
+Some databases have special rules:
+
+- **PostgreSQL:** To name the schema of a collation, use double quotes: `"\"app\".\"my_collation\""`. Uppercase and lowercase letters are different.
+- **SQL Server:** A generated column takes its collation from the expression. Write `COLLATE` in the expression instead.
+- **MySQL, MariaDB:** The collation also decides the character set. `latin1_bin` creates a `latin1` column.
+
+To change a collation later, see [Changing a collation](./migrations#changing-a-collation).
 
 ## Index Annotations
 

@@ -62,6 +62,11 @@ internal sealed class SqliteClause(SqliteClauseType type, int start, int end, Sq
     public bool IsStored { get; init; }
 
     /// <summary>
+    /// Gets the name of a collation.
+    /// </summary>
+    public string? Collation { get; init; }
+
+    /// <summary>
     /// Gets the table that a foreign key references.
     /// </summary>
     public string? ReferencedTableName { get; init; }

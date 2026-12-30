@@ -169,8 +169,32 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
         }
     }
 
+    private void TranslateCollation(DmColumn column)
+    {
+        var own = column.Collations.GetValueOrDefault(target.ProviderType);
+        var collation = column.GetCollation(source.ProviderType);
+        column.Collations.Clear();
+        if (own is not null)
+        {
+            column.SetCollation(target.ProviderType, own);
+        }
+        else if (collation is not null && !column.HasDatabaseCollation)
+        {
+            _notTranslated.Add(
+                new DmUntranslatedPart(
+                    DmSchemaElementType.Column,
+                    column.ColumnName,
+                    $"COLLATE {collation}",
+                    "each database has collations of its own, and the translated column has the default one",
+                    isLeftOut: false
+                )
+            );
+        }
+    }
+
     private DmColumn TranslateType(DmColumn column)
     {
+        TranslateCollation(column);
         var sourceType = column.GetProviderDataType(source.ProviderType);
         column.ProviderDataTypes.Remove(source.ProviderType);
         if (column.Length >= UnlimitedLength)

@@ -186,6 +186,7 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -215,6 +216,7 @@ public abstract partial class DatabaseMethodsBase
         string? referencedSchemaName = null,
         string? generatedExpression = null,
         bool isStored = false,
+        string? collation = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -247,7 +249,10 @@ public abstract partial class DatabaseMethodsBase
                     defaultExpression: defaultExpression,
                     referencedSchemaName: referencedSchemaName,
                     generatedExpression: generatedExpression,
-                    isStored: isStored
+                    isStored: isStored,
+                    collations: collation == null
+                        ? null
+                        : new Dictionary<DbProviderType, string> { { ProviderType, collation } }
                 ),
                 tx,
                 cancellationToken

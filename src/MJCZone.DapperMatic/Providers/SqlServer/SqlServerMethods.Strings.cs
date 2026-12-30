@@ -92,7 +92,7 @@ public partial class SqlServerMethods
         bool isNullable
     )
     {
-        var collate = collation is null ? string.Empty : $" COLLATE {collation}";
+        var collate = collation is null ? string.Empty : $" {SqlCollate(collation)}";
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} ALTER COLUMN {GetQuotedIdentifier(columnName)} {sqlType}{collate} {(isNullable ? "NULL" : "NOT NULL")}";
     }
 
@@ -145,22 +145,41 @@ public partial class SqlServerMethods
     }
 
     /// <summary>
+    /// Generates an SQL query that finds the columns of a table that a foreign key references.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <returns>The SQL query and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetReferencedColumns(string? schemaName, string tableName)
+    {
+        const string sql = """
+            SELECT DISTINCT COL_NAME(referenced_object_id, referenced_column_id)
+            FROM sys.foreign_key_columns
+            WHERE referenced_object_id = OBJECT_ID(@table)
+            """;
+
+        return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName) });
+    }
+
+    /// <summary>
     /// Generates SQL that finds what a column has that DapperMatic does not read.
     /// </summary>
     /// <param name="schemaName">The schema name.</param>
     /// <param name="tableName">The table name.</param>
     /// <param name="columnName">The column name.</param>
+    /// <param name="isDropped">Whether the column itself is dropped too, and not only the constraints that use it.</param>
     /// <returns>The SQL query and its parameters. Each row describes one thing.</returns>
     protected virtual (string sql, object parameters) SqlGetOtherColumnFeatures(
         string? schemaName,
         string tableName,
-        string columnName
+        string columnName,
+        bool isDropped
     )
     {
         const string sql = """
             SELECT 'permissions on only this column'
             FROM sys.columns c
-            WHERE c.object_id = OBJECT_ID(@table) AND c.name = @columnName AND EXISTS (
+            WHERE @isDropped = 1 AND c.object_id = OBJECT_ID(@table) AND c.name = @columnName AND EXISTS (
                 SELECT 1 FROM sys.database_permissions p
                 WHERE p.class = 1 AND p.major_id = c.object_id AND p.minor_id = c.column_id
             )
@@ -168,7 +187,7 @@ public partial class SqlServerMethods
             SELECT 'extended property ' + p.name
             FROM sys.columns c
                 JOIN sys.extended_properties p ON p.class = 1 AND p.major_id = c.object_id AND p.minor_id = c.column_id
-            WHERE c.object_id = OBJECT_ID(@table) AND c.name = @columnName
+            WHERE @isDropped = 1 AND c.object_id = OBJECT_ID(@table) AND c.name = @columnName
             UNION ALL
             SELECT 'check constraint ' + name + ', which is disabled or not trusted'
             FROM sys.check_constraints
@@ -182,7 +201,7 @@ public partial class SqlServerMethods
                 AND COL_NAME(fc.parent_object_id, fc.parent_column_id) = @columnName
             """;
 
-        return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), columnName });
+        return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), columnName, isDropped });
     }
 
     #endregion // Column Strings
@@ -272,8 +291,10 @@ public partial class SqlServerMethods
     /// Generates SQL that returns 1 if some rows have the same values in the keys of an index, and 0 otherwise.
     /// </summary>
     /// <param name="index">The index.</param>
+    /// <param name="columnName">The name of a column that gets another collation, or null.</param>
+    /// <param name="collation">That collation.</param>
     /// <returns>The SQL statement.</returns>
-    protected virtual string SqlHasDuplicates(DmIndex index)
+    protected virtual string SqlHasDuplicates(DmIndex index, string? columnName = null, string? collation = null)
     {
         var where = string.Empty;
         if (index.Condition is not null)
@@ -282,8 +303,13 @@ public partial class SqlServerMethods
             where = $" WHERE {index.Condition}";
         }
 
+        var keys = index.Columns.Select(c =>
+            collation is not null && c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase)
+                ? $"{QuoteName(c.ColumnName)} {SqlCollate(collation)}"
+                : QuoteName(c.ColumnName)
+        );
         return $"SELECT CASE WHEN EXISTS (SELECT 1 FROM {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)}{where}"
-            + $" GROUP BY {string.Join(", ", index.Columns.Select(c => QuoteName(c.ColumnName)))} HAVING COUNT(*) > 1)"
+            + $" GROUP BY {string.Join(", ", keys)} HAVING COUNT(*) > 1)"
             + " THEN 1 ELSE 0 END";
     }
 

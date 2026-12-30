@@ -183,6 +183,25 @@ internal sealed class SqliteTableDefinition
     }
 
     /// <summary>
+    /// Gives a column another collation.
+    /// </summary>
+    /// <param name="columnName">The name of the column.</param>
+    /// <param name="collateClause">The new clause.</param>
+    public void ReplaceCollation(string columnName, string collateClause)
+    {
+        var column = GetColumn(columnName);
+        var clauses = column.GetClauses().FindAll(c => c.Type == SqliteClauseType.Collate);
+        if (clauses.Count == 0)
+        {
+            column.AddClause(collateClause);
+            return;
+        }
+
+        // SQLite uses the last one
+        column.ReplaceClause(clauses[^1], collateClause);
+    }
+
+    /// <summary>
     /// Adds a clause to a column.
     /// </summary>
     /// <param name="columnName">The name of the column.</param>

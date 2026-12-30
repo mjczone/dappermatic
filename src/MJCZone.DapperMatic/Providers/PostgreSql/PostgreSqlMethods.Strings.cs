@@ -278,6 +278,13 @@ public partial class PostgreSqlMethods
         return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), columnName });
     }
 
+    /// <inheritdoc/>
+    protected override string SqlCollate(string collation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(collation);
+        return $"COLLATE {QuoteCollation(collation)}";
+    }
+
     /// <summary>
     /// Generates an SQL query that finds what a column has that DapperMatic does not read.
     /// </summary>
@@ -294,13 +301,8 @@ public partial class PostgreSqlMethods
         const string sql = """
             SELECT found.feature
             FROM pg_catalog.pg_attribute a
-                JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
                 CROSS JOIN LATERAL (
-                    SELECT 'collation ' || c.collname AS feature
-                    FROM pg_catalog.pg_collation c
-                    WHERE c.oid = a.attcollation AND a.attcollation <> t.typcollation
-                    UNION ALL
-                    SELECT 'permissions on only this column' WHERE a.attacl IS NOT NULL
+                    SELECT 'permissions on only this column' AS feature WHERE a.attacl IS NOT NULL
                     UNION ALL
                     SELECT 'a comment' WHERE pg_catalog.col_description(a.attrelid, a.attnum) IS NOT NULL
                     UNION ALL

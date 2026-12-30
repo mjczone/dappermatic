@@ -201,17 +201,7 @@ public partial class MySqlMethods
     {
         var text = definition.Trim();
 
-        // The type runs from the start through any length and numeric modifiers:
-        // "varchar(50)", "decimal(10,2) unsigned zerofill".
-        var type = Regex.Match(
-            MaskQuotedAndParenthesised(text),
-            @"^[A-Za-z][A-Za-z0-9_]*(\s*\([^)]*\))?(\s+(unsigned|signed|zerofill)\b)*(?=\s|$)",
-            RegexOptions.IgnoreCase
-        );
-        if (!type.Success)
-        {
-            throw new InvalidOperationException($"Cannot find the data type in the column definition '{definition}'.");
-        }
+        var type = FindColumnType(text);
 
         // Drop the existing nullability. DEFAULT NULL is a default, not nullability, so it stays -- unless the
         // column becomes NOT NULL, where that default is invalid.
@@ -263,6 +253,18 @@ public partial class MySqlMethods
         // Nothing before the end of the type has moved, so it can be replaced last.
         return (sqlType.Trim() + text[type.Length..]).Trim();
     }
+
+    // The type runs from the start through any length and numeric modifiers:
+    // "varchar(50)", "decimal(10,2) unsigned zerofill".
+    private static Match FindColumnType(string definition) =>
+        Regex.Match(
+            MaskQuotedAndParenthesised(definition),
+            @"^[A-Za-z][A-Za-z0-9_]*(\s*\([^)]*\))?(\s+(unsigned|signed|zerofill)\b)*(?=\s|$)",
+            RegexOptions.IgnoreCase
+        )
+            is { Success: true } type
+            ? type
+            : throw new InvalidOperationException($"Cannot find the data type in the column definition '{definition}'.");
 
     /// <summary>
     /// Retrieves the complete column definition for MySQL CHANGE syntax.

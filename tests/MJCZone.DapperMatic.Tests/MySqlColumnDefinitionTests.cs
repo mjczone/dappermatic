@@ -69,4 +69,20 @@ public class MySqlColumnDefinitionTests
     {
         Assert.Equal(expected, MySqlMethods.RestateColumnDefinition(definition, sqlType, isNullable));
     }
+
+    [Theory]
+    [InlineData("varchar(50) DEFAULT NULL", "varchar(50) COLLATE new DEFAULT NULL")]
+    [InlineData("varchar(50) CHARACTER SET latin1 NOT NULL", "varchar(50) COLLATE new NOT NULL")]
+    [InlineData(
+        "varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT ' COLLATE x' COMMENT 'a COLLATE b'",
+        "varchar(50) COLLATE new NOT NULL DEFAULT ' COLLATE x' COMMENT 'a COLLATE b'"
+    )]
+    [InlineData(
+        "varchar(9) COLLATE utf8mb4_bin GENERATED ALWAYS AS (upper(`a` collate utf8mb4_bin)) STORED",
+        "varchar(9) COLLATE new GENERATED ALWAYS AS (upper(`a` collate utf8mb4_bin)) STORED"
+    )]
+    [InlineData("enum('a b','c') COLLATE utf8mb4_bin NOT NULL", "enum('a b','c') COLLATE new NOT NULL")]
+    [InlineData("text", "text COLLATE new")]
+    public void Restating_a_collation_changes_nothing_else(string definition, string expected) =>
+        Assert.Equal(expected, MySqlMethods.RestateCollation(definition, "COLLATE new"));
 }

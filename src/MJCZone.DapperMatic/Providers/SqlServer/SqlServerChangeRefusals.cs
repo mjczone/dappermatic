@@ -20,6 +20,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
     private readonly HashSet<string> _withStatistics;
     private readonly HashSet<string> _generated;
     private readonly HashSet<string> _inKey;
+    private readonly HashSet<string> _referenced;
     private readonly HashSet<string> _inIndex;
     private readonly Dictionary<string, string> _types;
 
@@ -31,11 +32,13 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
     /// part of the table, such as a computed column or an index, and the object ID.</param>
     /// <param name="dependentsOnDrop">Those that are still there when the table is dropped.</param>
     /// <param name="columnsWithStatistics">The columns with statistics created by hand.</param>
+    /// <param name="referencedColumns">The columns that a foreign key references, also one of another table.</param>
     public SqlServerChangeRefusals(
         DmTable table,
         IReadOnlyList<(string? ColumnName, string Dependent, int IsPartOfTable, int DependentId)> dependents,
         IReadOnlyList<(string? ColumnName, string Dependent, int IsPartOfTable, int DependentId)> dependentsOnDrop,
-        IEnumerable<string> columnsWithStatistics
+        IEnumerable<string> columnsWithStatistics,
+        IEnumerable<string> referencedColumns
     )
     {
         var names = StringComparer.OrdinalIgnoreCase;
@@ -48,6 +51,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
         _dependentsOnDrop = [.. dependentsOnDrop.Where(d => d.IsPartOfTable == 0).Select(d => d.Dependent).Distinct()];
         _filteredIndexes = table.Indexes.Select(ix => $"filtered index {ix.IndexName}").ToHashSet(names);
         _withStatistics = columnsWithStatistics.ToHashSet(names);
+        _referenced = referencedColumns.ToHashSet(names);
         _generated = table.Columns.Where(c => c.GeneratedExpression is not null).Select(c => c.ColumnName).ToHashSet(names);
         _inKey = (table.PrimaryKeyConstraint?.Columns ?? [])
             .Concat(table.ForeignKeyConstraints.SelectMany(fk => fk.SourceColumns))
@@ -136,6 +140,17 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
                 ? "SQL Server cannot drop a column that has statistics created by hand"
                 : null
         );
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Indexes, unique constraints and checks are dropped and created again. A filtered index is one of them.
+    /// </remarks>
+    public override string? ForCollation(string columnName) =>
+        _generated.Contains(columnName) ? "SQL Server takes the collation of a generated column from its expression"
+        : _inKey.Contains(columnName) ? "SQL Server does not allow it for a column in a primary or foreign key"
+        : _referenced.Contains(columnName) ? "SQL Server does not allow it for a column that a foreign key references"
+        : _withStatistics.Contains(columnName) ? "SQL Server does not allow it while the column has statistics created by hand"
+        : Reason("column", [.. _dependentsByColumn[columnName].Where(d => !_filteredIndexes.Contains(d))]);
 
     /// <inheritdoc/>
     public override string? ForTableDrop() => Reason("table", _dependentsOnDrop);

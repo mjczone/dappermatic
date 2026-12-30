@@ -246,6 +246,10 @@ public static class DmTableFingerprint
             .AddExpression("default", column.DefaultExpression, column.DefaultExpressionFunc is not null)
             .AddExpressionWhenSet("generated", column.GeneratedExpression, column.GeneratedExpressionFunc is not null)
             .AddWhenSet("stored", column.IsStored ? "1" : null)
+            .AddWhenSet(
+                "collations",
+                column.Collations.Select(c => $"{c.Key}={c.Value}").Order(StringComparer.Ordinal).ToList()
+            )
             .Add("previous", column.PreviousNames)
             .ToString();
 

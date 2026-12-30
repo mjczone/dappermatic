@@ -273,15 +273,36 @@ public class TableTranslationTests
     }
 
     [Fact]
+    public void Collations_are_listed_unless_the_other_database_has_one()
+    {
+        var table = CreateTable();
+        table.Columns[4].SetCollation(DbProviderType.SqlServer, "Latin1_General_BIN2");
+
+        var translation = table.TranslateTo(DbProviderType.PostgreSql, DbProviderType.SqlServer);
+
+        var part = Assert.Single(translation.NotTranslated);
+        Assert.Equal((table.Columns[4].ColumnName, "COLLATE Latin1_General_BIN2", false), (part.Name, part.Sql, part.IsLeftOut));
+        Assert.Empty(translation.Table.Columns[4].Collations);
+
+        table.Columns[4].SetCollation(DbProviderType.PostgreSql, "C");
+        translation = table.TranslateTo(DbProviderType.PostgreSql, DbProviderType.SqlServer);
+        Assert.Empty(translation.NotTranslated);
+        Assert.Equal("C", translation.Table.Columns[4].GetCollation(DbProviderType.PostgreSql));
+        Assert.Equal(2, table.Columns[4].Collations.Count);
+    }
+
+    [Fact]
     public void A_table_keeps_its_types_in_json()
     {
         var table = CreateTable();
+        table.Columns[4].SetCollation(DbProviderType.Sqlite, "NOCASE");
         table.Columns[4].SetProviderDataType(DbProviderType.SqlServer, "varchar(50)");
         var options = new JsonSerializerOptions { Converters = { new TypeConverter() } };
 
         var copy = JsonSerializer.Deserialize<DmTable>(JsonSerializer.Serialize(table, options), options)!;
 
         Assert.Equal("varchar(50)", copy.Columns[4].GetProviderDataType(DbProviderType.SqlServer));
+        Assert.Equal("NOCASE", copy.Columns[4].GetCollation(DbProviderType.Sqlite));
         Assert.Equal(DmTableFingerprint.Compute(table), DmTableFingerprint.Compute(copy));
         Assert.Empty(copy.TranslateTo(DbProviderType.Sqlite).NotTranslated);
     }

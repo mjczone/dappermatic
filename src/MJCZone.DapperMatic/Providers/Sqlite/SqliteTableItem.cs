@@ -151,6 +151,7 @@ internal sealed class SqliteTableItem
         var type = SqliteClauseType.Other;
         DmOrderedColumn[] columns = [];
         string? expression = null;
+        string? collation = null;
         var isDescending = false;
         var isAutoIncrement = false;
         var isStored = false;
@@ -205,7 +206,8 @@ internal sealed class SqliteTableItem
         }
         else if (Skip("COLLATE"))
         {
-            i++;
+            type = SqliteClauseType.Collate;
+            collation = i < tokens.Count ? tokens[i++].Name : null;
         }
         else if (Is("FOREIGN") || Is("REFERENCES"))
         {
@@ -242,6 +244,7 @@ internal sealed class SqliteTableItem
             IsDescending = isDescending,
             IsAutoIncrement = isAutoIncrement,
             IsStored = isStored,
+            Collation = collation,
             ReferencedTableName = referencedTableName,
             ReferencedColumns = referencedColumns,
             OnDelete = onDelete,

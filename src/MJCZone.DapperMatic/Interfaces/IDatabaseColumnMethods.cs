@@ -51,6 +51,7 @@ public interface IDatabaseColumnMethods
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, false otherwise.</returns>
@@ -80,6 +81,7 @@ public interface IDatabaseColumnMethods
         string? referencedSchemaName = null,
         string? generatedExpression = null,
         bool isStored = false,
+        string? collation = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
@@ -272,6 +274,40 @@ public interface IDatabaseColumnMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Changes the collation of a column if the column exists, keeping the rest of its definition.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="collation">The name of the new collation in this database.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the collation, false otherwise.</returns>
+    /// <remarks>
+    /// The database compares all rows again for the indexes and constraints that use the column. It refuses the change when two
+    /// rows of a unique one are equal with the new collation. SQL Server drops the indexes and constraints first, and
+    /// DapperMatic creates them again.
+    /// </remarks>
+    Task<bool> AlterColumnCollationIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string collation,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Determines whether a column in the database has a declared collation. One collation can have several names.
+    /// </summary>
+    /// <param name="collation">The declared collation.</param>
+    /// <param name="stored">The column, as DapperMatic read it from the database.</param>
+    /// <returns><c>true</c> if it has; otherwise, <c>false</c>.</returns>
+    bool HasCollation(string collation, DmColumn stored);
 
     /// <summary>
     /// Gets a generated column as this database can have it.
