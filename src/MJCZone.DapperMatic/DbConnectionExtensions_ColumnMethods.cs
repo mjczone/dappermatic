@@ -1123,6 +1123,7 @@ public static partial class DbConnectionExtensions
     /// <param name="columnName">The column name.</param>
     /// <param name="generatedExpression">The new expression.</param>
     /// <param name="isStored">Whether to store the values. When false, the column stays as it is: stored or not.</param>
+    /// <param name="isNullable">Whether the column can be NULL. Null, the default, keeps it as it is.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column exists and now has the expression, otherwise false.</returns>
@@ -1138,6 +1139,7 @@ public static partial class DbConnectionExtensions
         string columnName,
         string generatedExpression,
         bool isStored = false,
+        bool? isNullable = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -1150,6 +1152,7 @@ public static partial class DbConnectionExtensions
                 columnName,
                 generatedExpression,
                 isStored,
+                isNullable,
                 tx,
                 cancellationToken
             )
@@ -1164,6 +1167,7 @@ public static partial class DbConnectionExtensions
     /// <param name="columnName">The column name.</param>
     /// <param name="generatedExpression">The new expression.</param>
     /// <param name="isStored">Whether to store the values. When false, the column stays as it is: stored or not.</param>
+    /// <param name="isNullable">Whether the column can be NULL. Null, the default, keeps it as it is.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column exists and now has the expression, otherwise false.</returns>
@@ -1172,6 +1176,7 @@ public static partial class DbConnectionExtensions
         string columnName,
         string generatedExpression,
         bool isStored = false,
+        bool? isNullable = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.AlterGeneratedColumnIfExistsAsync(
@@ -1179,6 +1184,7 @@ public static partial class DbConnectionExtensions
             columnName,
             generatedExpression,
             isStored,
+            isNullable,
             tx,
             cancellationToken
         );
@@ -1191,6 +1197,7 @@ public static partial class DbConnectionExtensions
     /// <param name="columnName">The column name.</param>
     /// <param name="generatedExpression">The new expression.</param>
     /// <param name="isStored">Whether to store the values. When false, the column stays as it is: stored or not.</param>
+    /// <param name="isNullable">Whether the column can be NULL. Null, the default, keeps it as it is.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column exists and now has the expression, otherwise false.</returns>
@@ -1200,6 +1207,7 @@ public static partial class DbConnectionExtensions
         string columnName,
         string generatedExpression,
         bool isStored = false,
+        bool? isNullable = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -1214,6 +1222,7 @@ public static partial class DbConnectionExtensions
                 columnName,
                 generatedExpression,
                 isStored,
+                isNullable,
                 tx,
                 cancellationToken
             )

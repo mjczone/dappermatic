@@ -26,6 +26,26 @@ public abstract partial class DatabaseMethodsBase
     protected internal virtual bool HasTextWithoutUnicode => false;
 
     /// <summary>
+    /// Gets a value indicating whether a generated column can use another generated column.
+    /// </summary>
+    protected internal virtual bool AllowsGeneratedInGenerated => true;
+
+    /// <summary>
+    /// Gets a value indicating whether a unique constraint allows only one row with NULL.
+    /// </summary>
+    protected internal virtual bool HasOneNullInUnique => false;
+
+    /// <summary>
+    /// Gets the longest name that the database keeps, or null if there is no limit.
+    /// </summary>
+    protected internal virtual int? MaxNameLength => null;
+
+    /// <summary>
+    /// Gets the longest limit that a text column can have, or null if any will do.
+    /// </summary>
+    protected internal virtual int? MaxTextLength => null;
+
+    /// <summary>
     /// Creates what reads the SQL of this database, to translate it for another one.
     /// </summary>
     /// <param name="columns">The columns of the table.</param>
@@ -44,6 +64,13 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="columnType">The type.</param>
     /// <returns><c>true</c> if it can; otherwise, <c>false</c>.</returns>
     internal virtual bool CanBeInKey(string columnType) => true;
+
+    /// <summary>
+    /// Describes why the columns of a key are too long together.
+    /// </summary>
+    /// <param name="columnTypes">The types of the columns.</param>
+    /// <returns>The reason, or null if they are not.</returns>
+    internal virtual string? DescribeLongKey(IEnumerable<string> columnTypes) => null;
 
     /// <summary>
     /// Describes what a type does in this database that no other database does.

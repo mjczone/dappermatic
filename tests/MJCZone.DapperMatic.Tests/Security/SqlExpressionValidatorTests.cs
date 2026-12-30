@@ -264,4 +264,28 @@ public class SqlExpressionValidatorTests
     }
 
     #endregion
+
+    [Theory]
+    // PostgreSQL quotes with $$, and a comment of MySQL starts with #
+    [InlineData("x::text <> $$'$$) ; DROP TABLE users ; SELECT ($$'$$")]
+    [InlineData("x > 0 #'\n) ; DROP TABLE users ; SELECT (1 #'\n")]
+    // Names of MySQL and SQL Server with a quote, and a text of MySQL with an escaped one
+    [InlineData("`a'` > 0) ; DROP TABLE users ; SELECT (`a'`")]
+    [InlineData("[a'] > 0) ; DROP TABLE users ; SELECT ([a']")]
+    [InlineData("\"\\\"'\" = x) ; DROP TABLE users ; SELECT (\"\\\"'\", \"")]
+    public void What_only_one_database_sees_as_sql_is_refused(string sql)
+    {
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateCheckExpression(sql));
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateDefaultExpression(sql));
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateCondition(sql));
+    }
+
+    [Theory]
+    [InlineData("status = ANY (ARRAY['a'::text, 'b'::text])")]
+    [InlineData("data #>> '{a,b}' = 'x'")]
+    [InlineData("color <> '#ff0000' AND note <> 'costs $5'")]
+    [InlineData("name <> E'it\\'s'")]
+    [InlineData("[status] = 'it''s' AND `x` > 1 AND \"y\" > 2")]
+    [InlineData("note <> 'two\nlines'")]
+    public void Ordinary_conditions_are_accepted(string sql) => SqlExpressionValidator.ValidateCondition(sql);
 }

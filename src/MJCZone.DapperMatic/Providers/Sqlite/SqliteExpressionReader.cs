@@ -10,6 +10,9 @@ namespace MJCZone.DapperMatic.Providers.Sqlite;
 internal sealed class SqliteExpressionReader(IReadOnlyList<DmColumn> columns) : SqlExpressionReader(columns)
 {
     /// <inheritdoc/>
+    protected internal override bool? LikeMatchesCase => false;
+
+    /// <inheritdoc/>
     protected override string NameQuotes => "\"[`";
 
     /// <inheritdoc/>
@@ -29,6 +32,15 @@ internal sealed class SqliteExpressionReader(IReadOnlyList<DmColumn> columns) : 
             ? Call(SqlFunction.NewGuid, SqlValueKind.Guid)
             : null;
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// SQLite stores 3.00 in a decimal column as a whole number, and leaves out the remainder when it divides two of them.
+    /// </remarks>
+    protected override SqlExpression Divide(SqlExpression left, SqlExpression right) =>
+        (left.Kind == SqlValueKind.Integer && right.Kind == SqlValueKind.Integer) || HasDecimals(left) || HasDecimals(right)
+            ? base.Divide(left, right)
+            : throw new SqlTranslationException("SQLite leaves out the remainder when both numbers happen to be whole");
 
     /// <inheritdoc/>
     protected override SqlExpression Cast(SqlExpression value, (SqlValueKind Kind, int? Precision, int? Scale) type) =>
@@ -102,4 +114,14 @@ internal sealed class SqliteExpressionReader(IReadOnlyList<DmColumn> columns) : 
                 return null;
         }
     }
+
+    // Whether SQLite calculates with decimals, whatever the values of the columns are
+    private static bool HasDecimals(SqlExpression value) =>
+        value switch
+        {
+            { Kind: SqlValueKind.Float } => true,
+            SqlExpression.Literal { IsNumber: true } number => number.Text.Contains('.', StringComparison.Ordinal),
+            SqlExpression.Binary or SqlExpression.Negation => value.Parts.Any(HasDecimals),
+            _ => false,
+        };
 }

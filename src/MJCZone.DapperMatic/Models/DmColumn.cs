@@ -786,6 +786,13 @@ public class DmColumn
     }
 
     /// <summary>
+    /// Determines whether a generated column must allow NULL. It is null when the model leaves that to the database, because only a
+    /// stored one can refuse NULL everywhere.
+    /// </summary>
+    /// <returns>Whether it must, or null.</returns>
+    internal bool? GetGeneratedNullability() => IsNullable || IsStored ? IsNullable : null;
+
+    /// <summary>
     /// Creates a copy of this column, for callers that need to vary a column they do not own.
     /// </summary>
     /// <remarks>

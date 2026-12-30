@@ -50,7 +50,8 @@ public partial class MySqlMethods
                             c.CHARACTER_MAXIMUM_LENGTH AS max_length,
                             c.NUMERIC_PRECISION AS numeric_precision,
                             c.NUMERIC_SCALE AS numeric_scale,
-                            c.EXTRA as extra,
+                            -- MariaDB fills the period columns of a versioned table itself, and they have no expression
+                            CASE WHEN c.GENERATION_EXPRESSION IN ('ROW START', 'ROW END') THEN '' ELSE c.EXTRA END AS extra,
                             t.TABLE_COMMENT AS table_comment,
                             c.COLUMN_COMMENT AS column_comment,
                             c.COLLATION_NAME AS collation_name,
@@ -407,8 +408,10 @@ public partial class MySqlMethods
             var uniqueConstraints = allUniqueConstraints
                 .Where(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
                 // MySQL has a constraint for every unique index. That of a special one, such as an index on the first characters
-                // of a column, says too much.
-                .Where(t => !indexes.Any(x => x is DmMySqlIndex && x.IndexName == t.ConstraintName))
+                // of a column or on an expression, says too much.
+                .Where(t =>
+                    !indexes.Any(x => (x is DmMySqlIndex || x.HasExpressions) && x.IndexName == t.ConstraintName)
+                )
                 .ToArray();
             var primaryKeyConstraint = allPrimaryKeyConstraints.SingleOrDefault(t =>
                 t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase)

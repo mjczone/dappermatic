@@ -111,13 +111,17 @@ public partial class SqlServerMethods
         await TryChangeAsync(
                 db,
                 async () =>
+                {
+                    await ExecuteAsync(db, SqlDropComparisonTables(), tx: tx, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
                     rewritten = await ExecuteScalarAsync<string>(
                             db,
                             SqlRewriteIndexCondition(stored.SchemaName, stored.TableName, columns, declared.Condition),
                             tx: tx,
                             cancellationToken: cancellationToken
                         )
-                        .ConfigureAwait(false),
+                        .ConfigureAwait(false);
+                },
                 tx,
                 cancellationToken
             )

@@ -139,7 +139,7 @@ internal abstract partial class SqlExpressionReader
     /// <param name="left">The number to divide.</param>
     /// <param name="right">The number to divide by.</param>
     /// <returns>The result.</returns>
-    protected SqlExpression Divide(SqlExpression left, SqlExpression right) =>
+    protected virtual SqlExpression Divide(SqlExpression left, SqlExpression right) =>
         left.Kind != SqlValueKind.Integer || right.Kind != SqlValueKind.Integer
             ? Calculate(SqlOperator.Divide, left, right)
         : DividesIntegers ? Calculate(SqlOperator.DivideIntegers, left, right)
@@ -165,8 +165,8 @@ internal abstract partial class SqlExpressionReader
             left.Kind == SqlValueKind.Float || right.Kind == SqlValueKind.Float ? SqlValueKind.Float
             : left.Kind == SqlValueKind.Decimal || right.Kind == SqlValueKind.Decimal ? SqlValueKind.Decimal
             : SqlValueKind.Integer;
-        return op == SqlOperator.Modulo && kind != SqlValueKind.Integer
-            ? throw new SqlTranslationException("the remainder of a division is translated for whole numbers only")
+        return op is SqlOperator.Modulo or SqlOperator.DivideIntegers && kind != SqlValueKind.Integer
+            ? throw new SqlTranslationException("a division with a remainder is translated for whole numbers only")
             : new SqlExpression.Binary(op, left, right, kind);
     }
 

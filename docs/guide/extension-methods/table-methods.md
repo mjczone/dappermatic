@@ -349,13 +349,25 @@ Each database has its own collations, so a column gets the default one of the ne
 
 Auto-incremented columns keep their start and step if the new database supports them. MySQL and SQLite cannot auto-increment every column. If they cannot, the column becomes an ordinary one, and `NotTranslated` lists it. See [Auto-increment columns](../data-annotations#auto-increment-columns).
 
-These are left out: your own functions, regular expressions, `COLLATE`, `LIKE` with `ESCAPE`, and what only one database has, such as policies and [indexes for one database](../data-annotations#indexes-for-one-database).
+Some types and names change, and `NotTranslated` lists them:
+
+- MySQL's `enum` and `set` become ordinary texts, and a `numeric` without a precision gets one.
+- The names of constraints and indexes get shorter if they are too long. PostgreSQL allows 63 characters, MySQL 64, and SQL Server 128. DapperMatic does not change the names of tables and columns.
+- SQL Server allows only one row with `NULL` in a unique constraint, and the other databases allow several. On SQL Server, the constraint becomes a unique index on the rows without `NULL`.
+
+These are left out:
+
+- Your own functions, regular expressions, `COLLATE`, and `LIKE` with `ESCAPE`.
+- `LIKE` with letters, between PostgreSQL and SQLite. Only PostgreSQL distinguishes `A` from `a` in it.
+- A generated column that uses another generated column, on PostgreSQL and SQL Server.
+- A key of more than 3,072 bytes on MySQL. A character counts as 4 bytes.
+- What only one database has, such as policies and [indexes for one database](../data-annotations#indexes-for-one-database).
 
 If you wrote the model yourself, its columns do not tell which database its SQL is for. Pass that database too: `table.TranslateTo(DbProviderType.Sqlite, source: DbProviderType.SqlServer)`.
 
 Some differences between databases remain:
 
-- By default, SQL Server and MySQL compare texts without regard to case. PostgreSQL and SQLite do not. `UPPER` and `LOWER` change only the letters A to Z on SQLite.
+- By default, SQL Server and MySQL compare texts without regard to case. PostgreSQL and SQLite do not, except in `LIKE` on SQLite. `UPPER` and `LOWER` change only the letters A to Z on SQLite.
 - SQL Server does not count spaces at the end of a text in its length.
 - MySQL before 8.0.13 accepts only fixed values and the current time as defaults. It refuses a table with another default, such as a new GUID.
 - On PostgreSQL and SQLite, two tables cannot have an index with the same name. On SQL Server and MySQL they can, so you sometimes have to rename one.

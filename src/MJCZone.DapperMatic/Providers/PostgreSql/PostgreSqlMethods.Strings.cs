@@ -364,6 +364,14 @@ public partial class PostgreSqlMethods
                     FROM pg_catalog.pg_constraint x
                     WHERE x.conrelid = a.attrelid AND NOT x.convalidated AND a.attnum = ANY (x.conkey)
                     UNION ALL
+                    SELECT 'constraint ' || x.conname || ', which has options'
+                    FROM pg_catalog.pg_constraint x
+                    WHERE x.conrelid = a.attrelid AND a.attnum = ANY (x.conkey) AND (
+                        (x.contype = 'u' AND pg_catalog.pg_get_constraintdef(x.oid) !~ '^UNIQUE [(][^()]*[)]$')
+                        OR (x.contype = 'f' AND (x.condeferrable OR x.confmatchtype = 'f'
+                            OR pg_catalog.pg_get_constraintdef(x.oid) ~ ' SET (NULL|DEFAULT) [(]'))
+                    )
+                    UNION ALL
                     SELECT 'statistics ' || s.stxname
                     FROM pg_catalog.pg_statistic_ext s
                     WHERE s.stxrelid = a.attrelid AND a.attnum = ANY (s.stxkeys)
@@ -497,6 +505,8 @@ public partial class PostgreSqlMethods
                                 -- what DmPostgreSqlIndex cannot describe
                                 NULLIF(concat_ws(', ',
                                     CASE WHEN indexes.reltablespace <> 0 THEN 'tablespace' END,
+                                    CASE WHEN i.indisreplident THEN 'the identity of rows for replication' END,
+                                    CASE WHEN i.indisclustered THEN 'the order for CLUSTER' END,
                                     CASE WHEN NOT i.indisvalid AND indexes.relkind = 'i' THEN 'not valid, because it was not built completely' END,
                                     CASE WHEN bool_or(coll.oid IS NOT NULL AND NOT pg_collation_is_visible(coll.oid))
                                         OVER (PARTITION BY i.indexrelid) THEN 'collation of another schema' END
@@ -511,9 +521,15 @@ public partial class PostgreSqlMethods
                                 LEFT JOIN pg_attribute AS a ON a.attrelid = tables.oid AND a.attnum = c.colnum
                                 LEFT JOIN pg_attribute AS ia ON ia.attrelid = i.indexrelid AND ia.attnum = c.ordinality
                                 LEFT JOIN pg_opclass AS o ON o.oid = i.indclass[c.ordinality::int - 1]
-                                -- the collation of a key, when it is not the one of its column or, for an expression, of the database
+                                -- the collation of a key, when it is not the one of its column or its expression
                                 LEFT JOIN pg_collation AS coll ON coll.oid = i.indcollation[c.ordinality::int - 1]
-                                    AND coll.oid <> COALESCE(a.attcollation, 'pg_catalog."default"'::regcollation::oid)
+                                    AND CASE WHEN c.colnum = 0
+                                        THEN strpos(
+                                            pg_get_indexdef(i.indexrelid),
+                                            pg_get_indexdef(i.indexrelid, c.ordinality::int, false) || ' COLLATE '
+                                        ) > 0
+                                        ELSE coll.oid <> a.attcollation
+                                    END
                             WHERE
                                 i.indislive
                                 AND NOT i.indisprimary

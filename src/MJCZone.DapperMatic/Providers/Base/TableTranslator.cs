@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Providers.Base.Expressions;
 
@@ -17,6 +19,7 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
     private readonly List<DmUntranslatedPart> _notTranslated = [];
     private readonly Dictionary<string, string> _columnTypes = new(StringComparer.OrdinalIgnoreCase);
     private readonly SqlExpressionWriter? _writer = target.CreateExpressionWriter();
+    private readonly List<DmIndex> _uniqueIndexes = [];
 
     private SqlExpressionReader? _reader;
 
@@ -34,7 +37,13 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
 
         // SQL on the original columns is read with the kinds that they have there
         _reader = source.CreateExpressionReader(table.Columns);
+        if (_writer is not null)
+        {
+            _writer.SourceLikeMatchesCase = _reader?.LikeMatchesCase;
+        }
+
         copy.Columns = [.. copy.Columns.Select(TranslateType).Where(TranslateGenerated)];
+        LeaveOutUsersOfMissingColumns(copy);
         _reader = source.CreateExpressionReader(
             table.Columns.FindAll(c => copy.Columns.Exists(t => IsSame(t.ColumnName, c.ColumnName)))
         );
@@ -44,6 +53,7 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
         TranslateKeys(copy);
         TranslateIndexes(copy);
         TranslateAutoIncrement(copy);
+        TranslateNames(copy);
         copy.Comment = TranslateComment(DmSchemaElementType.Table, copy.TableName, copy.Comment);
         copy.Columns.ForEach(c =>
             c.Comment = TranslateComment(DmSchemaElementType.Column, c.ColumnName, c.Comment)
@@ -203,7 +213,7 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
         TranslateCollation(column);
         var sourceType = column.GetProviderDataType(source.ProviderType);
         column.ProviderDataTypes.Remove(source.ProviderType);
-        if (column.Length >= UnlimitedLength)
+        if (column.Length >= UnlimitedLength || (column.DotnetType == typeof(string) && column.Length > target.MaxTextLength))
         {
             column.Length = -1;
         }
@@ -255,10 +265,160 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
             column.ColumnName,
             sql,
             (reader, writer) =>
-                writer.WriteGenerated(reader.ReadGenerated(sql, column), column, _columnTypes[column.ColumnName])
+                !target.AllowsGeneratedInGenerated && FindGeneratedColumnIn(sql, column) is { } other
+                    ? throw new SqlTranslationException(
+                        $"{target.ProviderType} does not allow another generated column, such as '{other}', in the expression"
+                    )
+                    : writer.WriteGenerated(reader.ReadGenerated(sql, column), column, _columnTypes[column.ColumnName])
         );
         column.GeneratedExpression = translated;
         return translated is not null;
+    }
+
+    private string? FindGeneratedColumnIn(string sql, DmColumn column) =>
+        table
+            .Columns.Find(c =>
+                !IsSame(c.ColumnName, column.ColumnName)
+                && c.GetGeneratedExpression(source.ProviderType) is not null
+                && SqlExpressionText.Mentions(sql, c.ColumnName)
+            )
+            ?.ColumnName;
+
+    // A generated column that is left out can take others along
+    private void LeaveOutUsersOfMissingColumns(DmTable copy)
+    {
+        var isDone = false;
+        while (!isDone)
+        {
+            isDone = true;
+            foreach (var column in table.Columns.Where(c => copy.Columns.Exists(t => IsSame(t.ColumnName, c.ColumnName))))
+            {
+                if (
+                    column.GetGeneratedExpression(source.ProviderType) is { } sql
+                    && table.Columns.Find(c =>
+                        !copy.Columns.Exists(t => IsSame(t.ColumnName, c.ColumnName))
+                        && SqlExpressionText.Mentions(sql, c.ColumnName)
+                    ) is
+                    { } missing
+                )
+                {
+                    copy.Columns.RemoveAll(c => IsSame(c.ColumnName, column.ColumnName));
+                    LeaveOut(
+                        DmSchemaElementType.Column,
+                        column.ColumnName,
+                        sql,
+                        $"column '{missing.ColumnName}' is left out"
+                    );
+                    isDone = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    private static List<DmColumn> FindNullable(DmTable copy, IEnumerable<DmOrderedColumn> keys) =>
+        copy.Columns.FindAll(c =>
+            c is { IsNullable: true, IsPrimaryKey: false } && keys.Any(k => IsSame(k.ColumnName, c.ColumnName))
+        );
+
+    // The rows that a unique index of SQL Server must have, to refuse what a unique one of another database refuses
+    private static SqlExpression WithoutNulls(IEnumerable<DmColumn> columns, SqlExpression? condition) =>
+        columns
+            .Select(SqlExpression? (c) =>
+                new SqlExpression.IsNull(
+                    new SqlExpression.Column(c.ColumnName, SqlExpressionReader.GetKind(c)),
+                    IsNot: true
+                )
+            )
+            .Prepend(condition)
+            .OfType<SqlExpression>()
+            .Aggregate((left, right) => new SqlExpression.Binary(SqlOperator.And, left, right, SqlValueKind.Condition));
+
+    private void NoteNulls(DmSchemaElementType elementType, string name, IEnumerable<DmColumn> columns, string reason) =>
+        _notTranslated.Add(
+            new DmUntranslatedPart(
+                elementType,
+                name,
+                $"UNIQUE ({string.Join(", ", columns.Select(c => c.ColumnName))})",
+                reason,
+                isLeftOut: false
+            )
+        );
+
+    // Constraints and indexes get a shorter name. That of a table or a column can be in SQL that DapperMatic does not see.
+    private void TranslateNames(DmTable copy)
+    {
+        if (target.MaxNameLength is not { } limit)
+        {
+            return;
+        }
+
+        bool IsTooLong(string name) => Encoding.UTF8.GetByteCount(name) > limit;
+
+        void Note(DmSchemaElementType elementType, string name, string reason) =>
+            _notTranslated.Add(
+                new DmUntranslatedPart(
+                    elementType,
+                    name,
+                    null,
+                    $"a name has at most {limit} characters in {target.ProviderType}, {reason}",
+                    isLeftOut: false
+                )
+            );
+
+        string Shorten(DmSchemaElementType elementType, string name)
+        {
+            if (!IsTooLong(name))
+            {
+                return name;
+            }
+
+            // The hash keeps two long names with the same start apart
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..8].ToLowerInvariant();
+            var start = name;
+            while (Encoding.UTF8.GetByteCount(start) > limit - hash.Length - 1)
+            {
+                start = start[..^1];
+            }
+
+            var shorter = $"{start}_{hash}";
+            Note(elementType, name, $"so its name is now '{shorter}'");
+            return shorter;
+        }
+
+        if (IsTooLong(copy.TableName))
+        {
+            Note(DmSchemaElementType.Table, copy.TableName, "so give the table a shorter one");
+        }
+
+        foreach (var column in copy.Columns.Where(c => IsTooLong(c.ColumnName)))
+        {
+            Note(DmSchemaElementType.Column, column.ColumnName, "so give the column a shorter one");
+        }
+
+        if (copy.PrimaryKeyConstraint is { } key)
+        {
+            key.ConstraintName = Shorten(DmSchemaElementType.PrimaryKeyConstraint, key.ConstraintName);
+        }
+
+        // MySQL has a constraint and an index for one unique key, and lists its name twice
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string ShortenOnce(DmSchemaElementType elementType, string name) =>
+            names.TryGetValue(name, out var known) ? known : names[name] = Shorten(elementType, name);
+
+        copy.UniqueConstraints.ForEach(c =>
+            c.ConstraintName = ShortenOnce(DmSchemaElementType.UniqueConstraint, c.ConstraintName)
+        );
+        copy.Indexes.ForEach(i => i.IndexName = ShortenOnce(DmSchemaElementType.Index, i.IndexName));
+        copy.CheckConstraints.ForEach(c =>
+            c.ConstraintName = Shorten(DmSchemaElementType.CheckConstraint, c.ConstraintName)
+        );
+        copy.DefaultConstraints.ForEach(c =>
+            c.ConstraintName = Shorten(DmSchemaElementType.DefaultConstraint, c.ConstraintName)
+        );
+        copy.ForeignKeyConstraints.ForEach(c =>
+            c.ConstraintName = Shorten(DmSchemaElementType.ForeignKeyConstraint, c.ConstraintName)
+        );
     }
 
     private void TranslateDefaults(DmTable copy)
@@ -344,9 +504,35 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
 
         copy.UniqueConstraints.RemoveAll(unique =>
         {
-            if (CanHaveKey(copy, DmSchemaElementType.UniqueConstraint, unique.ConstraintName, unique.Columns))
+            const DmSchemaElementType Type = DmSchemaElementType.UniqueConstraint;
+            if (CanHaveKey(copy, Type, unique.ConstraintName, unique.Columns))
             {
-                return false;
+                var nullable = FindNullable(copy, unique.Columns);
+                if (nullable.Count == 0 || source.HasOneNullInUnique == target.HasOneNullInUnique)
+                {
+                    return false;
+                }
+
+                if (source.HasOneNullInUnique)
+                {
+                    NoteNulls(Type, unique.ConstraintName, nullable, $"{target.ProviderType} allows several rows with NULL");
+                    return false;
+                }
+
+                NoteNulls(
+                    Type,
+                    unique.ConstraintName,
+                    nullable,
+                    $"{target.ProviderType} allows only one row with NULL in a unique constraint, so it is a unique index on "
+                        + "the rows without NULL. A foreign key cannot reference it."
+                );
+                _uniqueIndexes.Add(
+                    new DmIndex(unique.ConstraintName, [.. CopyKeys(unique.Columns)], isUnique: true)
+                    {
+                        Condition = _writer!.WriteIndexCondition(WithoutNulls(nullable, null)),
+                        PreviousNames = [.. unique.PreviousNames],
+                    }
+                );
             }
 
             if (unique.Columns.Count == 1 && Find(unique.Columns[0].ColumnName) is { } column)
@@ -469,6 +655,7 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
                 })
                 .OfType<DmIndex>(),
         ];
+        copy.Indexes.AddRange(_uniqueIndexes.Where(u => !copy.Indexes.Exists(i => IsSame(i.IndexName, u.IndexName))));
 
         // With its marks, the column would bring the index along
         foreach (var index in leftOut.Where(i => i.Columns.Count == 1))
@@ -555,7 +742,57 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
         }
 
         var condition = index.Condition;
-        if (condition is not null && target.HasIndexConditions)
+        var nullable =
+            index.IsUnique && source.HasOneNullInUnique != target.HasOneNullInUnique
+                ? FindNullable(copy, index.Columns.Where(c => c.Expression is null))
+                : [];
+        if (source.HasOneNullInUnique)
+        {
+            var words = condition?.Replace("[", string.Empty, StringComparison.Ordinal).Replace("]", string.Empty, StringComparison.Ordinal);
+            nullable.RemoveAll(c =>
+                words?.Contains($"{c.ColumnName} IS NOT NULL", StringComparison.OrdinalIgnoreCase) == true
+            );
+            if (nullable.Count > 0)
+            {
+                NoteNulls(Type, name, nullable, $"{target.ProviderType} allows several rows with NULL");
+            }
+        }
+        else if (nullable.Count > 0)
+        {
+            // The mark on the column would bring a constraint along
+            if (index.Columns.Count == 1)
+            {
+                nullable[0].IsUnique = false;
+            }
+
+            // MySQL lists the constraint of a unique index too
+            if (!_uniqueIndexes.Exists(u => IsSame(u.IndexName, name)))
+            {
+                NoteNulls(
+                    Type,
+                    name,
+                    nullable,
+                    $"{target.ProviderType} allows only one row with NULL in a unique index, so the index has only the rows "
+                        + "without NULL"
+                );
+            }
+
+            condition = TranslateSql(
+                Type,
+                name,
+                condition ?? string.Empty,
+                (reader, writer) =>
+                    writer.WriteIndexCondition(
+                        WithoutNulls(nullable, index.Condition is { } sql ? reader.ReadCondition(sql) : null)
+                    )
+            );
+            if (condition is null)
+            {
+                return null;
+            }
+        }
+
+        if (condition is not null && target.HasIndexConditions && (source.HasOneNullInUnique || nullable.Count == 0))
         {
             condition = TranslateSql(
                 Type,
@@ -568,7 +805,7 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
                 return null;
             }
         }
-        else if (condition is not null)
+        else if (condition is not null && !target.HasIndexConditions)
         {
             _notTranslated.Add(
                 new DmUntranslatedPart(
@@ -608,7 +845,17 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
         IReadOnlyCollection<string>? includedColumns = null
     )
     {
-        foreach (var columnName in columns.Select(c => c.ColumnName))
+        var keys = columns.Select(c => c.ColumnName).ToList();
+        var ownKeys = keys.Where(k => includedColumns?.Contains(k, StringComparer.OrdinalIgnoreCase) != true);
+        if (
+            target.DescribeLongKey(ownKeys.Where(_columnTypes.ContainsKey).Select(k => _columnTypes[k])) is { } longKey
+        )
+        {
+            LeaveOut(elementType, name, null, longKey);
+            return false;
+        }
+
+        foreach (var columnName in keys)
         {
             string? reason = null;
             if (!copy.Columns.Exists(c => IsSame(c.ColumnName, columnName)))

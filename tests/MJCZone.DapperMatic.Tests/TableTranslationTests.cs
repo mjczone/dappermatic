@@ -383,4 +383,190 @@ public class TableTranslationTests
             ],
             checkConstraints: checks
         );
+
+    private static DmTableTranslation TranslateColumn(
+        DbProviderType source,
+        DbProviderType target,
+        string type,
+        Type dotnetType,
+        int? length = null
+    ) =>
+        new DmTable(
+            null,
+            "t",
+            [new DmColumn("c", dotnetType, new Dictionary<DbProviderType, string> { [source] = type }, length: length)]
+        ).TranslateTo(target, source);
+
+    [Theory]
+    [InlineData(DbProviderType.PostgreSql, DbProviderType.MySql, "numeric", typeof(decimal), 1)]
+    [InlineData(DbProviderType.PostgreSql, DbProviderType.MySql, "numeric(10,2)", typeof(decimal), 0)]
+    [InlineData(DbProviderType.Sqlite, DbProviderType.MySql, "decimal", typeof(decimal), 1)]
+    [InlineData(DbProviderType.MySql, DbProviderType.PostgreSql, "enum('a','b')", typeof(string), 1)]
+    [InlineData(DbProviderType.MySql, DbProviderType.PostgreSql, "set('a','b')", typeof(string), 1)]
+    public void Types_that_do_more_are_listed(DbProviderType source, DbProviderType target, string type, Type dotnetType, int count)
+    {
+        var parts = TranslateColumn(source, target, type, dotnetType).NotTranslated;
+        Assert.Equal(count, parts.Count);
+        Assert.All(parts, p => Assert.Equal(("c", type, false), (p.Name, p.Sql, p.IsLeftOut)));
+    }
+
+    [Fact]
+    public void Texts_and_keys_that_mysql_refuses_are_changed()
+    {
+        var text = TranslateColumn(DbProviderType.PostgreSql, DbProviderType.MySql, "varchar(20000)", typeof(string), 20000);
+        Assert.Equal(-1, text.Table.Columns[0].Length);
+
+        DmTable Table(int length) =>
+            new(
+                null,
+                "t",
+                [new DmColumn("c", typeof(string), length: length, isUnique: true)],
+                uniqueConstraints: [new DmUniqueConstraint("u", [new("c")])]
+            );
+        Assert.Single(Table(768).TranslateTo(DbProviderType.MySql, DbProviderType.PostgreSql).Table.UniqueConstraints);
+        var longKey = Table(1000).TranslateTo(DbProviderType.MySql, DbProviderType.PostgreSql);
+        Assert.Empty(longKey.Table.UniqueConstraints);
+        Assert.False(longKey.Table.Columns[0].IsUnique);
+        Assert.Contains("3072", Assert.Single(longKey.NotTranslated).Reason);
+    }
+
+    [Fact]
+    public void Long_names_get_shorter()
+    {
+        var (a, b) = (new string('a', 90) + "1", new string('a', 90) + "2");
+        var table = new DmTable(
+            null,
+            "t",
+            [new DmColumn("c", typeof(int))],
+            uniqueConstraints: [new DmUniqueConstraint(a, [new("c")]), new DmUniqueConstraint(b, [new("c")])]
+        );
+        foreach (var (target, limit) in new[] { (DbProviderType.PostgreSql, 63), (DbProviderType.MySql, 64) })
+        {
+            var translation = table.TranslateTo(target, DbProviderType.SqlServer);
+            var names = translation.Table.UniqueConstraints.Select(c => c.ConstraintName).ToList();
+            Assert.Equal(2, names.Distinct().Count());
+            Assert.All(names, n => Assert.Equal(limit, n.Length));
+            Assert.Equal([a, b], translation.NotTranslated.Select(p => p.Name));
+            Assert.Contains(names[0], translation.NotTranslated[0].Reason);
+        }
+
+        Assert.Empty(table.TranslateTo(DbProviderType.Sqlite, DbProviderType.SqlServer).NotTranslated);
+        Assert.Equal(a, table.UniqueConstraints[0].ConstraintName);
+    }
+
+    [Fact]
+    public void Unique_keys_keep_their_rule_about_null()
+    {
+        DmTable Table(DmIndex? index = null) =>
+            new(
+                null,
+                "t",
+                [
+                    new DmColumn("a", typeof(int), isNullable: true, isUnique: true),
+                    new DmColumn("b", typeof(int)),
+                ],
+                uniqueConstraints: index is null ? [new DmUniqueConstraint("u", [new("a")])] : [],
+                indexes: index is null ? [] : [index]
+            );
+
+        var toSqlServer = Table().TranslateTo(DbProviderType.SqlServer, DbProviderType.PostgreSql);
+        Assert.Empty(toSqlServer.Table.UniqueConstraints);
+        Assert.False(toSqlServer.Table.Columns[0].IsUnique);
+        var index = Assert.Single(toSqlServer.Table.Indexes);
+        Assert.Equal(("u", true, "[a] IS NOT NULL"), (index.IndexName, index.IsUnique, index.Condition));
+        Assert.False(Assert.Single(toSqlServer.NotTranslated).IsLeftOut);
+
+        // Back again, the condition says it all
+        var back = toSqlServer.Table.TranslateTo(DbProviderType.PostgreSql, DbProviderType.SqlServer);
+        Assert.Empty(back.NotTranslated);
+        Assert.Equal("\"a\" IS NOT NULL", back.Table.Indexes.Single().Condition);
+
+        var conditional = Table(new DmIndex("x", [new("a")], isUnique: true) { Condition = "b > 1" })
+            .TranslateTo(DbProviderType.SqlServer, DbProviderType.PostgreSql);
+        Assert.Equal("[b] > 1 AND [a] IS NOT NULL", conditional.Table.Indexes.Single().Condition);
+        Assert.False(conditional.Table.Columns[0].IsUnique);
+
+        var fromSqlServer = Table().TranslateTo(DbProviderType.MySql, DbProviderType.SqlServer);
+        Assert.Single(fromSqlServer.Table.UniqueConstraints);
+        Assert.Contains("several rows with NULL", Assert.Single(fromSqlServer.NotTranslated).Reason);
+        Assert.Empty(Table().TranslateTo(DbProviderType.MySql, DbProviderType.PostgreSql).NotTranslated);
+    }
+
+    [Fact]
+    public void Generated_columns_that_use_others_are_translated_where_they_can_be()
+    {
+        DmTable Table(string first) =>
+            new(
+                null,
+                "t",
+                [
+                    new DmColumn("a", typeof(int)),
+                    new DmColumn("b", typeof(int), isNullable: true) { GeneratedExpression = first },
+                    new DmColumn("c", typeof(int), isNullable: true) { GeneratedExpression = "b + 1" },
+                ]
+            );
+
+        foreach (var target in new[] { DbProviderType.PostgreSql, DbProviderType.SqlServer })
+        {
+            var translation = Table("a * 2").TranslateTo(target, DbProviderType.Sqlite);
+            Assert.Equal(["a", "b"], translation.Table.Columns.Select(c => c.ColumnName));
+            Assert.Contains("'b'", Assert.Single(translation.NotTranslated).Reason);
+        }
+
+        Assert.Equal(3, Table("a * 2").TranslateTo(DbProviderType.MySql, DbProviderType.Sqlite).Table.Columns.Count);
+        var without = Table("own(a)").TranslateTo(DbProviderType.MySql, DbProviderType.Sqlite);
+        Assert.Equal("a", Assert.Single(without.Table.Columns).ColumnName);
+        Assert.Equal(["b", "c"], without.NotTranslated.Select(p => p.Name));
+    }
+
+    [Theory]
+    [InlineData(DbProviderType.Sqlite, DbProviderType.PostgreSql, "s LIKE 'a%'", false)]
+    [InlineData(DbProviderType.PostgreSql, DbProviderType.Sqlite, "s LIKE 'a%'", false)]
+    [InlineData(DbProviderType.PostgreSql, DbProviderType.Sqlite, "s LIKE '1%'", true)]
+    [InlineData(DbProviderType.PostgreSql, DbProviderType.MySql, "s LIKE 'a%'", true)]
+    [InlineData(DbProviderType.SqlServer, DbProviderType.PostgreSql, "isnull([v3],'unknown')='x'", false)]
+    [InlineData(DbProviderType.SqlServer, DbProviderType.PostgreSql, "isnull([v3],'abc')='x'", true)]
+    [InlineData(DbProviderType.SqlServer, DbProviderType.PostgreSql, "isnull([m],(0.005))>(1)", false)]
+    [InlineData(DbProviderType.SqlServer, DbProviderType.PostgreSql, "isnull([m],(0.00))>(1)", true)]
+    [InlineData(DbProviderType.MySql, DbProviderType.PostgreSql, "(`u` DIV 1000) > 1", false)]
+    [InlineData(DbProviderType.MySql, DbProviderType.PostgreSql, "(`i` DIV 1000) > 1", true)]
+    [InlineData(DbProviderType.Sqlite, DbProviderType.PostgreSql, "m / n >= 1.5", false)]
+    [InlineData(DbProviderType.Sqlite, DbProviderType.PostgreSql, "m / 2 >= 1.5", false)]
+    [InlineData(DbProviderType.Sqlite, DbProviderType.PostgreSql, "m / 2.0 >= 1.5", true)]
+    [InlineData(DbProviderType.Sqlite, DbProviderType.PostgreSql, "i / 2 >= 1", true)]
+    public void Checks_that_mean_something_else_are_left_out(
+        DbProviderType source,
+        DbProviderType target,
+        string sql,
+        bool isTranslated
+    )
+    {
+        var table = new DmTable(
+            null,
+            "t",
+            [
+                new DmColumn("i", typeof(int)),
+                new DmColumn("u", typeof(ulong)),
+                new DmColumn("m", typeof(decimal), precision: 10, scale: 2),
+                new DmColumn("n", typeof(decimal), precision: 10, scale: 2),
+                new DmColumn("s", typeof(string), length: 50),
+                new DmColumn("v3", typeof(string), length: 3),
+            ],
+            checkConstraints: [new DmCheckConstraint(null, "ck", sql)]
+        );
+        var translation = table.TranslateTo(target, source);
+        Assert.Equal(isTranslated ? 1 : 0, translation.Table.CheckConstraints.Count);
+        Assert.Equal(isTranslated ? 0 : 1, translation.NotTranslated.Count);
+    }
+
+    [Fact]
+    public void A_table_with_a_policy_goes_through_json()
+    {
+        var table = new DmTable(null, "t", [new DmColumn("a", typeof(int))]);
+        table.ProviderElements.Add(new DmSqlServerNonclusteredPrimaryKey());
+        var options = new JsonSerializerOptions { Converters = { new TypeConverter() } };
+        var copy = JsonSerializer.Deserialize<DmTable>(JsonSerializer.Serialize(table, options), options)!;
+        Assert.Equal("a", copy.Columns.Single().ColumnName);
+        Assert.Empty(copy.ProviderElements);
+    }
 }

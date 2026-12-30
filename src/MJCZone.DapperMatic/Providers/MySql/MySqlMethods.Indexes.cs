@@ -95,6 +95,31 @@ public partial class MySqlMethods
             return false;
         }
 
+        // A temporary table is gone with the connection, and a closed one opens for each statement
+        if (db.State != ConnectionState.Open)
+        {
+            db.Open();
+            try
+            {
+                return await CompareRewrittenIndexAsync(db, declared, stored, tx, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                db.Close();
+            }
+        }
+
+        return await CompareRewrittenIndexAsync(db, declared, stored, tx, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool?> CompareRewrittenIndexAsync(
+        IDbConnection db,
+        DmIndex declared,
+        DmIndex stored,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
         // MySQL rewrites the declared index too, on an empty temporary table. The index is part of the statement that creates
         // the table, because CREATE INDEX commits the caller's transaction, even on a temporary table.
         List<(string? Expression, long PrefixLength)> rewritten = [];

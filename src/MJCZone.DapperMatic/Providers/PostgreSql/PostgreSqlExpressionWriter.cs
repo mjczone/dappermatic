@@ -9,6 +9,9 @@ namespace MJCZone.DapperMatic.Providers.PostgreSql;
 internal sealed class PostgreSqlExpressionWriter(Func<string, string> quoteName) : SqlExpressionWriter(quoteName)
 {
     /// <inheritdoc/>
+    protected internal override bool? LikeMatchesCase => true;
+
+    /// <inheritdoc/>
     protected override DbProviderType ProviderType => DbProviderType.PostgreSql;
 
     /// <inheritdoc/>

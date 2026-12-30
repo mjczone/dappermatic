@@ -117,6 +117,14 @@ public partial class SqlServerMethods
     }
 
     /// <summary>
+    /// Generates SQL that drops the temporary tables that rewrite expressions, which stay behind when SQL Server refuses one.
+    /// It is a statement of its own, because SQL Server reads the rest of a batch with the columns of the old table.
+    /// </summary>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlDropComparisonTables() =>
+        "DROP TABLE IF EXISTS #dm_column_comparison, #dm_index_comparison";
+
+    /// <summary>
     /// Generates SQL that returns the expression of a computed column in the way that SQL Server stores it.
     /// </summary>
     /// <param name="schemaName">The schema name.</param>
@@ -133,7 +141,6 @@ public partial class SqlServerMethods
     {
         ValidateExpression(expression);
         return $"""
-            DROP TABLE IF EXISTS #dm_column_comparison;
             SELECT TOP (0) {string.Join(", ", columnNames.Select(QuoteStoredName).Prepend("1 AS dm_key"))}
                 INTO #dm_column_comparison
                 FROM {GetSchemaQualifiedIdentifierName(schemaName, tableName)};
@@ -199,6 +206,17 @@ public partial class SqlServerMethods
                 JOIN sys.foreign_key_columns fc ON fc.constraint_object_id = f.object_id
             WHERE f.parent_object_id = OBJECT_ID(@table) AND f.is_not_trusted = 1
                 AND COL_NAME(fc.parent_object_id, fc.parent_column_id) = @columnName
+            UNION ALL
+            SELECT 'unique constraint ' + i.name + ', which is clustered or has options'
+            FROM sys.indexes i
+                JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                JOIN sys.data_spaces s ON s.data_space_id = i.data_space_id
+            WHERE i.object_id = OBJECT_ID(@table) AND i.is_unique_constraint = 1
+                AND COL_NAME(ic.object_id, ic.column_id) = @columnName
+                AND (i.type = 1 OR i.fill_factor <> 0 OR i.is_padded = 1 OR i.ignore_dup_key = 1 OR i.allow_row_locks = 0
+                    OR i.allow_page_locks = 0 OR s.is_default = 0
+                    OR EXISTS (SELECT 1 FROM sys.partitions p WHERE p.object_id = i.object_id AND p.index_id = i.index_id
+                        AND p.data_compression <> 0))
             """;
 
         return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), columnName, isDropped });
@@ -477,7 +495,6 @@ public partial class SqlServerMethods
 
         // The key is a column of its own, because SQL Server does not accept every type as a key
         return $"""
-            DROP TABLE IF EXISTS #dm_index_comparison;
             SELECT TOP (0) {string.Join(", ", columnNames.Select(QuoteStoredName).Prepend("1 AS dm_key"))}
                 INTO #dm_index_comparison
                 FROM {GetSchemaQualifiedIdentifierName(schemaName, tableName)};

@@ -304,13 +304,18 @@ public abstract partial class DatabaseMethodsBase
                 .ConfigureAwait(false);
         }
 
-        if (column.IsUnique)
+        // Also those with other columns, which would be stricter without this one
+        foreach (
+            var unique in table.UniqueConstraints.Where(uc =>
+                uc.Columns.Exists(c => c.ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase))
+            )
+        )
         {
-            await DropUniqueConstraintOnColumnIfExistsAsync(
+            await DropUniqueConstraintIfExistsAsync(
                     db,
                     schemaName,
                     tableName,
-                    column.ColumnName,
+                    unique.ConstraintName,
                     tx,
                     cancellationToken
                 )
@@ -454,6 +459,7 @@ public abstract partial class DatabaseMethodsBase
                     column.ColumnName,
                     expression,
                     column.IsStored,
+                    column.GetGeneratedNullability(),
                     tx,
                     cancellationToken
                 )

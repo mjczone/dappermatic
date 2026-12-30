@@ -114,7 +114,7 @@ public static partial class DbConnectionExtensions
             if (isSame is null)
             {
                 AddDrift(
-                    $"The expression of column '{column.ColumnName}' was not compared, because the database does not allow this user to create a temporary table."
+                    $"The expression of column '{column.ColumnName}' was not compared, because the database refuses to rewrite it on a temporary table."
                 );
             }
             else if (isSame == false)

@@ -206,4 +206,26 @@ public abstract partial class DatabaseMethodsTests
         await db.DropTableIfExistsAsync(null, "cm_state");
         await db.DropTableIfExistsAsync(null, "cm_items");
     }
+
+    [Theory]
+    [InlineData("int NOT NULL", "int NOT NULL COMMENT 'x'")]
+    [InlineData(
+        "longtext DEFAULT NULL CHECK (json_valid(`d`))",
+        "longtext DEFAULT NULL COMMENT 'x' CHECK (json_valid(`d`))"
+    )]
+    [InlineData("int COMMENT 'it''s CHECK (1)' CHECK (`a` > 1)", "int COMMENT 'x' CHECK (`a` > 1)")]
+    [InlineData("varchar(9) DEFAULT ' CHECK (1)'", "varchar(9) DEFAULT ' CHECK (1)' COMMENT 'x'")]
+    public void A_comment_comes_before_the_check_of_a_column(string definition, string expected) =>
+        Assert.Equal(expected, Providers.MySql.MySqlMethods.RestateComment(definition, "COMMENT 'x'"));
+
+    [Fact]
+    protected virtual async Task A_json_column_can_have_a_comment_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await db.DropTableIfExistsAsync(null, "cm_items");
+        var column = new DmColumn("data", typeof(System.Text.Json.JsonDocument), isNullable: true) { Comment = "Json" };
+        await db.CreateTableIfNotExistsAsync(new DmTable(null, "cm_items", [new DmColumn("id", typeof(int)), column]));
+        Assert.Equal(db.SupportsComments() ? "Json" : null, await CmGetAsync(db, "data"));
+        await db.DropTableIfExistsAsync(null, "cm_items");
+    }
 }

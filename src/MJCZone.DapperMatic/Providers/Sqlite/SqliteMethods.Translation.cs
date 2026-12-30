@@ -14,4 +14,10 @@ public partial class SqliteMethods
 
     /// <inheritdoc/>
     internal override SqlExpressionWriter CreateExpressionWriter() => new SqliteExpressionWriter(QuoteName);
+
+    /// <inheritdoc/>
+    internal override string? DescribeOwnBehavior(string columnType) =>
+        columnType.ToLowerInvariant() is SqliteTypes.sql_decimal or SqliteTypes.sql_numeric
+            ? $"SQLite keeps as many digits as a number has in {columnType} without a precision"
+            : null;
 }

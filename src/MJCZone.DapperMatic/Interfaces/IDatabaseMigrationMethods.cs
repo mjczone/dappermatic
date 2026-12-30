@@ -86,6 +86,23 @@ public interface IDatabaseMigrationMethods
     );
 
     /// <summary>
+    /// Creates the primary key of a model, in the form that the rest of the model needs.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="primaryKey">The primary key.</param>
+    /// <param name="model">The model.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the primary key was created, false if the table had one.</returns>
+    Task<bool> CreatePrimaryKeyOfModelAsync(
+        IDbConnection db,
+        DmPrimaryKeyConstraint primaryKey,
+        DmTable model,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Gets the changes to a table that the database is known to refuse.
     /// </summary>
     /// <param name="db">The database connection.</param>

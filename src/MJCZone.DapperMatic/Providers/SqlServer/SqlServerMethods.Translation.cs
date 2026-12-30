@@ -13,6 +13,15 @@ public partial class SqlServerMethods
     protected internal override bool HasTextWithoutUnicode => true;
 
     /// <inheritdoc/>
+    protected internal override bool AllowsGeneratedInGenerated => false;
+
+    /// <inheritdoc/>
+    protected internal override bool HasOneNullInUnique => true;
+
+    /// <inheritdoc/>
+    protected internal override int? MaxNameLength => 128;
+
+    /// <inheritdoc/>
     internal override SqlExpressionReader CreateExpressionReader(IReadOnlyList<DmColumn> columns) =>
         new SqlServerExpressionReader(columns);
 

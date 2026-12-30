@@ -239,6 +239,7 @@ public partial class SqlServerMethods
                     column.ColumnName,
                     expression,
                     column.IsStored,
+                    column.GetGeneratedNullability(),
                     tx,
                     cancellationToken
                 )

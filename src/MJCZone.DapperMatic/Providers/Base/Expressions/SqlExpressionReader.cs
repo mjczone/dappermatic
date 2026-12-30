@@ -9,6 +9,11 @@ namespace MJCZone.DapperMatic.Providers.Base.Expressions;
 internal abstract partial class SqlExpressionReader(IReadOnlyList<DmColumn> columns)
 {
     /// <summary>
+    /// Gets whether LIKE distinguishes A from a, or null when that depends on the collation.
+    /// </summary>
+    protected internal virtual bool? LikeMatchesCase => null;
+
+    /// <summary>
     /// Gets a value indicating whether the division of two whole numbers gives a whole number.
     /// </summary>
     protected virtual bool DividesIntegers => true;
@@ -111,7 +116,8 @@ internal abstract partial class SqlExpressionReader(IReadOnlyList<DmColumn> colu
         {
             _ when type == typeof(bool) => SqlValueKind.Boolean,
             _ when type == typeof(string) || type == typeof(char) => SqlValueKind.Text,
-            _ when type == typeof(decimal) => SqlValueKind.Decimal,
+            // The other databases have no whole numbers of this size, so the column becomes a decimal there
+            _ when type == typeof(decimal) || type == typeof(ulong) => SqlValueKind.Decimal,
             _ when type == typeof(double) || type == typeof(float) || type == typeof(Half) => SqlValueKind.Float,
             _ when type == typeof(Guid) => SqlValueKind.Guid,
             _ when type == typeof(DateTime) => SqlValueKind.DateTime,
@@ -125,8 +131,7 @@ internal abstract partial class SqlExpressionReader(IReadOnlyList<DmColumn> colu
                     || type == typeof(ushort)
                     || type == typeof(int)
                     || type == typeof(uint)
-                    || type == typeof(long)
-                    || type == typeof(ulong) => SqlValueKind.Integer,
+                    || type == typeof(long) => SqlValueKind.Integer,
             _ => SqlValueKind.Unknown,
         };
     }

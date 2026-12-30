@@ -1022,13 +1022,15 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="supportsOrderedKeysInConstraints">
     ///     A boolean value indicating whether the database system supports ordered keys (column ordering) in constraints. If true, column order will be included in the generated SQL statement.
     /// </param>
+    /// <param name="primaryKey">The words that make the constraint a primary key.</param>
     /// <returns>A SQL statement that adds a new PRIMARY KEY constraint with the given name and columns (including ordering, if supported) to the specified table in its schema.</returns>
     protected virtual string SqlAlterTableAddPrimaryKeyConstraint(
         string? schemaName,
         string tableName,
         string constraintName,
         DmOrderedColumn[] columns,
-        bool supportsOrderedKeysInConstraints
+        bool supportsOrderedKeysInConstraints,
+        string primaryKey
     )
     {
         var primaryKeyColumns = string.Join(
@@ -1042,7 +1044,7 @@ public abstract partial class DatabaseMethodsBase
         return $"""
             ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}
                                 ADD CONSTRAINT {QuoteName(constraintName)}
-                                    PRIMARY KEY ({primaryKeyColumns})
+                                    {primaryKey} ({primaryKeyColumns})
             """;
     }
 

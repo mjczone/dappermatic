@@ -17,9 +17,14 @@ public partial class MySqlMethods
     {
         var text = definition.Trim();
         var old = CommentClause().Match(MaskQuotedAndParenthesised(text));
-        return old.Success
-            ? text.Remove(old.Index, old.Length).Insert(old.Index, comment.Length == 0 ? comment : $" {comment}")
-            : $"{text} {comment}".Trim();
+        if (old.Success)
+        {
+            return text.Remove(old.Index, old.Length).Insert(old.Index, comment.Length == 0 ? comment : $" {comment}");
+        }
+
+        // MariaDB wants the check of a column last
+        var check = CheckClause().Match(MaskQuotedAndParenthesised(text));
+        return comment.Length == 0 ? text : text.Insert(check.Success ? check.Index : text.Length, $" {comment}");
     }
 
     /// <inheritdoc/>
@@ -74,4 +79,8 @@ public partial class MySqlMethods
 
     [GeneratedRegex(@"\s+COMMENT\s+'_*'", RegexOptions.IgnoreCase)]
     private static partial Regex CommentClause();
+
+    // Matched on text whose parentheses and quotes are masked
+    [GeneratedRegex(@"\s+CHECK\s*\([_()'""`]*\)\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex CheckClause();
 }

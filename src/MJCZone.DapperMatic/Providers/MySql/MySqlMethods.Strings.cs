@@ -120,8 +120,10 @@ public partial class MySqlMethods
                 $"{(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteName(index.IndexName)} {SqlIndexDefinition(index)}";
         }
 
-        // A primary key brings AUTO_INCREMENT along
-        var clause = column.IsPrimaryKey ? string.Empty : " AUTO_INCREMENT";
+        // A primary key of one column brings AUTO_INCREMENT along
+        var clause = columnDefinition.Contains("AUTO_INCREMENT", StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : " AUTO_INCREMENT";
         var start = column.AutoIncrementStart is { } first
             ? FormattableString.Invariant($", AUTO_INCREMENT = {first}")
             : string.Empty;

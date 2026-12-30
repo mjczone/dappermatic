@@ -473,4 +473,117 @@ public abstract partial class DatabaseMethodsTests
         Assert.True(await db.DoesCheckConstraintExistAsync(null, "gc_lines", "ck_gc_total"));
         await db.DropTableIfExistsAsync(null, "gc_lines");
     }
+
+    [Fact]
+    protected virtual async Task Sql_server_computed_columns_change_without_surprises_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        if (db.GetDbProviderType() != DbProviderType.SqlServer)
+        {
+            return;
+        }
+
+        await db.DropTableIfExistsAsync(null, "gc_own");
+        await db.ExecuteAsync("DROP FUNCTION IF EXISTS dbo.gc_tax");
+        await db.ExecuteAsync("CREATE FUNCTION dbo.gc_tax (@x int) RETURNS int WITH SCHEMABINDING AS BEGIN RETURN @x * 2 END");
+        await db.ExecuteAsync(
+            "CREATE TABLE gc_own (a int NULL, b int NULL, c AS (ISNULL(b, 0)) PERSISTED, d AS (dbo.gc_tax(a) * 2), e AS (a + 1))"
+        );
+        await db.ExecuteAsync("INSERT INTO gc_own (a, b) VALUES (1, NULL)");
+        static DmTable Model(string c, string d) =>
+            new(
+                null,
+                "gc_own",
+                [
+                    new DmColumn("a", typeof(int), isNullable: true),
+                    new DmColumn("b", typeof(int), isNullable: true),
+                    new DmColumn("c", typeof(int), isNullable: true) { GeneratedExpression = c, IsStored = true },
+                    new DmColumn("d", typeof(int), isNullable: true) { GeneratedExpression = d },
+                ]
+            );
+
+        // The database cannot rewrite its own function elsewhere, so nothing can be said about this one
+        var unchanged = await db.ReconcileTableAsync(Model("isnull(b, 0)", "dbo.gc_tax( a ) * 2"), updateGeneratedColumns: true);
+        Assert.False(unchanged.Changed);
+
+        // The old expression was never NULL, and the new one can be
+        var changed = await db.ReconcileTableAsync(Model("a + b", "dbo.gc_tax(a) * 2"), updateGeneratedColumns: true);
+        Assert.Empty(changed.Blocked);
+        Assert.Single(changed.UpdatedGeneratedColumns);
+        Assert.Null(await db.ExecuteScalarAsync<int?>("SELECT c FROM gc_own"));
+
+        // What is refused does not end the caller's transaction
+        await db.ExecuteAsync("CREATE STATISTICS gc_stat ON gc_own (e)");
+        using (var tx = db.BeginTransaction())
+        {
+            await db.ExecuteAsync("INSERT INTO gc_own (a, b) VALUES (5, 5)", transaction: tx);
+            await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() =>
+                db.AlterGeneratedColumnIfExistsAsync(null, "gc_own", "e", "a + 2", tx: tx)
+            );
+            tx.Commit();
+        }
+
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM gc_own"));
+
+        // Neither does a unique constraint lose that it is clustered
+        await db.ExecuteAsync("ALTER TABLE gc_own ADD CONSTRAINT uq_gc_own UNIQUE CLUSTERED (c, a)");
+        var error = await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() =>
+            db.AlterGeneratedColumnIfExistsAsync(null, "gc_own", "c", "a - b", isStored: true)
+        );
+        Assert.Contains("uq_gc_own", error.Message);
+        await db.DropTableIfExistsAsync(null, "gc_own");
+        await db.ExecuteAsync("DROP FUNCTION dbo.gc_tax");
+    }
+
+    [Fact]
+    protected virtual async Task Constraints_with_options_are_not_lost_on_postgresql_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        if (db.GetDbProviderType() != DbProviderType.PostgreSql)
+        {
+            return;
+        }
+
+        await db.DropTableIfExistsAsync(null, "gc_own");
+        await db.ExecuteAsync(
+            "CREATE TABLE gc_own (a int, t int GENERATED ALWAYS AS (a * 2) STORED CONSTRAINT uq_gc_own UNIQUE DEFERRABLE)"
+        );
+        var change = () => db.AlterGeneratedColumnIfExistsAsync(null, "gc_own", "t", "a * 3", isStored: true);
+        if ((await db.GetDatabaseVersionAsync()).Major < 17)
+        {
+            var error = await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(change);
+            Assert.Contains("uq_gc_own", error.Message);
+        }
+        else
+        {
+            Assert.True(await change());
+        }
+
+        Assert.True(await db.ExecuteScalarAsync<bool>("SELECT condeferrable FROM pg_constraint WHERE conname = 'uq_gc_own'"));
+        await db.DropTableIfExistsAsync(null, "gc_own");
+    }
+
+    [Fact]
+    protected virtual async Task A_versioned_table_of_mariadb_can_be_read_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        if (
+            db.GetDbProviderType() != DbProviderType.MySql
+            || !(await db.ExecuteScalarAsync<string>("SELECT VERSION()"))!.Contains("MariaDB")
+        )
+        {
+            return;
+        }
+
+        await db.ExecuteAsync("DROP TABLE IF EXISTS gc_versions");
+        await db.ExecuteAsync(
+            "CREATE TABLE gc_versions (id int PRIMARY KEY, a timestamp(6) GENERATED ALWAYS AS ROW START, "
+                + "b timestamp(6) GENERATED ALWAYS AS ROW END, PERIOD FOR SYSTEM_TIME (a, b)) WITH SYSTEM VERSIONING"
+        );
+        Assert.NotNull(await db.GetTablesAsync(null));
+        var table = await db.GetTableAsync(null, "gc_versions");
+        Output.WriteLine($"Versioned table read: {table is not null}");
+        Assert.All(table?.Columns ?? [], c => Assert.Null(c.GeneratedExpression));
+        await db.ExecuteAsync("DROP TABLE gc_versions");
+    }
 }

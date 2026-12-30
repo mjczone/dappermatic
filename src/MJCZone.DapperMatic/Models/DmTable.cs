@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Serialization;
 
 namespace MJCZone.DapperMatic.Models;
 
@@ -169,6 +170,8 @@ public class DmTable
     /// <summary>
     /// Gets or sets what the table has on one database only, such as PostgreSQL policies. The other databases ignore it.
     /// </summary>
+    /// <remarks>JSON does not have them, because each kind is a class of its own.</remarks>
+    [JsonIgnore]
     public List<DmProviderElement> ProviderElements { get; set; } = [];
 
     /// <summary>
@@ -184,6 +187,41 @@ public class DmTable
 
         var copy = (DmTable)MemberwiseClone();
         copy.ProviderElements = [.. ProviderElements.Where(e => e.IsPartOfTable)];
+        return copy;
+    }
+
+    /// <summary>
+    /// Returns a table that shares everything with this one except some indexes. Its columns do not ask for them either.
+    /// </summary>
+    /// <param name="indexes">The indexes to leave out.</param>
+    /// <returns>This table when there are none, otherwise a copy.</returns>
+    internal DmTable WithoutIndexes(IReadOnlyCollection<DmIndex> indexes)
+    {
+        ArgumentNullException.ThrowIfNull(indexes);
+        if (indexes.Count == 0)
+        {
+            return this;
+        }
+
+        bool Has(IReadOnlyList<DmOrderedColumn> keys, DmColumn column) =>
+            keys.Any(k => k.ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase));
+
+        var copy = WithIndexes([.. Indexes.Except(indexes)]);
+        copy.Columns =
+        [
+            .. Columns.Select(column =>
+            {
+                if (!indexes.Any(i => Has(i.Columns, column)) || copy.Indexes.Exists(i => Has(i.Columns, column)))
+                {
+                    return column;
+                }
+
+                var own = column.Copy();
+                own.IsIndexed = false;
+                own.IsUnique &= UniqueConstraints.Exists(u => u.Columns.Count == 1 && Has(u.Columns, column));
+                return own;
+            }),
+        ];
         return copy;
     }
 

@@ -10,6 +10,9 @@ namespace MJCZone.DapperMatic.Providers.PostgreSql;
 internal sealed class PostgreSqlExpressionReader(IReadOnlyList<DmColumn> columns) : SqlExpressionReader(columns)
 {
     /// <inheritdoc/>
+    protected internal override bool? LikeMatchesCase => true;
+
+    /// <inheritdoc/>
     protected override SqlExpression ReadPostfix(SqlExpression value)
     {
         while (true)

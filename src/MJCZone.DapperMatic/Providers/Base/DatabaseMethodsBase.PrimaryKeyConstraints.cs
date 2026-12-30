@@ -64,7 +64,7 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the primary key constraint was created, otherwise false.</returns>
-    public virtual async Task<bool> CreatePrimaryKeyConstraintIfNotExistsAsync(
+    public virtual Task<bool> CreatePrimaryKeyConstraintIfNotExistsAsync(
         IDbConnection db,
         string? schemaName,
         string tableName,
@@ -72,48 +72,7 @@ public abstract partial class DatabaseMethodsBase
         DmOrderedColumn[] columns,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
-    )
-    {
-        if (string.IsNullOrWhiteSpace(tableName))
-        {
-            throw new ArgumentException("Table name is required.", nameof(tableName));
-        }
-
-        if (string.IsNullOrWhiteSpace(constraintName))
-        {
-            throw new ArgumentException("Constraint name is required.", nameof(constraintName));
-        }
-
-        if (columns.Length == 0)
-        {
-            throw new ArgumentException("At least one column must be specified.", nameof(columns));
-        }
-
-        RequireSupportedNames(schemaName, tableName, "primary key", constraintName, columns.Select(c => c.ColumnName));
-
-        if (
-            await DoesPrimaryKeyConstraintExistAsync(db, schemaName, tableName, tx, cancellationToken)
-                .ConfigureAwait(false)
-        )
-        {
-            return false;
-        }
-
-        var supportsOrderedKeysInConstraints = await SupportsOrderedKeysInConstraintsAsync(db, tx, cancellationToken)
-            .ConfigureAwait(false);
-
-        var sql = SqlAlterTableAddPrimaryKeyConstraint(
-            schemaName,
-            tableName,
-            constraintName,
-            columns,
-            supportsOrderedKeysInConstraints
-        );
-
-        await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        return true;
-    }
+    ) => CreatePrimaryKeyAsync(db, schemaName, tableName, constraintName, columns, "PRIMARY KEY", tx, cancellationToken);
 
     /// <summary>
     /// Gets the primary key constraint for the specified table.
@@ -168,6 +127,71 @@ public abstract partial class DatabaseMethodsBase
         }
 
         var sql = SqlDropPrimaryKeyConstraint(schemaName, tableName, primaryKeyConstraint.ConstraintName);
+
+        await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Creates a primary key if the table has none.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="constraintName">The constraint name.</param>
+    /// <param name="columns">The columns that make up the primary key.</param>
+    /// <param name="primaryKey">The words that make a constraint a primary key.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the primary key was created, otherwise false.</returns>
+    protected async Task<bool> CreatePrimaryKeyAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string constraintName,
+        DmOrderedColumn[] columns,
+        string primaryKey,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        if (string.IsNullOrWhiteSpace(tableName))
+        {
+            throw new ArgumentException("Table name is required.", nameof(tableName));
+        }
+
+        if (string.IsNullOrWhiteSpace(constraintName))
+        {
+            throw new ArgumentException("Constraint name is required.", nameof(constraintName));
+        }
+
+        if (columns.Length == 0)
+        {
+            throw new ArgumentException("At least one column must be specified.", nameof(columns));
+        }
+
+        RequireSupportedNames(schemaName, tableName, "primary key", constraintName, columns.Select(c => c.ColumnName));
+
+        if (
+            await DoesPrimaryKeyConstraintExistAsync(db, schemaName, tableName, tx, cancellationToken)
+                .ConfigureAwait(false)
+        )
+        {
+            return false;
+        }
+
+        var supportsOrderedKeysInConstraints = await SupportsOrderedKeysInConstraintsAsync(db, tx, cancellationToken)
+            .ConfigureAwait(false);
+
+        var sql = SqlAlterTableAddPrimaryKeyConstraint(
+            schemaName,
+            tableName,
+            constraintName,
+            columns,
+            supportsOrderedKeysInConstraints,
+            primaryKey
+        );
 
         await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
 

@@ -1,5 +1,6 @@
 using System.Data;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 
 namespace MJCZone.DapperMatic.Providers.SqlServer;
 
@@ -48,7 +49,7 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken
     )
     {
-        // SQL Server cannot rewrite a function of the application, which is not in the database of temporary tables
+        // The database of temporary tables does not have the functions of the application
         if (WithoutBrackets(expression) == WithoutBrackets(stored.GeneratedExpression!))
         {
             return true;
@@ -61,24 +62,28 @@ public partial class SqlServerMethods
             .Where(c => SqlExpressionText.Mentions(expression, c))
             .ToList();
 
-        // SQL Server rewrites the declared expression too, on an empty temporary table. It refuses when a column in it is
-        // not there yet.
+        // SQL Server rewrites the declared expression too, on an empty temporary table. A refusal, such as one of a function
+        // of the application, leaves that table behind.
         string? rewritten = null;
         await TryChangeAsync(
                 db,
                 async () =>
+                {
+                    await ExecuteAsync(db, SqlDropComparisonTables(), tx: tx, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
                     rewritten = await ExecuteScalarAsync<string>(
                             db,
                             SqlRewriteGeneratedExpression(stored.SchemaName, stored.TableName, columns, expression),
                             tx: tx,
                             cancellationToken: cancellationToken
                         )
-                        .ConfigureAwait(false),
+                        .ConfigureAwait(false);
+                },
                 tx,
                 cancellationToken
             )
             .ConfigureAwait(false);
-        return rewritten is not null && SqlExpressionText.StripParentheses(rewritten) == stored.GeneratedExpression;
+        return rewritten is null ? null : SqlExpressionText.StripParentheses(rewritten) == stored.GeneratedExpression;
     }
 
     /// <inheritdoc/>
@@ -93,6 +98,31 @@ public partial class SqlServerMethods
         var (sql, parameters) = SqlGetOtherColumnFeatures(column.SchemaName, column.TableName, column.ColumnName, isDropped);
         return await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>SQL Server ends the caller's transaction when it refuses to drop a column, so that is looked for first.</remarks>
+    protected override async Task ReplaceGeneratedColumnAsync(
+        IDbConnection db,
+        DmTable table,
+        DmColumn existing,
+        DmColumn column,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(existing);
+        var refusals = await GetChangeRefusalsAsync(db, table, null, tx, cancellationToken).ConfigureAwait(false);
+        if (refusals.ForColumnDrop(existing.ColumnName) is { } reason)
+        {
+            throw new ChangeRefusedException(
+                $"Column '{existing.ColumnName}' of table '{table.TableName}' must be dropped and added again to change it, and "
+                    + $"SQL Server refuses that: {reason}."
+            );
+        }
+
+        await base.ReplaceGeneratedColumnAsync(db, table, existing, column, tx, cancellationToken).ConfigureAwait(false);
     }
 
     private static string WithoutBrackets(string expression) =>

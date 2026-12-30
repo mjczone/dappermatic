@@ -209,12 +209,12 @@ public static class TranslationCases
         },
         new(
             "like",
-            ["s LIKE 'a%'", "s LIKE 'a%'", "s LIKE 'a%'", "s LIKE 'a%'"],
-            ["([s] like 'a%')", "s::text ~~ 'a%'::text", "(`s` like _utf8mb4'a%')", "`s` like 'a%'", "s LIKE 'a%'"]
+            ["s LIKE '1%'", "s LIKE '1%'", "s LIKE '1%'", "s LIKE '1%'"],
+            ["([s] like '1%')", "s::text ~~ '1%'::text", "(`s` like _utf8mb4'1%')", "`s` like '1%'", "s LIKE '1%'"]
         )
         {
-            Accepted = "s='ab'",
-            Refused = "s='ba'",
+            Accepted = "s='12'",
+            Refused = "s='21'",
         },
         new(
             "not like",
@@ -233,18 +233,18 @@ public static class TranslationCases
         },
         new(
             "like with bracket",
-            ["s LIKE 'a_b%'", "s LIKE 'a_b%'", "s LIKE 'a_b%'", "s LIKE 'a_b%'"],
+            ["s LIKE '1_2%'", "s LIKE '1_2%'", "s LIKE '1_2%'", "s LIKE '1_2%'"],
             [
-                "([s] like 'a_b%')",
-                "s::text ~~ 'a_b%'::text",
-                "(`s` like _utf8mb4'a_b%')",
-                "`s` like 'a_b%'",
-                "s LIKE 'a_b%'",
+                "([s] like '1_2%')",
+                "s::text ~~ '1_2%'::text",
+                "(`s` like _utf8mb4'1_2%')",
+                "`s` like '1_2%'",
+                "s LIKE '1_2%'",
             ]
         )
         {
-            Accepted = "s='axbc'",
-            Refused = "s='ab'",
+            Accepted = "s='1x23'",
+            Refused = "s='12'",
         },
         new(
             "date and time",
@@ -329,8 +329,8 @@ public static class TranslationCases
         },
         new(
             "decimal division",
-            ["d / 2 > 1", "d / 2 > 1", "d / 2 > 1", "d / 2 > 1"],
-            ["([d]/(2)>(1))", "(d / 2::numeric) > 1::numeric", "((`d` / 2) > 1)", "`d` / 2 > 1", "d / 2 > 1"]
+            ["d / 2 > 1", "d / 2 > 1", "d / 2 > 1", "d / 2.0 > 1"],
+            ["([d]/(2)>(1))", "(d / 2::numeric) > 1::numeric", "((`d` / 2) > 1)", "`d` / 2 > 1", "d / 2.0 > 1"]
         )
         {
             Accepted = "d=2.5",
@@ -1077,8 +1077,8 @@ public static class TranslationCases
         },
         new(
             "division by column",
-            ["i / d", "i / d", "i / d", "i / d"],
-            ["[i]/[d]", "(i)::numeric / d", "`i` / `d`", "`i` / `d`", "i / d"]
+            ["i / d", "i / d", "i / d", "i * 1.0 / d"],
+            ["[i]/[d]", "(i)::numeric / d", "`i` / `d`", "`i` / `d`", "i * 1.0 / d"]
         )
         {
             DotnetType = typeof(decimal),

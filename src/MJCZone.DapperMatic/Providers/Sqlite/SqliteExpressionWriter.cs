@@ -11,6 +11,9 @@ namespace MJCZone.DapperMatic.Providers.Sqlite;
 internal sealed class SqliteExpressionWriter(Func<string, string> quoteName) : SqlExpressionWriter(quoteName)
 {
     /// <inheritdoc/>
+    protected internal override bool? LikeMatchesCase => false;
+
+    /// <inheritdoc/>
     protected override DbProviderType ProviderType => DbProviderType.Sqlite;
 
     /// <inheritdoc/>

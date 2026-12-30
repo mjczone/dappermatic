@@ -13,6 +13,7 @@ public abstract partial class DatabaseMethodsBase
         string columnName,
         string generatedExpression,
         bool isStored = false,
+        bool? isNullable = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -38,6 +39,8 @@ public abstract partial class DatabaseMethodsBase
         column.GeneratedExpression = generatedExpression;
         column.IsStored |= isStored;
         column = await GetSupportedColumnAsync(db, column, existing, tx, cancellationToken).ConfigureAwait(false);
+        column = column.Copy();
+        column.IsNullable = isNullable ?? existing.IsNullable;
         ValidateExpression(generatedExpression);
 
         if (

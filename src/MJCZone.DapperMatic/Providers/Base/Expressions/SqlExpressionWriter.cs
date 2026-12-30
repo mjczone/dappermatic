@@ -11,6 +11,17 @@ namespace MJCZone.DapperMatic.Providers.Base.Expressions;
 internal abstract class SqlExpressionWriter(Func<string, string> quoteName)
 {
     /// <summary>
+    /// Gets or sets whether LIKE distinguishes A from a in the database that the SQL comes from, or null when that depends on
+    /// the collation.
+    /// </summary>
+    public bool? SourceLikeMatchesCase { get; set; }
+
+    /// <summary>
+    /// Gets whether LIKE distinguishes A from a, or null when that depends on the collation.
+    /// </summary>
+    protected internal virtual bool? LikeMatchesCase => null;
+
+    /// <summary>
     /// Gets the database.
     /// </summary>
     protected abstract DbProviderType ProviderType { get; }
@@ -80,11 +91,25 @@ internal abstract class SqlExpressionWriter(Func<string, string> quoteName)
             SqlExpression.Binary { Operator: SqlOperator.Or } or =>
                 $"{Side(or.Left, SqlOperator.Or)} OR {Side(or.Right, SqlOperator.Or)}",
             SqlExpression.Binary { Operator: SqlOperator.Like } like =>
-                $"{Operand(like.Left)} LIKE {Pattern(like.Right)}",
+                Like(like),
             SqlExpression.Binary comparison =>
                 $"{Operand(comparison.Left)} {Symbol(comparison.Operator)} {Operand(comparison.Right)}",
             _ => throw new SqlTranslationException("a condition is needed, not a value"),
         };
+
+    /// <summary>
+    /// Writes a comparison with a pattern.
+    /// </summary>
+    /// <param name="like">The comparison.</param>
+    /// <returns>The SQL.</returns>
+    protected string Like(SqlExpression.Binary like) =>
+        LikeMatchesCase is { } own
+        && SourceLikeMatchesCase is { } other
+        && own != other
+        && like.Right is SqlExpression.Literal pattern
+        && pattern.Text.Any(char.IsLetter)
+            ? throw new SqlTranslationException("LIKE distinguishes A from a in only one of the two databases")
+            : $"{Operand(like.Left)} LIKE {Pattern(like.Right)}";
 
     /// <summary>
     /// Writes an expression where the database needs a value.

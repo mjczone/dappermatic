@@ -535,9 +535,9 @@ public static partial class DbConnectionExtensions
             }
 
             // Those that are blocked would fail
-            var indexes = table.Indexes.Where(i => !plan.Blocked.Any(b => b.Name == i.IndexName)).ToList();
+            var leftOut = table.Indexes.FindAll(i => plan.Blocked.Any(b => b.Name == i.IndexName));
             var created = await db.CreateTableIfNotExistsAsync(
-                    table.WithoutProviderElements().WithIndexes(indexes),
+                    table.WithoutProviderElements().WithoutIndexes(leftOut),
                     tx,
                     cancellationToken
                 )
@@ -813,6 +813,9 @@ public static partial class DbConnectionExtensions
                             update.ColumnName,
                             update.Expression,
                             update.IsStored,
+                            table
+                                .Columns.Find(c => c.ColumnName.Equals(update.ColumnName, NameComparison))
+                                ?.GetGeneratedNullability(),
                             tx,
                             cancellationToken
                         ),
@@ -851,7 +854,7 @@ public static partial class DbConnectionExtensions
         {
             await CreateAsync(
                     new DmSchemaAddition(DmSchemaElementType.PrimaryKeyConstraint, pk.ConstraintName),
-                    () => db.CreatePrimaryKeyConstraintIfNotExistsAsync(pk, tx, cancellationToken)
+                    () => methods.CreatePrimaryKeyOfModelAsync(db, pk, table, tx, cancellationToken)
                 )
                 .ConfigureAwait(false);
         }

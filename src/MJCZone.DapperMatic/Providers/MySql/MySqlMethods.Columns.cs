@@ -1,11 +1,75 @@
 using System.Data;
 using System.Text;
 using System.Text.RegularExpressions;
+using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Providers.MySql;
 
 public partial class MySqlMethods
 {
+    /// <inheritdoc/>
+    /// <remarks>
+    /// MySQL does not drop the last key of an auto-incremented column while the column is there, so the keys go in the same
+    /// statement.
+    /// </remarks>
+    public override async Task<bool> DropColumnIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string columnName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var table = await GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        var column = table?.Columns.Find(c => c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
+        if (column is not { IsAutoIncrement: true })
+        {
+            return await base.DropColumnIfExistsAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        bool Uses(IEnumerable<DmOrderedColumn> keys) => keys.Any(k => IsSameColumn(k.ColumnName, column));
+
+        foreach (var foreignKey in table!.ForeignKeyConstraints.Where(fk => Uses(fk.SourceColumns)))
+        {
+            await DropForeignKeyConstraintIfExistsAsync(
+                    db,
+                    schemaName,
+                    tableName,
+                    foreignKey.ConstraintName,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        await DropCheckConstraintOnColumnIfExistsAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
+            .ConfigureAwait(false);
+
+        var changes = table
+            .UniqueConstraints.Where(uc => Uses(uc.Columns))
+            .Select(uc => uc.ConstraintName)
+            .Concat(table.Indexes.Where(ix => ix.Uses(column.ColumnName)).Select(ix => ix.IndexName))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(name => $"DROP INDEX {QuoteStoredName(name)}")
+            .ToList();
+        if (table.PrimaryKeyConstraint is { } primaryKey && Uses(primaryKey.Columns))
+        {
+            changes.Add("DROP PRIMARY KEY");
+        }
+
+        changes.Add($"DROP COLUMN {QuoteStoredName(column.ColumnName)}");
+        await ExecuteAsync(
+                db,
+                SqlAlterTable(schemaName, tableName, changes),
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        return true;
+    }
+
     /// <summary>
     /// Renames a column if it exists in the specified table using version-appropriate MySQL syntax.
     /// MySQL 8.0+ uses RENAME COLUMN, MySQL 5.7 and earlier uses CHANGE syntax.

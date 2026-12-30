@@ -79,12 +79,7 @@ internal sealed class SqlServerExpressionReader(IReadOnlyList<DmColumn> columns)
             ("sysdatetimeoffset", 0) => Call(SqlFunction.Now, SqlValueKind.DateTimeOffset),
             ("getutcdate" or "sysutcdatetime", 0) => Call(SqlFunction.UtcNow, SqlValueKind.DateTime),
             ("newid" or "newsequentialid", 0) => Call(SqlFunction.NewGuid, SqlValueKind.Guid),
-            ("isnull", 2) => Call(
-                SqlFunction.Coalesce,
-                arguments[0].Kind,
-                arguments[0],
-                RequireKind(arguments[1], arguments[0].Kind)
-            ),
+            ("isnull", 2) => IsNull(arguments[0], arguments[1]),
             ("len", 1) => CallWithText(SqlFunction.Length, SqlValueKind.Integer, arguments),
             ("substring", 3) => Substring(arguments),
             ("left", 2) => Left(arguments),
@@ -92,4 +87,25 @@ internal sealed class SqlServerExpressionReader(IReadOnlyList<DmColumn> columns)
             ("year" or "month" or "day", 1) => DatePart(name, arguments[0]),
             _ => null,
         };
+
+    // ISNULL gives the second value the type of the first one, which can cut it off. COALESCE does not.
+    private static SqlExpression IsNull(SqlExpression value, SqlExpression other)
+    {
+        other = RequireKind(other, value.Kind);
+        var limit = value is SqlExpression.Column { Length: > 0 } column ? column.Length : null;
+        var fits = (value.Kind, other) switch
+        {
+            (SqlValueKind.Text, SqlExpression.Literal text) => text.Text.Length == 0
+                || (value is SqlExpression.Column && (limit is null || text.Text.Length <= limit)),
+            (SqlValueKind.Text, _) => value is SqlExpression.Column
+                && (limit is null || (other is SqlExpression.Column { Length: > 0 } second && second.Length <= limit)),
+            (SqlValueKind.Decimal, SqlExpression.Literal number) => !number.Text.Contains('.', StringComparison.Ordinal)
+                || number.Text.TrimEnd('0').EndsWith('.'),
+            (SqlValueKind.Decimal, _) => false,
+            _ => true,
+        };
+        return fits
+            ? Call(SqlFunction.Coalesce, value.Kind, value, other)
+            : throw new SqlTranslationException("ISNULL can cut off the second value, and no other database does that");
+    }
 }
