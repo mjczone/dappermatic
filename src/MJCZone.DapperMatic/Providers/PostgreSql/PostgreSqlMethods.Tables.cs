@@ -51,6 +51,8 @@ public partial class PostgreSqlMethods
                                 when elements.typtype = 'd' then format_type(elements.typbasetype, elements.typtypmod) || '[]'
                             end as base_data_type,
                             columns.attgenerated::text as generated,
+                            sequences.seqstart as sequence_start,
+                            sequences.seqincrement as sequence_step,
                             collations.collname::text as collation_name,
                             '"' || replace(collation_schemas.nspname, '"', '""') || '"."' || replace(collations.collname, '"', '""') || '"' as full_collation_name,
                             collations.oid = types.typcollation as is_default_collation,
@@ -60,6 +62,7 @@ public partial class PostgreSqlMethods
                             left outer join pg_catalog.pg_type as elements on types.typcategory = 'A' and types.typelem = elements.oid
                             JOIN pg_catalog.pg_class AS tables ON columns.attrelid = tables.oid and tables.relkind IN ('r', 'p') and tables.relpersistence = 'p'
                             JOIN pg_catalog.pg_namespace AS schemas ON tables.relnamespace = schemas.oid
+                            left outer join pg_catalog.pg_sequence as sequences on sequences.seqrelid = pg_get_serial_sequence(quote_ident(schemas.nspname) || '.' || quote_ident(tables.relname), columns.attname)::regclass
                             left outer join pg_catalog.pg_collation as collations on columns.attcollation = collations.oid
                             left outer join pg_catalog.pg_namespace as collation_schemas on collations.collnamespace = collation_schemas.oid
                             left outer join pg_catalog.pg_attrdef as column_defs on columns.attrelid = column_defs.adrelid and columns.attnum = column_defs.adnum
@@ -89,6 +92,8 @@ public partial class PostgreSqlMethods
             bool is_serial,
             string? base_data_type,
             string generated,
+            long? sequence_start,
+            long? sequence_step,
             string? collation_name,
             string? full_collation_name,
             bool? is_default_collation,
@@ -483,6 +488,10 @@ public partial class PostgreSqlMethods
                     tableColumn.is_identity,
                     dataType
                 );
+                if (column.IsAutoIncrement)
+                {
+                    SetStoredAutoIncrement(column, tableColumn.sequence_start, tableColumn.sequence_step);
+                }
 
                 columns.Add(column);
             }

@@ -52,6 +52,8 @@ public interface IDatabaseColumnMethods
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
     /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
+    /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
+    /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, false otherwise.</returns>
@@ -82,6 +84,8 @@ public interface IDatabaseColumnMethods
         string? generatedExpression = null,
         bool isStored = false,
         string? collation = null,
+        long? autoIncrementStart = null,
+        long? autoIncrementStep = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
@@ -308,6 +312,15 @@ public interface IDatabaseColumnMethods
     /// <param name="stored">The column, as DapperMatic read it from the database.</param>
     /// <returns><c>true</c> if it has; otherwise, <c>false</c>.</returns>
     bool HasCollation(string collation, DmColumn stored);
+
+    /// <summary>
+    /// Determines whether a column in the database numbers its rows as declared. A start or step that is not declared, or that
+    /// the database does not keep, is the same.
+    /// </summary>
+    /// <param name="declared">The declared column.</param>
+    /// <param name="stored">The column in the database.</param>
+    /// <returns>True if it does.</returns>
+    bool HasSameAutoIncrement(DmColumn declared, DmColumn stored);
 
     /// <summary>
     /// Gets a generated column as this database can have it.

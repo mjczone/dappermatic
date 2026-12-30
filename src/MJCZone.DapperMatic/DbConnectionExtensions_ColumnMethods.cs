@@ -476,6 +476,8 @@ public static partial class DbConnectionExtensions
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
     /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
+    /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
+    /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -504,6 +506,8 @@ public static partial class DbConnectionExtensions
         string? generatedExpression = null,
         bool isStored = false,
         string? collation = null,
+        long? autoIncrementStart = null,
+        long? autoIncrementStep = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.CreateColumnIfNotExistsAsync(
@@ -531,6 +535,8 @@ public static partial class DbConnectionExtensions
             generatedExpression,
             isStored,
             collation,
+            autoIncrementStart,
+            autoIncrementStep,
             tx,
             cancellationToken
         );
@@ -563,6 +569,8 @@ public static partial class DbConnectionExtensions
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
     /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
+    /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
+    /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -592,6 +600,8 @@ public static partial class DbConnectionExtensions
         string? generatedExpression = null,
         bool isStored = false,
         string? collation = null,
+        long? autoIncrementStart = null,
+        long? autoIncrementStep = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -626,6 +636,8 @@ public static partial class DbConnectionExtensions
                 generatedExpression,
                 isStored,
                 collation,
+                autoIncrementStart,
+                autoIncrementStep,
                 tx,
                 cancellationToken
             )
@@ -697,6 +709,8 @@ public static partial class DbConnectionExtensions
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
     /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
+    /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
+    /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -727,6 +741,8 @@ public static partial class DbConnectionExtensions
         string? generatedExpression = null,
         bool isStored = false,
         string? collation = null,
+        long? autoIncrementStart = null,
+        long? autoIncrementStep = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -759,6 +775,8 @@ public static partial class DbConnectionExtensions
                 generatedExpression,
                 isStored,
                 collation,
+                autoIncrementStart,
+                autoIncrementStep,
                 tx,
                 cancellationToken
             )

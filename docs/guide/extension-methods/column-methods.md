@@ -180,6 +180,8 @@ bool emailCreated = await connection.CreateColumnIfNotExistsAsync(
 - `generatedExpression` (optional) - Expression that the database calculates the column from. See [Generated columns](../data-annotations#generated-columns)
 - `isStored` (optional) - Whether the database stores the values of a generated column (default: false)
 - `collation` (optional) - Name of the collation in this database. See [Collations](../data-annotations#collations)
+- `autoIncrementStart` (optional) - First number of an auto-incremented column (default: 1). See [Auto-increment columns](../data-annotations#auto-increment-columns)
+- `autoIncrementStep` (optional) - Difference between two numbers of an auto-incremented column (default: 1)
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 

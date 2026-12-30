@@ -431,6 +431,21 @@ public class DmColumn
     public bool IsAutoIncrement { get; set; }
 
     /// <summary>
+    /// Gets or sets the first number of an auto-incremented column. Null is 1.
+    /// </summary>
+    /// <remarks>
+    /// MySQL, MariaDB and SQLite cannot start below 1. They keep only the next number, so for a table with rows, this is the
+    /// next number when DapperMatic reads the column.
+    /// </remarks>
+    public long? AutoIncrementStart { get; set; }
+
+    /// <summary>
+    /// Gets or sets the difference between two numbers of an auto-incremented column. Null is 1.
+    /// </summary>
+    /// <remarks>MySQL, MariaDB and SQLite ignore it, because their columns have none.</remarks>
+    public long? AutoIncrementStep { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the column is unique.
     /// </summary>
     public bool IsUnique { get; set; }
@@ -674,6 +689,8 @@ public class DmColumn
             + $"{(IsIndexed ? " INDEXED" : string.Empty)}"
             + $"{(IsForeignKey ? $" FOREIGN KEY({(string.IsNullOrEmpty(ReferencedSchemaName) ? string.Empty : $"{ReferencedSchemaName}.")}{ReferencedTableName ?? string.Empty}) REFERENCES({ReferencedColumnName ?? string.Empty})" : string.Empty)}"
             + $"{(IsAutoIncrement ? " AUTOINCREMENT" : string.Empty)}"
+            + $"{(AutoIncrementStart is { } start ? $" START {start}" : string.Empty)}"
+            + $"{(AutoIncrementStep is { } step ? $" STEP {step}" : string.Empty)}"
             + $"{(!string.IsNullOrWhiteSpace(GeneratedExpression) ? $" GENERATED ({GeneratedExpression}){(IsStored ? " STORED" : string.Empty)}" : string.Empty)}"
             + $"{(!string.IsNullOrWhiteSpace(CheckExpression) ? $" CHECK ({CheckExpression})" : string.Empty)}"
             + $"{(!string.IsNullOrWhiteSpace(DefaultExpression) ? $" DEFAULT {(DefaultExpression.Contains(' ', StringComparison.OrdinalIgnoreCase) ? $"({DefaultExpression})" : DefaultExpression)}" : string.Empty)}";

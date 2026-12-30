@@ -344,9 +344,28 @@ public static partial class DbConnectionExtensions
         int? newLength = null;
         (int Precision, int Scale)? newNumeric = null;
 
-        // A primary key column is implicitly NOT NULL everywhere, so a nullability difference against
-        // a key column says nothing about the model having drifted.
-        if (expected.IsNullable != actual.IsNullable && !expected.IsPrimaryKey && !actual.IsPrimaryKey)
+        if (!methods.HasSameAutoIncrement(expected, actual))
+        {
+            drift.Add(
+                new DmSchemaDrift(
+                    DmSchemaElementType.Column,
+                    expected.ColumnName,
+                    DescribeAutoIncrement(expected),
+                    DescribeAutoIncrement(actual),
+                    $"Column '{expected.ColumnName}' numbers its rows differently."
+                )
+            );
+        }
+
+        // A primary key or auto-incremented column is implicitly NOT NULL everywhere, so a nullability difference
+        // against one says nothing about the model having drifted.
+        if (
+            expected.IsNullable != actual.IsNullable
+            && !expected.IsPrimaryKey
+            && !actual.IsPrimaryKey
+            && !expected.IsAutoIncrement
+            && !actual.IsAutoIncrement
+        )
         {
             if (canAlter && expected.IsNullable)
             {
@@ -552,6 +571,13 @@ public static partial class DbConnectionExtensions
 
         return null;
     }
+
+    private static string DescribeAutoIncrement(DmColumn column) =>
+        column.IsAutoIncrement
+            ? FormattableString.Invariant(
+                $"auto-increment from {column.AutoIncrementStart ?? 1} by {column.AutoIncrementStep ?? 1}"
+            )
+            : "no auto-increment";
 
     private static List<DmUniqueConstraint> DiffUniqueConstraints(
         DmTable expected,

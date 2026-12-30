@@ -423,7 +423,11 @@ public static class DmTableFactory
                     : columnAttribute.GeneratedExpression,
                 isStored: columnAttribute?.IsStored ?? false,
                 collations: TypeMappingHelpers.ParseProviderDataTypes(columnAttribute?.Collation)
-            );
+            )
+            {
+                AutoIncrementStart = columnAttribute?.AutoIncrementStart,
+                AutoIncrementStep = columnAttribute?.AutoIncrementStep,
+            };
             column.PreviousNames = [.. columnAttribute?.PreviousNames ?? []];
             columns.Add(column);
 

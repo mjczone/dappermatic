@@ -50,6 +50,10 @@ public partial class SqliteMethods
                 },
                 (table, definition) =>
                 {
+                    RequireSupportedAutoIncrement(
+                        new DmTable(null, tableName, [.. table.Columns, column], table.PrimaryKeyConstraint),
+                        column
+                    );
                     var constraints = new DmTable(null, tableName)
                     {
                         PrimaryKeyConstraint = table.PrimaryKeyConstraint,
@@ -59,7 +63,8 @@ public partial class SqliteMethods
                 },
                 tx: tx,
                 cancellationToken: cancellationToken,
-                newIndexes: newIndexes
+                newIndexes: newIndexes,
+                autoIncrementStart: column.AutoIncrementStart
             )
             .ConfigureAwait(false);
     }

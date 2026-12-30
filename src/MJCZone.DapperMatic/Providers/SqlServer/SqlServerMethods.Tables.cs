@@ -37,6 +37,8 @@ public partial class SqlServerMethods
                 c.NUMERIC_SCALE AS numeric_scale,
                 computed.definition AS generated_expression,
                 COALESCE(computed.is_persisted, 0) AS is_stored,
+                TRY_CONVERT(bigint, numbers.seed_value) AS identity_start,
+                TRY_CONVERT(bigint, numbers.increment_value) AS identity_step,
                 c.COLLATION_NAME AS collation_name,
                 CONVERT(sysname, DATABASEPROPERTYEX(DB_NAME(), 'Collation')) AS database_collation
 
@@ -44,6 +46,8 @@ public partial class SqlServerMethods
                 LEFT OUTER JOIN INFORMATION_SCHEMA.COLUMNS c ON t.TABLE_SCHEMA = c.TABLE_SCHEMA and t.TABLE_NAME = c.TABLE_NAME
                 LEFT OUTER JOIN sys.computed_columns computed
                     ON computed.object_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME)) AND computed.name = c.COLUMN_NAME
+                LEFT OUTER JOIN sys.identity_columns numbers
+                    ON numbers.object_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME)) AND numbers.name = c.COLUMN_NAME
                 LEFT OUTER JOIN (
                     SELECT tc.TABLE_SCHEMA, tc.TABLE_NAME, ccu.COLUMN_NAME, ccu.CONSTRAINT_NAME
                     FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS tc
@@ -74,6 +78,8 @@ public partial class SqlServerMethods
             int? numeric_scale,
             string? generated_expression,
             bool is_stored,
+            long? identity_start,
+            long? identity_step,
             string? collation_name,
             string? database_collation
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
@@ -508,6 +514,8 @@ public partial class SqlServerMethods
                         : null,
                     isStored: tableColumn.is_stored
                 );
+
+                SetStoredAutoIncrement(column, tableColumn.identity_start, tableColumn.identity_step);
 
                 // The collation of a computed column comes from its expression
                 column.StoredCollation = tableColumn.collation_name;

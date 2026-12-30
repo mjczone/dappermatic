@@ -292,6 +292,37 @@ public class TableTranslationTests
     }
 
     [Fact]
+    public void Auto_increment_follows_what_the_other_database_can_do()
+    {
+        DmTable Create(long? start, long? step, bool isKey = true) =>
+            new(
+                null,
+                "t",
+                [
+                    new DmColumn("id", typeof(int), isPrimaryKey: isKey, isAutoIncrement: true) { AutoIncrementStart = start, AutoIncrementStep = step },
+                    new DmColumn("other", typeof(int), isPrimaryKey: !isKey),
+                ]
+            );
+
+        var same = Create(-5, 10).TranslateTo(DbProviderType.PostgreSql, DbProviderType.SqlServer);
+        Assert.Empty(same.NotTranslated);
+        Assert.Equal((-5L, 10L), (same.Table.Columns[0].AutoIncrementStart, same.Table.Columns[0].AutoIncrementStep));
+
+        var mySql = Create(-5, 10).TranslateTo(DbProviderType.MySql, DbProviderType.SqlServer);
+        Assert.Equal(["START WITH -5", "INCREMENT BY 10"], mySql.NotTranslated.Select(p => p.Sql));
+        Assert.True(mySql.Table.Columns[0].IsAutoIncrement);
+        Assert.Null(mySql.Table.Columns[0].AutoIncrementStart);
+
+        foreach (var target in new[] { DbProviderType.MySql, DbProviderType.Sqlite })
+        {
+            var ordinary = Create(5, null, isKey: false).TranslateTo(target, DbProviderType.SqlServer);
+            Assert.Equal(("id", "AUTO_INCREMENT", false), (ordinary.NotTranslated.Single().Name, ordinary.NotTranslated.Single().Sql, ordinary.NotTranslated.Single().IsLeftOut));
+            Assert.False(ordinary.Table.Columns[0].IsAutoIncrement);
+            Assert.Null(ordinary.Table.Columns[0].AutoIncrementStart);
+        }
+    }
+
+    [Fact]
     public void A_table_keeps_its_types_in_json()
     {
         var table = CreateTable();

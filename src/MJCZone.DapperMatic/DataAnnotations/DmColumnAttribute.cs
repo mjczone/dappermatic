@@ -41,6 +41,8 @@ public sealed class DmColumnAttribute : Attribute
     /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
     /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
     /// <param name="collation">The collation of the column, which decides how the database compares and sorts its text. Collations have other names in each database, for example <c>{sqlserver:Latin1_General_CS_AS,mysql:utf8mb4_bin}</c>. Null, the default, leaves it to the database.</param>
+    /// <param name="autoIncrementStart">The first number of an auto-incremented column. The default is 1. MySQL and SQLite cannot start below 1.</param>
+    /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. The default is 1. MySQL and SQLite ignore it.</param>
     public DmColumnAttribute(
         string? columnName = null,
         string? providerDataType = null,
@@ -63,7 +65,9 @@ public sealed class DmColumnAttribute : Attribute
         string? referencedSchemaName = null,
         string? generatedExpression = null,
         bool isStored = false,
-        string? collation = null
+        string? collation = null,
+        long autoIncrementStart = 1,
+        long autoIncrementStep = 1
     )
     {
         ColumnName = columnName;
@@ -93,6 +97,8 @@ public sealed class DmColumnAttribute : Attribute
         GeneratedExpression = generatedExpression;
         IsStored = isStored;
         Collation = collation;
+        AutoIncrementStart = autoIncrementStart == 1 ? null : autoIncrementStart;
+        AutoIncrementStep = autoIncrementStep == 1 ? null : autoIncrementStep;
     }
 
     /// <summary>
@@ -161,6 +167,16 @@ public sealed class DmColumnAttribute : Attribute
     /// Gets a value indicating whether the column is auto-incremented.
     /// </summary>
     public bool IsAutoIncrement { get; }
+
+    /// <summary>
+    /// Gets the first number of an auto-incremented column, or null for 1.
+    /// </summary>
+    public long? AutoIncrementStart { get; }
+
+    /// <summary>
+    /// Gets the difference between two numbers of an auto-incremented column, or null for 1.
+    /// </summary>
+    public long? AutoIncrementStep { get; }
 
     /// <summary>
     /// Gets a value indicating whether the column is unique.

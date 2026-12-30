@@ -88,6 +88,60 @@ public partial class MySqlMethods
         return "AUTO_INCREMENT";
     }
 
+    /// <inheritdoc/>
+    protected override string SqlInlineAutoIncrement(DmColumn column, string columnType) => string.Empty;
+
+    /// <inheritdoc/>
+    /// <remarks>MySQL gives existing rows their numbers in this statement, so it has the first number too.</remarks>
+    protected override string SqlAddColumnWithKeys(DmColumn column, string columnDefinition, DmTable tableConstraints)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        ArgumentNullException.ThrowIfNull(columnDefinition);
+        ArgumentNullException.ThrowIfNull(tableConstraints);
+        var sql = base.SqlAddColumnWithKeys(column, columnDefinition, tableConstraints);
+        if (!column.IsAutoIncrement)
+        {
+            return sql;
+        }
+
+        string key;
+        if (tableConstraints.PrimaryKeyConstraint is { } primaryKey && StartsWith(primaryKey.Columns, column))
+        {
+            key = SqlInlinePrimaryKeyTableConstraint(tableConstraints, primaryKey);
+        }
+        else if (tableConstraints.UniqueConstraints.Find(c => StartsWith(c.Columns, column)) is { } unique)
+        {
+            key = SqlInlineUniqueTableConstraint(tableConstraints, unique, supportsOrderedKeysInConstraints: false);
+        }
+        else
+        {
+            var index = tableConstraints.Indexes.First(i => StartsWith(i.Columns, column));
+            key =
+                $"{(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteName(index.IndexName)} {SqlIndexDefinition(index)}";
+        }
+
+        // A primary key brings AUTO_INCREMENT along
+        var clause = column.IsPrimaryKey ? string.Empty : " AUTO_INCREMENT";
+        var start = column.AutoIncrementStart is { } first
+            ? FormattableString.Invariant($", AUTO_INCREMENT = {first}")
+            : string.Empty;
+        return $"{sql}{clause}, ADD {key}{start}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement that sets the next number of the auto-incremented column of a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="next">The number.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlSetNextAutoIncrement(string? schemaName, string tableName, long next)
+    {
+        return FormattableString.Invariant(
+            $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} AUTO_INCREMENT = {next}"
+        );
+    }
+
     /// <summary>
     /// Generates the SQL string for inline default column constraint.
     /// </summary>

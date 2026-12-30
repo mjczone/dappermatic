@@ -60,6 +60,25 @@ public abstract partial class DatabaseMethodsBase
     )
     {
         ArgumentNullException.ThrowIfNull(column);
+        if (column.AutoIncrementStart is not null || column.AutoIncrementStep is not null)
+        {
+            if (!column.IsAutoIncrement || column.AutoIncrementStep == 0)
+            {
+                throw new ArgumentException(
+                    column.IsAutoIncrement
+                        ? $"Column '{column.ColumnName}' cannot have 0 as the step of its numbers."
+                        : $"Column '{column.ColumnName}' has a start or a step, but it is not auto-incremented.",
+                    nameof(column)
+                );
+            }
+
+            column = column.Copy();
+            (column.AutoIncrementStart, column.AutoIncrementStep) = GetSupportedAutoIncrement(
+                column.AutoIncrementStart,
+                column.AutoIncrementStep
+            );
+        }
+
         if (column.GetGeneratedExpression(ProviderType) is null)
         {
             return Task.FromResult(column);

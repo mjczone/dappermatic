@@ -505,6 +505,10 @@ public class DmTableFingerprintTests
             {
                 Set(v => v is null ? 7 : (int)v + 1);
             }
+            else if (propertyType == typeof(long?))
+            {
+                Set(v => v is null ? 7L : (long)v + 1);
+            }
             else if (propertyType == typeof(bool?))
             {
                 // Unstated, true and false are three different models.

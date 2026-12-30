@@ -494,7 +494,9 @@ public class Product
 - `scale` - Decimal places for numeric types
 - `isNullable` - Whether column allows NULL (**defaults to `false`** - see the note below)
 - `isPrimaryKey` - Whether column is part of primary key
-- `isAutoIncrement` - Whether column auto-increments
+- `isAutoIncrement` - Whether column auto-increments (see [Auto-increment columns](#auto-increment-columns))
+- `autoIncrementStart` - First number of an auto-incremented column (default: 1)
+- `autoIncrementStep` - Difference between two numbers of an auto-incremented column (default: 1)
 - `isUnique` - Whether column has unique constraint
 - `isUnicode` - Set to `false` to create `varchar` instead of `nvarchar` on SQL Server. If you omit it, the database's default applies
 - `isIndexed` - Whether to create an index
@@ -755,6 +757,37 @@ public class User
     public Guid Id { get; set; }
 }
 ```
+
+## Auto-Increment Columns
+
+The database gives each new row the next number of an auto-incremented column. By default, the numbers start at 1 and increase by 1. You can change both:
+
+```csharp
+[DmTable("app", "orders")]
+public class Order
+{
+    // 1000, 1010, 1020, ...
+    [DmColumn("id", isPrimaryKey: true, isAutoIncrement: true, autoIncrementStart: 1000, autoIncrementStep: 10)]
+    public int Id { get; set; }
+}
+```
+
+An auto-incremented column never allows nulls. Not every database supports the same things:
+
+| | PostgreSQL | SQL Server | MySQL, MariaDB | SQLite |
+|---|---|---|---|---|
+| Start | ✅ | ✅ | From 1 up. DapperMatic ignores a lower start. | From 1 up. DapperMatic ignores a lower start. |
+| Step | ✅ | ✅ | ❌ Ignored | ❌ Ignored |
+| Which columns | Any | Any | Only the first column of a key or an index | Only a column that is the whole primary key |
+| More than one in a table | ✅ | ❌ | ❌ | ❌ |
+
+If the database cannot auto-increment the column, DapperMatic throws an exception and does not create the table.
+
+If you add an auto-incremented column to a table with rows, those rows get numbers too. On PostgreSQL, a column with the type `serial` gives them numbers from 1, and uses your start only for new rows. To avoid duplicate numbers, do not use `serial` there.
+
+::: info Existing columns
+DapperMatic does not change the numbering of an existing column. If it differs from the model, [reconciliation](./extension-methods/reconciliation-methods) reports it as drift. MySQL, MariaDB and SQLite keep only the next number, so DapperMatic cannot compare the start there.
+:::
 
 ## Generated Columns
 

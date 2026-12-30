@@ -202,7 +202,11 @@ public partial class MySqlMethods
     }
 
     /// <inheritdoc/>
-    /// <remarks>The filtered views of the table go along with it, as policies do on the other databases.</remarks>
+    /// <remarks>
+    /// The filtered views of the table go along with it, as policies do on the other databases. MySQL drops the constraints
+    /// and indexes itself. Dropped one by one, they would be gone when it refuses to drop the table, and it does not drop the
+    /// index that an auto-incremented column needs.
+    /// </remarks>
     public override async Task<bool> DropTableIfExistsAsync(
         IDbConnection db,
         string? schemaName,
@@ -211,17 +215,29 @@ public partial class MySqlMethods
         CancellationToken cancellationToken = default
     )
     {
+        var table = await GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        if (table is null)
+        {
+            return false;
+        }
+
         var views = await GetFilteredViewNamesAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false);
 
         // The table first: it stays when a foreign key uses it, and then the application still needs the views
-        var dropped = await base.DropTableIfExistsAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
-        foreach (var view in dropped ? views : [])
+        await ExecuteAsync(
+                db,
+                SqlDropTable(table.SchemaName, table.TableName),
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        foreach (var view in views)
         {
             await ExecuteAsync(db, SqlDropView(schemaName, view), tx: tx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        return dropped;
+        return true;
     }
 
     /// <summary>

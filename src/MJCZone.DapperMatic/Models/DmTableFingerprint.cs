@@ -246,6 +246,8 @@ public static class DmTableFingerprint
             .AddExpression("default", column.DefaultExpression, column.DefaultExpressionFunc is not null)
             .AddExpressionWhenSet("generated", column.GeneratedExpression, column.GeneratedExpressionFunc is not null)
             .AddWhenSet("stored", column.IsStored ? "1" : null)
+            .AddWhenSet("auto-increment-start", column.AutoIncrementStart?.ToString(CultureInfo.InvariantCulture))
+            .AddWhenSet("auto-increment-step", column.AutoIncrementStep?.ToString(CultureInfo.InvariantCulture))
             .AddWhenSet(
                 "collations",
                 column.Collations.Select(c => $"{c.Key}={c.Value}").Order(StringComparer.Ordinal).ToList()

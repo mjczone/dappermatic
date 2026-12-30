@@ -181,7 +181,7 @@ public abstract partial class DatabaseMethodsBase
         // Only add the primary key here if the primary key is a single column key
         // and doesn't already exist in the existing table constraints
         var tpkc = tableConstraints.PrimaryKeyConstraint;
-        if (
+        var hasInlineKey =
             column.IsPrimaryKey
             && (
                 tpkc == null
@@ -189,8 +189,8 @@ public abstract partial class DatabaseMethodsBase
                     tpkc.Columns.Count == 1
                     && tpkc.Columns[0].ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase)
                 )
-            )
-        )
+            );
+        if (hasInlineKey)
         {
             // Honour a constraint name supplied by the model; only generate one when none was given.
             var pkConstraintName = !string.IsNullOrWhiteSpace(tpkc?.ConstraintName)
@@ -229,6 +229,16 @@ public abstract partial class DatabaseMethodsBase
             sql.Append(string.Empty);
         }
 #endif
+
+        // An inline primary key brings this along
+        if (column.IsAutoIncrement && !hasInlineKey)
+        {
+            var autoIncrementSql = SqlInlineAutoIncrement(column, columnType);
+            if (!string.IsNullOrWhiteSpace(autoIncrementSql))
+            {
+                sql.Append($" {autoIncrementSql}");
+            }
+        }
 
         var defaultExpression = column.GetDefaultExpression(ProviderType);
         if (
@@ -571,8 +581,8 @@ public abstract partial class DatabaseMethodsBase
     {
         // A UNIQUE constraint does not imply NOT NULL. All supported providers permit NULLs in a
         // unique column (PostgreSQL, MySQL and SQLite allow many; SQL Server allows one), so only
-        // primary key membership forces NOT NULL here.
-        return column.IsNullable && !column.IsPrimaryKey ? " NULL" : " NOT NULL";
+        // primary key membership forces NOT NULL here, and so does a number that the database gives.
+        return column.IsNullable && !column.IsPrimaryKey && !column.IsAutoIncrement ? " NULL" : " NOT NULL";
     }
 
     /// <summary>
@@ -614,8 +624,20 @@ public abstract partial class DatabaseMethodsBase
     /// <returns>A string representing both the PRIMARY KEY and AUTOINCREMENT constraint clauses for use in SQL inline statements. If the column does not support identity or autoincrement, an empty string is returned.</returns>
     protected virtual string SqlInlinePrimaryKeyAutoIncrementColumnConstraint(DmColumn column, string columnType)
     {
-        return "IDENTITY(1,1)";
+        ArgumentNullException.ThrowIfNull(column);
+        return FormattableString.Invariant(
+            $"IDENTITY({column.AutoIncrementStart ?? 1},{column.AutoIncrementStep ?? 1})"
+        );
     }
+
+    /// <summary>
+    /// Generates the clause of an auto-incremented column that is not a primary key on its own.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <param name="columnType">The already-resolved SQL data type for the column.</param>
+    /// <returns>The clause, or an empty string when <see cref="CompleteAutoIncrementAsync"/> takes care of it.</returns>
+    protected virtual string SqlInlineAutoIncrement(DmColumn column, string columnType) =>
+        SqlInlinePrimaryKeyAutoIncrementColumnConstraint(column, columnType);
 
     /// <summary>
     /// Generates a string representing a DEFAULT constraint clause with a specified expression.
@@ -853,6 +875,19 @@ public abstract partial class DatabaseMethodsBase
     protected virtual string SqlAddColumn(string? schemaName, string tableName, string columnDefinition)
     {
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} ADD {columnDefinition}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to add a column to a table, with the keys that the database wants in the same statement.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <param name="columnDefinition">The definition of the column, with its name.</param>
+    /// <param name="tableConstraints">The keys and indexes that are created after the column if they do not exist by then.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlAddColumnWithKeys(DmColumn column, string columnDefinition, DmTable tableConstraints)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        return SqlAddColumn(column.SchemaName, column.TableName!, columnDefinition);
     }
 
     /// <summary>

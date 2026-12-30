@@ -43,6 +43,7 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
         TranslateChecks(copy);
         TranslateKeys(copy);
         TranslateIndexes(copy);
+        TranslateAutoIncrement(copy);
 
         foreach (var element in table.ProviderElements.Where(e => e.ProviderType != target.ProviderType))
         {
@@ -381,6 +382,40 @@ internal sealed class TableTranslator(DatabaseMethodsBase source, DatabaseMethod
             column.ReferencedSchemaName = TranslateSchema(column.ReferencedSchemaName);
             column.OnDelete = column.OnDelete is { } onDelete ? target.GetSupportedAction(onDelete) : null;
             column.OnUpdate = column.OnUpdate is { } onUpdate ? target.GetSupportedAction(onUpdate) : null;
+        }
+    }
+
+    // After the keys and indexes, because MySQL and SQLite need one
+    private void TranslateAutoIncrement(DmTable copy)
+    {
+        foreach (var column in copy.Columns.Where(c => c.IsAutoIncrement))
+        {
+            void Note(string sql, string reason) =>
+                _notTranslated.Add(
+                    new DmUntranslatedPart(DmSchemaElementType.Column, column.ColumnName, sql, reason, isLeftOut: false)
+                );
+
+            var (start, step) = (column.AutoIncrementStart, column.AutoIncrementStep);
+            var refusal = target.DescribeAutoIncrementRefusal(copy, column);
+            (column.AutoIncrementStart, column.AutoIncrementStep) = refusal is null
+                ? target.GetSupportedAutoIncrement(start, step)
+                : (null, null);
+            if (refusal is not null)
+            {
+                column.IsAutoIncrement = false;
+                Note("AUTO_INCREMENT", $"{refusal}, and the translated column is an ordinary one");
+                continue;
+            }
+
+            if ((start ?? 1) != 1 && column.AutoIncrementStart is null)
+            {
+                Note(FormattableString.Invariant($"START WITH {start}"), $"{target.ProviderType} cannot start below 1");
+            }
+
+            if ((step ?? 1) != 1 && column.AutoIncrementStep is null)
+            {
+                Note(FormattableString.Invariant($"INCREMENT BY {step}"), $"{target.ProviderType} always counts by 1");
+            }
         }
     }
 

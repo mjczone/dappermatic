@@ -560,6 +560,12 @@ public partial class MySqlMethods
 
                 // Apply standardized auto-increment detection
                 column.IsAutoIncrement = DetermineIsAutoIncrement(column, tableColumn.extra, tableColumn.data_type);
+                if (column.IsAutoIncrement)
+                {
+                    var next = await GetNextAutoIncrementAsync(db, tableColumn.table_name, tx, cancellationToken)
+                        .ConfigureAwait(false);
+                    SetStoredAutoIncrement(column, next, null);
+                }
 
                 columns.Add(column);
             }

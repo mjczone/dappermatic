@@ -663,8 +663,12 @@ public static partial class DbConnectionExtensions
         var providerType = db.GetDbProviderType();
         var columnsAddedWithDefault = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // A generated column can use any of the others
-        foreach (var column in plan.MissingColumns.OrderBy(c => c.GetGeneratedExpression(providerType) is not null))
+        // A generated column can use any of the others, and so can the key of an auto-incremented one
+        foreach (
+            var column in plan
+                .MissingColumns.OrderBy(c => c.GetGeneratedExpression(providerType) is not null)
+                .ThenBy(c => c.IsAutoIncrement)
+        )
         {
             var columnToAdd = WithoutSeparatelyPlannedConstraints(
                 column,
@@ -674,7 +678,14 @@ public static partial class DbConnectionExtensions
 
             var added = await CreateAsync(
                     new DmSchemaAddition(DmSchemaElementType.Column, column.ColumnName),
-                    () => db.CreateColumnIfNotExistsAsync(columnToAdd, tx, cancellationToken)
+                    () =>
+                        methods.CreateColumnOfModelAsync(
+                            db,
+                            columnToAdd,
+                            table.ForProvider(methods.ProviderType),
+                            tx,
+                            cancellationToken
+                        )
                 )
                 .ConfigureAwait(false);
 

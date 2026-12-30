@@ -124,7 +124,7 @@ Reconciliation also reports a column that exists in the database but not in the 
 
 | Element | Compared | Not compared |
 |---------|----------|--------------|
-| Column | Nullability, length, precision, scale, and the collation if the model names one | The SQL type name |
+| Column | Nullability, length, precision, scale, whether it auto-increments, and the collation, start and step if the model names them | The SQL type name |
 | Generated column | The expression, and whether the model asks for stored values | — |
 | Primary key | Columns | The constraint name |
 | Unique constraint | Name and columns | — |

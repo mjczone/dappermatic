@@ -165,6 +165,8 @@ var fullNameColumn = new DmColumn("FullName", typeof(string))
 - `IsNullable` - Whether the column allows NULL values
 - `IsPrimaryKey` - Whether the column is a primary key
 - `IsAutoIncrement` - Whether the column auto-increments
+- `AutoIncrementStart` - First number of an auto-incremented column (default: 1). See [Auto-increment columns](./data-annotations#auto-increment-columns)
+- `AutoIncrementStep` - Difference between two numbers of an auto-incremented column (default: 1)
 - `IsUnique` - Whether the column has a unique constraint
 - `IsUnicode` - Whether the column explicitly supports unicode characters
 - `IsFixedLength` - Whether the column has fixed length (e.g., CHAR vs VARCHAR)

@@ -304,6 +304,7 @@ A few things look different from the model that you wrote, or are missing:
 - A security policy on SQL Server that you created by hand calls your own function. Its condition is read as `EXISTS (SELECT 1 FROM [schema].[function]([column]))`.
 - On MySQL and MariaDB, a unique constraint and a unique index are the same thing. An ordinary one is in both `UniqueConstraints` and `Indexes`.
 - A column has a collation in the model only if it would get another one without it. See [Collations](../data-annotations#collations).
+- MySQL, MariaDB and SQLite keep only the next number of an auto-incremented column. `AutoIncrementStart` is that number, so a table that you create from the model continues from there.
 - Features that a model cannot describe are not read. Examples are comments, triggers, partitions, and a `DENY` on SQL Server.
 
 #### Copying a table to another kind of database
@@ -342,6 +343,8 @@ These are translated:
 - Joined texts, and casts that do the same in every database.
 
 Each database has its own collations, so a column gets the default one of the new database, and `NotTranslated` lists the original one. To choose the collation, set it for the other database before you translate: `column.SetCollation(DbProviderType.PostgreSql, "C")`.
+
+Auto-incremented columns keep their start and step if the new database supports them. MySQL and SQLite cannot auto-increment every column. If they cannot, the column becomes an ordinary one, and `NotTranslated` lists it. See [Auto-increment columns](../data-annotations#auto-increment-columns).
 
 These are left out: your own functions, regular expressions, `COLLATE`, `LIKE` with `ESCAPE`, and what only one database has, such as policies and [indexes for one database](../data-annotations#indexes-for-one-database).
 

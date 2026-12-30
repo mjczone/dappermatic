@@ -69,6 +69,23 @@ public interface IDatabaseMigrationMethods
     );
 
     /// <summary>
+    /// Creates a column of a model, with the keys of the model that the database wants together with the column.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="column">The column, without the constraints that are created separately.</param>
+    /// <param name="model">The model.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column was created, false if it existed.</returns>
+    Task<bool> CreateColumnOfModelAsync(
+        IDbConnection db,
+        DmColumn column,
+        DmTable model,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Gets the changes to a table that the database is known to refuse.
     /// </summary>
     /// <param name="db">The database connection.</param>

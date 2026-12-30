@@ -144,6 +144,7 @@ public abstract partial class DatabaseMethodsBase
         }
 
         RequireSupportedNames(table);
+        table.Columns.ForEach(c => RequireSupportedAutoIncrement(table, c));
 
         var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
 
@@ -312,6 +313,20 @@ public abstract partial class DatabaseMethodsBase
             index.TableName = tableName;
 
             await CreateIndexIfNotExistsAsync(db, index, tx: tx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        foreach (var column in table.Columns.Where(c => c.IsAutoIncrement))
+        {
+            await CompleteAutoIncrementAsync(
+                    db,
+                    schemaName,
+                    tableName,
+                    await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false),
+                    tx,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
         }
 

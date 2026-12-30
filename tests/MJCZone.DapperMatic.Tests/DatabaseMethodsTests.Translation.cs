@@ -344,9 +344,12 @@ public abstract partial class DatabaseMethodsTests
             }
 
             await connection.ExecuteAsync("INSERT INTO copy_owners (name) VALUES ('one')");
+
+            // A copy from MySQL or SQLite goes on from the next number of the original
+            var owner = await connection.ExecuteScalarAsync<int>("SELECT MAX(id) FROM copy_owners");
             const string Insert = "INSERT INTO copy_projects (owner_id, code, status, quantity, price) VALUES";
-            await connection.ExecuteAsync("INSERT INTO copy_projects (owner_id, code) VALUES (1, 'a')");
-            await connection.ExecuteAsync($"{Insert} (1, 'b', 'update', 3, 1.25)");
+            await connection.ExecuteAsync($"INSERT INTO copy_projects (owner_id, code) VALUES ({owner}, 'a')");
+            await connection.ExecuteAsync($"{Insert} ({owner}, 'b', 'update', 3, 1.25)");
 
             var totals = await connection.QueryAsync<decimal>("SELECT total FROM copy_projects ORDER BY code");
             Assert.Equal([0m, 3.75m], totals);
@@ -365,14 +368,14 @@ public abstract partial class DatabaseMethodsTests
             if (await db.SupportsCheckConstraintsAsync())
             {
                 await Assert.ThrowsAnyAsync<DbException>(() =>
-                    connection.ExecuteAsync($"{Insert} (1, 'c', 'old', 1, 1)")
+                    connection.ExecuteAsync($"{Insert} ({owner}, 'c', 'old', 1, 1)")
                 );
                 await Assert.ThrowsAnyAsync<DbException>(() =>
-                    connection.ExecuteAsync($"{Insert} (1, 'c', 'new', -1, 1)")
+                    connection.ExecuteAsync($"{Insert} ({owner}, 'c', 'new', -1, 1)")
                 );
             }
 
-            await Assert.ThrowsAnyAsync<DbException>(() => connection.ExecuteAsync($"{Insert} (1, 'a', 'new', 1, 1)"));
+            await Assert.ThrowsAnyAsync<DbException>(() => connection.ExecuteAsync($"{Insert} ({owner}, 'a', 'new', 1, 1)"));
             await Assert.ThrowsAnyAsync<DbException>(() => connection.ExecuteAsync($"{Insert} (9, 'c', 'new', 1, 1)"));
 
             var table = (await connection.GetTableAsync(null, "copy_projects"))!;

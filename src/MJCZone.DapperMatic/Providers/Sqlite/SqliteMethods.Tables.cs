@@ -59,6 +59,20 @@ public partial class SqliteMethods
                     || sqlType.StartsWith("ntext", StringComparison.OrdinalIgnoreCase);
             }
 
+            if (table.Columns.Find(c => c.IsAutoIncrement) is { } numbered)
+            {
+                var (lastSql, parameters) = SqlGetLastAutoIncrement(table.TableName);
+                var last = await ExecuteScalarAsync<long?>(
+                        db,
+                        lastSql,
+                        parameters,
+                        tx: tx,
+                        cancellationToken: cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                SetStoredAutoIncrement(numbered, last + 1, null);
+            }
+
             tables.Add(table);
         }
 
@@ -87,8 +101,6 @@ public partial class SqliteMethods
                 var providerDataType = column.GetProviderDataType(DbProviderType.Sqlite);
 
                 // Apply standardized auto-increment detection
-                // Note: SQLite parser already sets IsAutoIncrement, but we run this for consistency
-                // and to catch any edge cases (e.g., INTEGER PRIMARY KEY implicit ROWID)
                 column.IsAutoIncrement = DetermineIsAutoIncrement(column, column.IsAutoIncrement, providerDataType);
 
                 column.IsIndexed = table.Indexes.Any(i =>
@@ -267,6 +279,7 @@ public partial class SqliteMethods
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="newIndexes">The indexes to create after the change, besides those of the existing table.</param>
     /// <param name="droppedIndexes">The names of the indexes not to create again.</param>
+    /// <param name="autoIncrementStart">The first number of a new auto-incremented column, or null.</param>
     /// <returns>True if the table was altered, otherwise false.</returns>
     private async Task<bool> AlterTableUsingRecreateTableStrategyAsync(
         IDbConnection db,
@@ -277,7 +290,8 @@ public partial class SqliteMethods
         IDbTransaction? tx,
         CancellationToken cancellationToken,
         List<DmIndex>? newIndexes = null,
-        List<string>? droppedIndexes = null
+        List<string>? droppedIndexes = null,
+        long? autoIncrementStart = null
     )
     {
         var table = await GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
@@ -309,6 +323,7 @@ public partial class SqliteMethods
                 updated,
                 newIndexes,
                 droppedIndexes,
+                autoIncrementStart,
                 tx,
                 cancellationToken
             )
@@ -351,6 +366,7 @@ public partial class SqliteMethods
     /// <param name="updatedTable">The changed definition.</param>
     /// <param name="newIndexes">The indexes to create after the change, besides those of the existing table.</param>
     /// <param name="droppedIndexes">The names of the indexes not to create again.</param>
+    /// <param name="autoIncrementStart">The first number of a new auto-incremented column, or null.</param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     private async Task AlterTableUsingRecreateTableStrategyAsync(
@@ -359,6 +375,7 @@ public partial class SqliteMethods
         SqliteTableDefinition updatedTable,
         List<DmIndex>? newIndexes,
         List<string>? droppedIndexes,
+        long? autoIncrementStart,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     )
@@ -508,6 +525,15 @@ public partial class SqliteMethods
             await ExecuteAsync(db, updatedTable.ToSql(), tx: innerTx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
 
+            // before the rows are copied, because they get their numbers in a new column then
+            lastAutoIncrement ??= autoIncrementStart - 1;
+            if (lastAutoIncrement is { } last)
+            {
+                var (sql, parameters) = SqlSetLastAutoIncrement(tableName, last);
+                await ExecuteAsync(db, sql, parameters, tx: innerTx, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             // copy the rows of the columns that exist in both tables; SQLite computes the generated columns
             var columnNamesInBothTables = existingTable
                 .ColumnNames.Intersect(updatedTable.WritableColumnNames, StringComparer.OrdinalIgnoreCase)
@@ -521,13 +547,6 @@ public partial class SqliteMethods
                         tx: innerTx,
                         cancellationToken: cancellationToken
                     )
-                    .ConfigureAwait(false);
-            }
-
-            if (lastAutoIncrement is { } last)
-            {
-                var (sql, parameters) = SqlSetLastAutoIncrement(tableName, last);
-                await ExecuteAsync(db, sql, parameters, tx: innerTx, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
             }
 

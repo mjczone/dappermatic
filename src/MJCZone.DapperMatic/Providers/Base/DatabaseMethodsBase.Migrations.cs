@@ -124,6 +124,15 @@ public abstract partial class DatabaseMethodsBase
     public virtual string GetLengthArgument(string sqlType, int length) => length.ToString(CultureInfo.InvariantCulture);
 
     /// <inheritdoc/>
+    public virtual Task<bool> CreateColumnOfModelAsync(
+        IDbConnection db,
+        DmColumn column,
+        DmTable model,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => CreateColumnIfNotExistsAsync(db, column, tx, cancellationToken);
+
+    /// <inheritdoc/>
     public virtual Task<bool> DropOnlyTableIfExistsAsync(
         IDbConnection db,
         string? schemaName,
