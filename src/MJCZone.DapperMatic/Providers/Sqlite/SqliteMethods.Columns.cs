@@ -35,6 +35,8 @@ public partial class SqliteMethods
 
         var (_, tableName, columnName) = NormalizeNames(column.SchemaName, column.TableName, column.ColumnName);
 
+        column = await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
         var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
         var newIndexes = new List<DmIndex>();
 
@@ -81,6 +83,8 @@ public partial class SqliteMethods
         CancellationToken cancellationToken = default
     )
     {
+        // SQLite can take the name of a missing column in an index for a text, and creates the index without complaint
+        var droppedIndexes = new List<string>();
         return await AlterTableUsingRecreateTableStrategyAsync(
                 db,
                 schemaName,
@@ -89,9 +93,14 @@ public partial class SqliteMethods
                 {
                     return table.Columns.Any(x => x.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
                 },
-                (_, definition) => definition.DropColumn(columnName),
+                (table, definition) =>
+                {
+                    definition.DropColumn(columnName);
+                    droppedIndexes.AddRange(table.Indexes.Where(i => i.Uses(columnName)).Select(i => i.IndexName));
+                },
                 tx: tx,
-                cancellationToken: cancellationToken
+                cancellationToken: cancellationToken,
+                droppedIndexes: droppedIndexes
             )
             .ConfigureAwait(false);
     }

@@ -98,6 +98,12 @@ public sealed class DmTableReconciliationPlan
     public IReadOnlyList<DmIndexReplacement> IndexReplacements { get; init; } = [];
 
     /// <summary>
+    /// Gets the generated columns to calculate in another way, because the model declares another expression. Planned only when
+    /// the plan was asked to update generated columns; otherwise the differences appear in <see cref="Drift"/>.
+    /// </summary>
+    public IReadOnlyList<DmGeneratedColumnUpdate> GeneratedColumnUpdates { get; init; } = [];
+
+    /// <summary>
     /// Gets the indexes that this database has without a part that the model declares, each with a note that says which part.
     /// </summary>
     /// <remarks>
@@ -158,6 +164,7 @@ public sealed class DmTableReconciliationPlan
         || Renames.Count > 0
         || Drops.Count > 0
         || IndexReplacements.Count > 0
+        || GeneratedColumnUpdates.Count > 0
         || ProviderElementChanges.Count > 0;
 
     /// <summary>

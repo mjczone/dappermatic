@@ -228,6 +228,23 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentNullException.ThrowIfNull(column);
+        if (column.GetGeneratedExpression(ProviderType) is { } expression && !string.IsNullOrWhiteSpace(column.TableName))
+        {
+            // Its type comes from the expression
+            return await AlterGeneratedColumnIfExistsAsync(
+                    db,
+                    column.SchemaName,
+                    column.TableName,
+                    column.ColumnName,
+                    expression,
+                    column.IsStored,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
         // A type without a provider counts only where SQL Server has it: jsonb is left to the .NET type, as in CREATE TABLE
         var anyProviderType = column.GetProviderDataType(DbProviderType.Other);
         var statesType =

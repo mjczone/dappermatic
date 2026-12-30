@@ -50,6 +50,10 @@ internal static class SqliteSqlParser
                 case SqliteClauseType.Default when column is not null:
                     AddDefaultConstraint(table, column, clause);
                     break;
+                case SqliteClauseType.Generated when column is not null:
+                    column.GeneratedExpression = StripParentheses(clause.Expression);
+                    column.IsStored = clause.IsStored;
+                    break;
                 case SqliteClauseType.ForeignKey:
                     AddForeignKeyConstraint(table, column, clause);
                     break;

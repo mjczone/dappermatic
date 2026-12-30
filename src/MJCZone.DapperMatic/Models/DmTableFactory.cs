@@ -417,7 +417,11 @@ public static class DmTableFactory
                 defaultExpression: string.IsNullOrWhiteSpace(columnAttribute?.DefaultExpression)
                     ? null
                     : columnAttribute.DefaultExpression,
-                referencedSchemaName: columnAttribute?.IsForeignKey == true ? columnAttribute.ReferencedSchemaName : null
+                referencedSchemaName: columnAttribute?.IsForeignKey == true ? columnAttribute.ReferencedSchemaName : null,
+                generatedExpression: string.IsNullOrWhiteSpace(columnAttribute?.GeneratedExpression)
+                    ? null
+                    : columnAttribute.GeneratedExpression,
+                isStored: columnAttribute?.IsStored ?? false
             );
             column.PreviousNames = [.. columnAttribute?.PreviousNames ?? []];
             columns.Add(column);

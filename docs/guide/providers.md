@@ -150,7 +150,7 @@ This happens in one transaction. DapperMatic turns off foreign keys during this 
 
 DapperMatic changes only the part of the `CREATE TABLE` statement that you ask it to change. Everything else stays, such as generated columns, collations, `STRICT` and `WITHOUT ROWID`.
 
-You cannot drop a column that an index, a constraint of the table or a generated column uses. Drop that first. DapperMatic cannot recreate a virtual table, and throws a `NotSupportedException`.
+If you drop a column, DapperMatic also drops the indexes that use it. You cannot drop a column that a constraint of the table or a generated column uses. Drop that first. DapperMatic cannot recreate a virtual table, and throws a `NotSupportedException`.
 
 ::: warning Recreating a referenced table inside a transaction
 DapperMatic throws an `InvalidOperationException` if all of these are true:

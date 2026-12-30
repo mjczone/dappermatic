@@ -87,6 +87,14 @@ internal sealed class SqliteTableItem
     }
 
     /// <summary>
+    /// Puts another clause in the place of one.
+    /// </summary>
+    /// <param name="clause">The clause, as <see cref="GetClauses"/> returned it since the last change.</param>
+    /// <param name="replacement">The other clause.</param>
+    public void ReplaceClause(SqliteClause clause, string replacement) =>
+        Replace(clause.Start, clause.End, replacement);
+
+    /// <summary>
     /// Drops a clause.
     /// </summary>
     /// <param name="clause">The clause.</param>
@@ -145,6 +153,7 @@ internal sealed class SqliteTableItem
         string? expression = null;
         var isDescending = false;
         var isAutoIncrement = false;
+        var isStored = false;
         string? referencedTableName = null;
         DmOrderedColumn[] referencedColumns = [];
         DmForeignKeyAction? onDelete = null;
@@ -217,7 +226,8 @@ internal sealed class SqliteTableItem
         {
             type = SqliteClauseType.Generated;
             expression = ReadText();
-            _ = Skip("STORED") || Skip("VIRTUAL");
+            isStored = Skip("STORED");
+            _ = isStored || Skip("VIRTUAL");
         }
         else
         {
@@ -231,6 +241,7 @@ internal sealed class SqliteTableItem
             Expression = expression,
             IsDescending = isDescending,
             IsAutoIncrement = isAutoIncrement,
+            IsStored = isStored,
             ReferencedTableName = referencedTableName,
             ReferencedColumns = referencedColumns,
             OnDelete = onDelete,

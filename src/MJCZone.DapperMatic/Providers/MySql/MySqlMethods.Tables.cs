@@ -487,6 +487,9 @@ public partial class MySqlMethods
                     ? sqlTypeDescriptor.Precision ?? tableColumn.numeric_precision
                     : tableColumn.numeric_precision;
 
+                // DEFAULT_GENERATED is about a default with an expression
+                var extra = tableColumn.extra ?? string.Empty;
+                var isGenerated = GeneratedColumn().IsMatch(extra);
                 var column = new DmColumn(
                     tableColumn.schema_name,
                     tableColumn.table_name,
@@ -521,7 +524,21 @@ public partial class MySqlMethods
                             && c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                         ?.Expression,
-                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName
+                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName,
+                    generatedExpression: isGenerated
+                        ? ReadGeneratedExpression(
+                            await GetCompleteColumnDefinitionAsync(
+                                    db,
+                                    tableColumn.table_name,
+                                    tableColumn.column_name,
+                                    tx,
+                                    cancellationToken
+                                )
+                                .ConfigureAwait(false)
+                        )
+                        : null,
+                    // MariaDB before 10.2 wrote PERSISTENT
+                    isStored: isGenerated && !extra.Contains("VIRTUAL", StringComparison.OrdinalIgnoreCase)
                 );
 
                 // Apply standardized auto-increment detection

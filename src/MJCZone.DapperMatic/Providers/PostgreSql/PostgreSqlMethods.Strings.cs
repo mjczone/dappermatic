@@ -211,6 +211,119 @@ public partial class PostgreSqlMethods
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} {string.Join(", ", clauses)}";
     }
 
+    /// <summary>
+    /// Generates an SQL statement that gives a generated column another expression.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="expression">The expression.</param>
+    /// <returns>The SQL statement. It needs PostgreSQL 17.</returns>
+    protected virtual string SqlSetGeneratedExpression(
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string expression
+    )
+    {
+        ValidateExpression(expression);
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+            + $" ALTER COLUMN {QuoteName(columnName)} SET EXPRESSION AS ({expression})";
+    }
+
+    /// <summary>
+    /// Generates the SQL statements that turn a column of a table into a generated one with another expression.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="sqlType">The type of the column.</param>
+    /// <param name="expression">The expression.</param>
+    /// <returns>The SQL statements.</returns>
+    protected virtual string SqlAddGeneratedColumnForComparison(
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string sqlType,
+        string expression
+    )
+    {
+        ValidateExpression(expression);
+        var table = GetSchemaQualifiedIdentifierName(schemaName, tableName);
+        return $"ALTER TABLE {table} DROP COLUMN {QuoteStoredName(columnName)};"
+            + $" ALTER TABLE {table} ADD COLUMN {QuoteStoredName(columnName)} {sqlType}"
+            + $" GENERATED ALWAYS AS ({expression}) STORED";
+    }
+
+    /// <summary>
+    /// Generates an SQL query that reads the expression of a generated column.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <returns>The SQL query and its parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetGeneratedExpression(
+        string? schemaName,
+        string tableName,
+        string columnName
+    )
+    {
+        const string sql = """
+            SELECT pg_get_expr(d.adbin, d.adrelid)
+            FROM pg_catalog.pg_attribute a
+                JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE a.attrelid = to_regclass(@table) AND a.attname = @columnName
+            """;
+
+        return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), columnName });
+    }
+
+    /// <summary>
+    /// Generates an SQL query that finds what a column has that DapperMatic does not read.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <returns>The SQL query and its parameters. Each row describes one thing.</returns>
+    protected virtual (string sql, object parameters) SqlGetOtherColumnFeatures(
+        string? schemaName,
+        string tableName,
+        string columnName
+    )
+    {
+        const string sql = """
+            SELECT found.feature
+            FROM pg_catalog.pg_attribute a
+                JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+                CROSS JOIN LATERAL (
+                    SELECT 'collation ' || c.collname AS feature
+                    FROM pg_catalog.pg_collation c
+                    WHERE c.oid = a.attcollation AND a.attcollation <> t.typcollation
+                    UNION ALL
+                    SELECT 'permissions on only this column' WHERE a.attacl IS NOT NULL
+                    UNION ALL
+                    SELECT 'a comment' WHERE pg_catalog.col_description(a.attrelid, a.attnum) IS NOT NULL
+                    UNION ALL
+                    SELECT 'exclusion constraint ' || x.conname
+                    FROM pg_catalog.pg_constraint x
+                        JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_constraint'::regclass AND d.objid = x.oid
+                            AND d.refobjid = a.attrelid AND d.refobjsubid = a.attnum
+                    WHERE x.conrelid = a.attrelid AND x.contype = 'x'
+                    UNION ALL
+                    SELECT 'constraint ' || x.conname || ', which is not validated'
+                    FROM pg_catalog.pg_constraint x
+                    WHERE x.conrelid = a.attrelid AND NOT x.convalidated AND a.attnum = ANY (x.conkey)
+                    UNION ALL
+                    SELECT 'statistics ' || s.stxname
+                    FROM pg_catalog.pg_statistic_ext s
+                    WHERE s.stxrelid = a.attrelid AND a.attnum = ANY (s.stxkeys)
+                ) found
+            WHERE a.attrelid = to_regclass(@table) AND a.attname = @columnName
+            """;
+
+        return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), columnName });
+    }
+
     #endregion // Column Strings
 
     #region Check Constraint Strings

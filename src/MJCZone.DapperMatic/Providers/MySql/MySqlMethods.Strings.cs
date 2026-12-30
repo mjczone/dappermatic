@@ -312,6 +312,66 @@ public partial class MySqlMethods
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} MODIFY COLUMN {GetQuotedIdentifier(columnName)} {columnDefinition}";
     }
 
+    /// <summary>
+    /// Generates an SQL statement that drops a generated column and adds it again in the same place, with the indexes that
+    /// use it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="columnDefinition">The new definition, without the column name.</param>
+    /// <param name="previousColumnName">The column before it, or null if it is the first one.</param>
+    /// <param name="indexes">The indexes that use the column.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlReplaceGeneratedColumn(
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string columnDefinition,
+        string? previousColumnName,
+        IReadOnlyCollection<DmIndex> indexes
+    )
+    {
+        var place = previousColumnName is null ? "FIRST" : $"AFTER {QuoteStoredName(previousColumnName)}";
+        var clauses = new List<string>();
+        clauses.AddRange(indexes.Select(i => $"DROP INDEX {QuoteStoredName(i.IndexName)}"));
+        clauses.Add($"DROP COLUMN {QuoteStoredName(columnName)}");
+        clauses.Add($"ADD COLUMN {QuoteStoredName(columnName)} {columnDefinition} {place}");
+        clauses.AddRange(
+            indexes.Select(i => $"ADD {SqlIndexKind(i)} {QuoteStoredName(i.IndexName)} {SqlIndexDefinition(i)}")
+        );
+
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} {string.Join(", ", clauses)}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement that creates an empty temporary table with a generated column, so that MySQL rewrites its
+    /// expression.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table with the columns that the expression can use.</param>
+    /// <param name="columnName">The name of the generated column.</param>
+    /// <param name="columnDefinition">Its definition, without the name.</param>
+    /// <param name="otherColumnNames">The other columns of the table.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlCreateColumnComparisonTable(
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string columnDefinition,
+        IEnumerable<string> otherColumnNames
+    ) =>
+        $"CREATE TEMPORARY TABLE {ColumnComparisonTable} ({QuoteStoredName(columnName)} {columnDefinition})"
+        + $" SELECT {string.Join(", ", otherColumnNames.Select(QuoteStoredName))}"
+        + $" FROM {GetSchemaQualifiedIdentifierName(schemaName, tableName)} LIMIT 0";
+
+    /// <summary>
+    /// Generates an SQL statement that drops the temporary table of <see cref="SqlCreateColumnComparisonTable"/>.
+    /// </summary>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlDropColumnComparisonTable() =>
+        $"DROP TEMPORARY TABLE IF EXISTS {ColumnComparisonTable}";
+
     #endregion // Column Strings
 
     #region Check Constraint Strings

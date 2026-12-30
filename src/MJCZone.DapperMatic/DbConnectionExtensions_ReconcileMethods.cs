@@ -30,6 +30,10 @@ public static partial class DbConnectionExtensions
     /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
     /// block writes to a large table. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateGeneratedColumns">
+    /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
+    /// row again when the values are stored. Otherwise the difference is reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -39,6 +43,7 @@ public static partial class DbConnectionExtensions
         bool applySafeAlterations = false,
         bool applyDrops = false,
         bool replaceIndexes = false,
+        bool updateGeneratedColumns = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => db.GetTableReconciliationPlanAsync(
@@ -47,6 +52,7 @@ public static partial class DbConnectionExtensions
             applySafeAlterations,
             applyDrops,
             replaceIndexes,
+            updateGeneratedColumns,
             tx,
             cancellationToken
         );
@@ -70,6 +76,10 @@ public static partial class DbConnectionExtensions
     /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
     /// block writes to a large table. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateGeneratedColumns">
+    /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
+    /// row again when the values are stored. Otherwise the difference is reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -80,6 +90,7 @@ public static partial class DbConnectionExtensions
         bool applySafeAlterations = false,
         bool applyDrops = false,
         bool replaceIndexes = false,
+        bool updateGeneratedColumns = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -91,6 +102,7 @@ public static partial class DbConnectionExtensions
                 applySafeAlterations,
                 applyDrops,
                 replaceIndexes,
+                updateGeneratedColumns,
                 tx,
                 cancellationToken
             )
@@ -116,6 +128,10 @@ public static partial class DbConnectionExtensions
     /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
     /// block writes to a large table. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateGeneratedColumns">
+    /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
+    /// row again when the values are stored. Otherwise the difference is reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A plan describing what would be created and what has drifted.</returns>
@@ -126,6 +142,7 @@ public static partial class DbConnectionExtensions
         bool applySafeAlterations = false,
         bool applyDrops = false,
         bool replaceIndexes = false,
+        bool updateGeneratedColumns = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -137,6 +154,7 @@ public static partial class DbConnectionExtensions
                 applySafeAlterations,
                 applyDrops,
                 replaceIndexes,
+                updateGeneratedColumns,
                 includeProviderElements: true,
                 release: elements.HasFlag(DmReconcileElements.ProviderElements)
                 && table.ProviderElements.Any(e => e.ProviderType == Database(db).ProviderType)
@@ -167,6 +185,10 @@ public static partial class DbConnectionExtensions
     /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
     /// block writes to a large table. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateGeneratedColumns">
+    /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
+    /// row again when the values are stored. Otherwise the difference is reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
@@ -189,6 +211,7 @@ public static partial class DbConnectionExtensions
         bool applySafeAlterations = false,
         bool applyDrops = false,
         bool replaceIndexes = false,
+        bool updateGeneratedColumns = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) =>
@@ -198,6 +221,7 @@ public static partial class DbConnectionExtensions
             applySafeAlterations,
             applyDrops,
             replaceIndexes,
+            updateGeneratedColumns,
             tx,
             cancellationToken
         );
@@ -220,6 +244,10 @@ public static partial class DbConnectionExtensions
     /// <param name="replaceIndexes">
     /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
     /// block writes to a large table. Otherwise the difference is reported as drift.
+    /// </param>
+    /// <param name="updateGeneratedColumns">
+    /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
+    /// row again when the values are stored. Otherwise the difference is reported as drift.
     /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -244,6 +272,7 @@ public static partial class DbConnectionExtensions
         bool applySafeAlterations = false,
         bool applyDrops = false,
         bool replaceIndexes = false,
+        bool updateGeneratedColumns = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -255,6 +284,7 @@ public static partial class DbConnectionExtensions
                 applySafeAlterations,
                 applyDrops,
                 replaceIndexes,
+                updateGeneratedColumns,
                 tx,
                 cancellationToken
             )
@@ -280,6 +310,10 @@ public static partial class DbConnectionExtensions
     /// Whether to replace an index that differs from the one with the same name in the model. Building an index can take a while and
     /// block writes to a large table. Otherwise the difference is reported as drift.
     /// </param>
+    /// <param name="updateGeneratedColumns">
+    /// Whether to change a generated column whose expression differs from the one in the model. The database calculates every
+    /// row again when the values are stored. Otherwise the difference is reported as drift.
+    /// </param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A result describing what was created and what has drifted.</returns>
@@ -303,6 +337,7 @@ public static partial class DbConnectionExtensions
         bool applySafeAlterations = false,
         bool applyDrops = false,
         bool replaceIndexes = false,
+        bool updateGeneratedColumns = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -316,7 +351,8 @@ public static partial class DbConnectionExtensions
                 providerElementsFollow: false,
                 tx,
                 cancellationToken,
-                replaceIndexes: replaceIndexes
+                replaceIndexes: replaceIndexes,
+                updateGeneratedColumns: updateGeneratedColumns
             )
             .ConfigureAwait(false);
     }
@@ -335,6 +371,7 @@ public static partial class DbConnectionExtensions
     /// <param name="relatedTables">Other models whose elements the caller applies again, so that they do not block a column change.</param>
     /// <param name="inTransaction">Whether the connection is in a transaction, also when <paramref name="tx"/> is null.</param>
     /// <param name="replaceIndexes">Whether to replace indexes that differ.</param>
+    /// <param name="updateGeneratedColumns">Whether to change generated columns with another expression.</param>
     /// <returns>What was done.</returns>
     internal static async Task<DmTableReconciliationResult> ReconcileTableAsync(
         this IDbConnection db,
@@ -347,7 +384,8 @@ public static partial class DbConnectionExtensions
         CancellationToken cancellationToken,
         IReadOnlyList<DmTable>? relatedTables = null,
         bool inTransaction = false,
-        bool replaceIndexes = false
+        bool replaceIndexes = false,
+        bool updateGeneratedColumns = false
     )
     {
         var methods = Database(db);
@@ -369,7 +407,8 @@ public static partial class DbConnectionExtensions
                             own,
                             cancellationToken,
                             inTransaction: true,
-                            replaceIndexes: replaceIndexes
+                            replaceIndexes: replaceIndexes,
+                            updateGeneratedColumns: updateGeneratedColumns
                         ),
                     cancellationToken: cancellationToken
                 )
@@ -393,6 +432,7 @@ public static partial class DbConnectionExtensions
                 applySafeAlterations,
                 applyDrops,
                 replaceIndexes,
+                updateGeneratedColumns,
                 includeProviderElements: !appliesElements && !providerElementsFollow,
                 release,
                 tx,
@@ -474,10 +514,18 @@ public static partial class DbConnectionExtensions
         }
 
         // An expression with a renamed column can be compared only now that the column has its new name
-        var (indexReplacements, drift) = (plan.IndexReplacements, plan.Drift);
+        var (indexReplacements, generatedColumnUpdates, drift, planBlocked) = (
+            plan.IndexReplacements,
+            plan.GeneratedColumnUpdates,
+            plan.Drift,
+            plan.Blocked
+        );
         if (
             renamed.Exists(r => r.ElementType == DmSchemaElementType.Column)
-            && table.Indexes.Exists(ix => ix.HasRewrittenText)
+            && (
+                table.Indexes.Exists(ix => ix.HasRewrittenText)
+                || table.Columns.Exists(c => c.GetGeneratedExpression(methods.ProviderType) is not null)
+            )
         )
         {
             var again = await db.PlanTableAsync(
@@ -486,6 +534,7 @@ public static partial class DbConnectionExtensions
                     applySafeAlterations,
                     applyDrops,
                     replaceIndexes,
+                    updateGeneratedColumns,
                     includeProviderElements: false,
                     release,
                     tx,
@@ -493,10 +542,23 @@ public static partial class DbConnectionExtensions
                 )
                 .ConfigureAwait(false);
             indexReplacements = again.IndexReplacements;
+            generatedColumnUpdates = again.GeneratedColumnUpdates;
+            planBlocked =
+            [
+                .. plan.Blocked,
+                .. again.Blocked.Where(b =>
+                    b.ElementType == DmSchemaElementType.Column
+                    && !plan.Blocked.Any(p => p.ElementType == b.ElementType && p.Name == b.Name)
+                ),
+            ];
             drift =
             [
                 .. plan.Drift.Where(d => d.ElementType != DmSchemaElementType.Index),
                 .. again.Drift.Where(d => d.ElementType == DmSchemaElementType.Index),
+                .. again.Drift.Where(d =>
+                    d.ElementType == DmSchemaElementType.Column
+                    && !plan.Drift.Any(p => p.Name == d.Name && p.Description == d.Description)
+                ),
             ];
         }
 
@@ -505,6 +567,7 @@ public static partial class DbConnectionExtensions
             List<string> columns =
             [
                 .. plan.Alterations.Where(methods.NeedsRelease).Select(a => a.ColumnName),
+                .. generatedColumnUpdates.Select(u => u.ColumnName),
                 .. plan.Drops.Where(d => d.ElementType == DmSchemaElementType.Column).Select(d => d.Name),
             ];
             if (columns.Count > 0)
@@ -518,7 +581,23 @@ public static partial class DbConnectionExtensions
         }
 
         // Drops come before anything is created, since a new constraint can take the place of a dropped one.
-        var (dropped, dropsRefused) = await DropAsync(db, table, plan.Drops, tx, cancellationToken).ConfigureAwait(false);
+        // A column that a generated one uses has to wait until that one has its new expression.
+        var dropsAfterUpdates = plan
+            .Drops.Where(d =>
+                generatedColumnUpdates.Any(u =>
+                    SqlExpressionText.Mentions(u.ExistingExpression, d.UsedColumn ?? d.Name)
+                    && (d.UsedColumn is not null || d.ElementType == DmSchemaElementType.Column)
+                )
+            )
+            .ToList();
+        var (dropped, dropsRefused) = await DropAsync(
+                db,
+                table,
+                [.. plan.Drops.Except(dropsAfterUpdates)],
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
 
         var applied = new List<DmSchemaAddition>();
 
@@ -536,7 +615,8 @@ public static partial class DbConnectionExtensions
         var providerType = db.GetDbProviderType();
         var columnsAddedWithDefault = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var column in plan.MissingColumns)
+        // A generated column can use any of the others
+        foreach (var column in plan.MissingColumns.OrderBy(c => c.GetGeneratedExpression(providerType) is not null))
         {
             var columnToAdd = WithoutSeparatelyPlannedConstraints(
                 column,
@@ -579,6 +659,54 @@ public static partial class DbConnectionExtensions
                 );
             }
         }
+
+        var updated = new List<DmGeneratedColumnUpdate>();
+        foreach (var update in generatedColumnUpdates)
+        {
+            var refusal = await methods
+                .TryChangeAsync(
+                    db,
+                    () =>
+                        methods.AlterGeneratedColumnIfExistsAsync(
+                            db,
+                            table.SchemaName,
+                            table.TableName,
+                            update.ColumnName,
+                            update.Expression,
+                            update.IsStored,
+                            tx,
+                            cancellationToken
+                        ),
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (refusal is null)
+            {
+                updated.Add(update);
+            }
+            else
+            {
+                refused.Add(
+                    new DmSchemaAddition(
+                        DmSchemaElementType.Column,
+                        update.ColumnName,
+                        $"changing its expression was refused by the database: {refusal}"
+                    )
+                );
+            }
+        }
+
+        var (droppedAfterUpdates, dropsRefusedAfterUpdates) = await DropAsync(
+                db,
+                table,
+                dropsAfterUpdates,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        dropped.AddRange(droppedAfterUpdates);
+        dropsRefused.AddRange(dropsRefusedAfterUpdates);
 
         if (plan.MissingPrimaryKeyConstraint is { } pk)
         {
@@ -686,7 +814,7 @@ public static partial class DbConnectionExtensions
                 .ConfigureAwait(false);
         }
 
-        var blocked = new List<DmSchemaAddition>(plan.Blocked);
+        var blocked = new List<DmSchemaAddition>(planBlocked);
         blocked.AddRange(refused);
         blocked.AddRange(dropsRefused);
 
@@ -702,6 +830,7 @@ public static partial class DbConnectionExtensions
                         applySafeAlterations,
                         applyDrops,
                         replaceIndexes,
+                        updateGeneratedColumns,
                         includeProviderElements: false,
                         release,
                         tx,
@@ -739,6 +868,7 @@ public static partial class DbConnectionExtensions
             Renamed = renamed,
             Dropped = dropped,
             ReplacedIndexes = replaced,
+            UpdatedGeneratedColumns = updated,
             ReducedIndexes = plan.ReducedIndexes,
             IgnoredIndexes = plan.IgnoredIndexes,
             Drift = drift,
@@ -767,6 +897,7 @@ public static partial class DbConnectionExtensions
         bool applySafeAlterations,
         bool applyDrops,
         bool replaceIndexes,
+        bool updateGeneratedColumns,
         bool includeProviderElements,
         DmChangeRelease? release,
         IDbTransaction? tx,
@@ -880,6 +1011,10 @@ public static partial class DbConnectionExtensions
             applySafeAlterations
             || renames.Count > 0
             || (applyDrops && table.DroppedColumns.Count > 0)
+            || (
+                updateGeneratedColumns
+                && table.Columns.Any(c => c.GetGeneratedExpression(Database(db).ProviderType) is not null)
+            )
             || table.Columns.Any(c => c.PreviousNames.Count > 0)
                 ? await Database(db).GetChangeRefusalsAsync(db, actual, release, tx, cancellationToken).ConfigureAwait(false)
                 : DmChangeRefusals.None;
@@ -907,6 +1042,7 @@ public static partial class DbConnectionExtensions
                 table,
                 actual,
                 applyDrops,
+                updateGeneratedColumns && elements.HasFlag(DmReconcileElements.Columns),
                 renames.Count > 0 || actual.TableName.Equals(table.TableName, NameComparison),
                 refusals,
                 drift,
@@ -948,6 +1084,17 @@ public static partial class DbConnectionExtensions
 
         actual.TableName = table.TableName;
         ResolveRenames(db, expected, actual, elements, Database(db), refusals, renames, blocked, doNotAdd);
+        expected = await WithSupportedColumnsAsync(db, expected, actual, tx, cancellationToken).ConfigureAwait(false);
+        var changedGeneratedColumns = await FindChangedGeneratedColumnsAsync(
+                db,
+                expected,
+                actual,
+                renames,
+                drift,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
 
         if (elements.HasFlag(DmReconcileElements.Indexes))
         {
@@ -987,7 +1134,9 @@ public static partial class DbConnectionExtensions
             keysInUse,
             reducedIndexes,
             elements.HasFlag(DmReconcileElements.Indexes) ? table.GetIndexesForOthers(Database(db).ProviderType) : [],
-            replaceIndexes
+            replaceIndexes,
+            changedGeneratedColumns,
+            updateGeneratedColumns
         );
 
         RequireSupportedNames(Database(db), plan);

@@ -91,7 +91,7 @@ public partial class SqlServerMethods
     }
 
     /// <inheritdoc/>
-    protected override void ValidateIndexExpression(string expression) => ValidateCondition(expression);
+    protected override void ValidateExpression(string expression) => ValidateCondition(expression);
 
     /// <inheritdoc/>
     protected override async Task<bool?> HasSameStoredExpressionsAsync(

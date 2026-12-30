@@ -75,7 +75,7 @@ public partial class SqliteMethods
     protected virtual (string sql, object parameters) SqlGetTableStatements(string tableName)
     {
         const string sql = """
-            SELECT type, sql
+            SELECT type, name, sql
             FROM sqlite_master
             WHERE
                 tbl_name = @tableName COLLATE NOCASE

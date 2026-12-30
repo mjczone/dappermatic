@@ -16,6 +16,7 @@ To reconcile many tables when your application starts, use the [migrator](../mig
 - [Safe column alterations](#safe-column-alterations) - Change existing columns without losing data
 - [Renames](#renames) - Rename tables, columns, indexes and constraints
 - [Replacing indexes](#replacing-indexes) - Replace indexes that differ from the model
+- [Updating generated columns](#updating-generated-columns) - Change expressions that differ from the model
 - [Drops](#drops) - Drop columns, indexes and constraints
 - [Blocked elements](#blocked-elements) - Changes that reconciliation could not make
 - [Choosing what to reconcile](#choosing-what-to-reconcile) - Limit reconciliation to some kinds of element
@@ -123,6 +124,7 @@ Reconciliation also reports a column that exists in the database but not in the 
 | Element | Compared | Not compared |
 |---------|----------|--------------|
 | Column | Nullability, length, precision, scale | The SQL type name |
+| Generated column | The expression, and whether the model asks for stored values | — |
 | Primary key | Columns | The constraint name |
 | Unique constraint | Name and columns | — |
 | Index | Everything, including expressions, conditions and included columns | — |
@@ -134,7 +136,7 @@ Reconciliation also reports a column that exists in the database but not in the 
 
 Reconciliation does not compare the other expressions and type names because databases rewrite them. For example, PostgreSQL returns `varchar` as `character varying`, and SQL Server returns the default `0` as `((0))`. A text comparison would report differences that do not exist.
 
-Policies and indexes are different. DapperMatic lets the database rewrite the condition from your model too, on an empty temporary table, and compares the two results. Where the database keeps the original text, DapperMatic compares that text.
+Policies, indexes and generated columns are different. DapperMatic lets the database rewrite the expression from your model too, on an empty temporary table, and compares the two results. Where the database keeps the original text, DapperMatic compares that text.
 
 Reconciliation compares a length, precision or scale only when both the model and the database specify one.
 
@@ -245,6 +247,22 @@ foreach (var r in result.ReplacedIndexes)
 See [the rules for changing an index](../migrations#changing-an-index). The migrator replaces indexes by default.
 
 `ReducedIndexes` lists the indexes that the database has without a part that it [does not support](./index-methods#what-each-database-supports). `IgnoredIndexes` lists the indexes that are [for another database](../data-annotations#indexes-for-one-database).
+
+## Updating generated columns
+
+If a [generated column](../data-annotations#generated-columns) has another expression in the model than in the database, reconciliation reports drift. To change the expression, pass `updateGeneratedColumns: true`:
+
+```csharp
+var result = await connection.ReconcileTableAsync<OrderLine>(updateGeneratedColumns: true);
+
+foreach (var u in result.UpdatedGeneratedColumns)
+{
+    Console.WriteLine($"Updated {u}");
+    // Updated Column 'total': (price * quantity) STORED is now (price * quantity - discount) STORED
+}
+```
+
+See [the rules for changing a generated column](../migrations#changing-a-generated-column). The migrator updates generated columns by default.
 
 ## Drops
 

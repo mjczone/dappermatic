@@ -303,9 +303,47 @@ A few things look different from the model that you wrote, or are missing:
 - PostgreSQL and SQL Server store expressions in their own words. For example, `age > 0` can come back as `([age]>(0))`.
 - A security policy on SQL Server that you created by hand calls your own function. Its condition is read as `EXISTS (SELECT 1 FROM [schema].[function]([column]))`.
 - On MySQL and MariaDB, a unique constraint and a unique index are the same thing. An ordinary one is in both `UniqueConstraints` and `Indexes`.
-- Features that a model cannot describe are not read. Examples are computed columns, collations, triggers, partitions, and a `DENY` on SQL Server.
+- Features that a model cannot describe are not read. Examples are collations, comments, triggers, partitions, and a `DENY` on SQL Server.
 
-You cannot write a `DmTable` as JSON, because its columns contain .NET types.
+#### Copying a table to another kind of database
+
+The two databases can be of different kinds. For example, you can read a table from SQL Server and create it on SQLite. The columns, types, keys, unique constraints and indexes come along.
+
+Defaults, check constraints and generated columns contain SQL, and DapperMatic does not translate SQL. For example, `getdate()` exists only on SQL Server. If the target database refuses such an expression, replace it or remove it before you create the table:
+
+```csharp
+DmTable table = (await sqlServer.GetTableAsync("app", "projects"))!;
+table.CheckConstraints.Clear();
+table.DefaultConstraints.Clear();
+foreach (var column in table.Columns)
+{
+    column.CheckExpression = null;
+    column.DefaultExpression = null;
+}
+
+await sqlite.CreateTableIfNotExistsAsync(table);
+```
+
+#### Saving a table as JSON
+
+To create a table in a database that you cannot reach directly, save the table as JSON. The JSON writer of .NET cannot write the .NET types of the columns, so add a converter:
+
+```csharp
+public class TypeConverter : JsonConverter<Type>
+{
+    public override Type? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        Type.GetType(reader.GetString()!);
+
+    public override void Write(Utf8JsonWriter writer, Type value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.AssemblyQualifiedName);
+}
+
+var options = new JsonSerializerOptions { Converters = { new TypeConverter() } };
+string json = JsonSerializer.Serialize(table, options);
+DmTable copy = JsonSerializer.Deserialize<DmTable>(json, options)!;
+```
+
+Read only files that you trust, because the file decides which types are loaded. This converter does not save the parts that only one database has: `ProviderElements`, and the special features of [indexes for one database](../data-annotations#indexes-for-one-database).
 
 ## Table Modification
 

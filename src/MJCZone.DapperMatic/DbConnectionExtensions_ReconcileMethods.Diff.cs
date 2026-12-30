@@ -33,6 +33,8 @@ public static partial class DbConnectionExtensions
     /// <param name="reducedIndexes">The indexes that the database can have only without a part that the model declares.</param>
     /// <param name="ignoredIndexes">The indexes of the model that are only for another database.</param>
     /// <param name="replaceIndexes">Whether to replace indexes that differ, rather than report them as drift.</param>
+    /// <param name="changedGeneratedColumns">The generated columns with another expression than in the model.</param>
+    /// <param name="updateGeneratedColumns">Whether to change those, rather than report them as drift.</param>
     /// <returns>The reconciliation plan.</returns>
     /// <remarks>
     /// Drift is reported for every kind of element whatever the filter, which only decides what is planned.
@@ -58,7 +60,9 @@ public static partial class DbConnectionExtensions
         List<ForeignKeyReference> keysInUse,
         List<DmSchemaAddition> reducedIndexes,
         List<DmIndex> ignoredIndexes,
-        bool replaceIndexes
+        bool replaceIndexes,
+        List<DmGeneratedColumnUpdate> changedGeneratedColumns,
+        bool updateGeneratedColumns
     )
     {
         List<DmSchemaAddition> BlockedIfIncluded(DmReconcileElements kind) => elements.HasFlag(kind) ? blocked : [];
@@ -88,6 +92,28 @@ public static partial class DbConnectionExtensions
         {
             availableColumns.Add(added.ColumnName);
         }
+
+        var blockedGenerated = missingColumns.FindAll(c =>
+            IsBlockedByMissingColumn(
+                expected,
+                c.ColumnName,
+                c.GetGeneratedExpression(methods.ProviderType),
+                availableColumns,
+                blocked
+            )
+        );
+        missingColumns.RemoveAll(blockedGenerated.Contains);
+        availableColumns.ExceptWith(blockedGenerated.Select(c => c.ColumnName));
+
+        var generatedColumnUpdates = PlanGeneratedColumnUpdates(
+            expected,
+            changedGeneratedColumns,
+            updateGeneratedColumns && elements.HasFlag(DmReconcileElements.Columns),
+            refusals,
+            availableColumns,
+            drift,
+            blocked
+        );
 
         var missingPrimaryKey = DiffPrimaryKey(
             expected,
@@ -172,6 +198,7 @@ public static partial class DbConnectionExtensions
             Renames = renames,
             Drops = drops,
             IndexReplacements = indexReplacements,
+            GeneratedColumnUpdates = generatedColumnUpdates,
             ReducedIndexes = elements.HasFlag(DmReconcileElements.Indexes) ? reducedIndexes : [],
             IgnoredIndexes = ignoredIndexes,
             ProviderElementChanges = elements.HasFlag(DmReconcileElements.ProviderElements) ? elementPlan.Changes : [],

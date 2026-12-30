@@ -500,6 +500,8 @@ public class Product
 - `isIndexed` - Whether to create an index
 - `checkExpression` - Check constraint expression
 - `defaultExpression` - Default value expression
+- `generatedExpression` - Expression that the database calculates the column from (see [Generated columns](#generated-columns))
+- `isStored` - Whether the database stores the values of a generated column
 - `isForeignKey` - Whether column is a foreign key
 - `referencedTableName` - Referenced table for foreign keys
 - `referencedSchemaName` - Schema of the referenced table. Omit it if it is the table's own schema
@@ -752,6 +754,49 @@ public class User
     public Guid Id { get; set; }
 }
 ```
+
+## Generated Columns
+
+The database calculates the values of a generated column from other columns of the same row. SQL Server calls it a *computed column*. Set `generatedExpression`:
+
+```csharp
+[DmTable("app", "order_lines")]
+public class OrderLine
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public int Id { get; set; }
+
+    [DmColumn("price", precision: 10, scale: 2)]
+    public decimal Price { get; set; }
+
+    [DmColumn("quantity")]
+    public int Quantity { get; set; }
+
+    [DmColumn("total", precision: 12, scale: 2, generatedExpression: "price * quantity", isStored: true)]
+    public decimal Total { get; set; }
+}
+```
+
+Your code can read the column, but not write it. Leave it out of your `INSERT` and `UPDATE` statements.
+
+By default, the database calculates the value each time you read it. With `isStored: true`, it saves the value and calculates it again when the row changes.
+
+A generated column cannot have a default, and cannot be auto-incremented.
+
+The databases do not support the same things. DapperMatic uses what the database supports:
+
+| | PostgreSQL | SQL Server | MySQL | MariaDB | SQLite |
+|---|---|---|---|---|---|
+| Not stored | From version 18. Earlier versions store the values. | ✅ | ✅ | ✅ | ✅ |
+| Stored | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Column type | From the model | **From the expression** | From the model | From the model | From the model |
+| `NOT NULL` | ✅ | Only if stored | ✅ | ❌ Always allows nulls | ✅ |
+
+::: warning SQL Server
+SQL Server ignores the type, length and precision in your model. To choose the type, write it in the expression: `CAST(price * quantity AS decimal(12,2))`.
+:::
+
+If the databases need different expressions, use a `DmColumn` with [`GeneratedExpressionFunc`](./models#dmcolumn). To change an expression later, see [Changing a generated column](./migrations#changing-a-generated-column).
 
 ## Index Annotations
 

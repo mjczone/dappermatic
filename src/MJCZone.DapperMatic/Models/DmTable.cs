@@ -191,6 +191,18 @@ public class DmTable
     }
 
     /// <summary>
+    /// Copies the model with other columns.
+    /// </summary>
+    /// <param name="columns">The columns.</param>
+    /// <returns>The copy.</returns>
+    internal DmTable WithColumns(List<DmColumn> columns)
+    {
+        var copy = (DmTable)MemberwiseClone();
+        copy.Columns = columns;
+        return copy;
+    }
+
+    /// <summary>
     /// Gets the model with only the indexes that a database creates: those for that database, and those for every database
     /// that they do not take the place of.
     /// </summary>

@@ -16,6 +16,7 @@ Column methods provide comprehensive functionality for managing table columns ac
 - [Column Modification](#column-modification)
   - [RenameColumnIfExistsAsync](#renamecolumnifexistsasync) - Rename existing column
   - [AlterColumnIfExistsAsync](#altercolumnifexistsasync) - Change a column's type and nullability
+  - [AlterGeneratedColumnIfExistsAsync](#altergeneratedcolumnifexistsasync) - Change the expression of a generated column
 - [Column Deletion](#column-deletion)
   - [DropColumnIfExistsAsync](#dropcolumnifexistsasync) - Drop column permanently
 
@@ -175,6 +176,8 @@ bool emailCreated = await connection.CreateColumnIfNotExistsAsync(
 - `onDelete` (optional) - Foreign key delete action
 - `onUpdate` (optional) - Foreign key update action
 - `referencedSchemaName` (optional) - Schema of the referenced table (default: the table's own schema)
+- `generatedExpression` (optional) - Expression that the database calculates the column from. See [Generated columns](../data-annotations#generated-columns)
+- `isStored` (optional) - Whether the database stores the values of a generated column (default: false)
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
@@ -328,6 +331,8 @@ bool renamed = await connection.RenameColumnIfExistsAsync(
 
 **Returns:** `bool` - `true` if column was renamed, `false` if it didn't exist
 
+SQL Server cannot rename a generated column. Drop the column and create it with the new name. No data is lost, because the database calculates the values again.
+
 
 ### AlterColumnIfExistsAsync
 
@@ -373,6 +378,52 @@ How DapperMatic makes the change:
 | PostgreSQL | `ALTER COLUMN ... TYPE`, `SET NOT NULL`, `DROP NOT NULL` | If only the nullability changes, DapperMatic does not restate the type. This works even when a view uses the column. |
 | MySQL / MariaDB | `MODIFY COLUMN` | DapperMatic copies the rest of the definition from `SHOW CREATE TABLE`, including `ON UPDATE` and generated expressions. |
 | SQLite | Table recreation | See [SQLite](../providers#sqlite). |
+
+### AlterGeneratedColumnIfExistsAsync
+
+Change the expression of a [generated column](../data-annotations#generated-columns).
+
+```csharp
+bool altered = await connection.AlterGeneratedColumnIfExistsAsync(
+    "app", "order_lines", "total", "price * quantity - discount");
+
+// Or store the values from now on
+bool altered = await connection.AlterGeneratedColumnIfExistsAsync(
+    "app", "order_lines", "total", "price * quantity", isStored: true);
+
+// Or change the column to match a model class
+bool altered = await connection.AlterColumnIfExistsAsync<OrderLine>(l => l.Total);
+```
+
+**Parameters:**
+- `schemaName` - Schema containing the table
+- `tableName` - Name of the table containing the column
+- `columnName` - Name of the column
+- `generatedExpression` - The new expression
+- `isStored` (optional) - Whether to store the values (default: false). A column whose values are stored keeps them, also when this is `false`
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if the column exists and now has the expression, `false` if the table or column doesn't exist
+
+The method throws an `InvalidOperationException` if the column is an ordinary one.
+
+How DapperMatic makes the change:
+
+| Provider | The expression changes | The values become stored |
+|----------|------------------------|--------------------------|
+| PostgreSQL | From version 17, in place. Before that, and on version 18 for a column that is not stored in a table with check constraints, DapperMatic drops the column and adds it again. | Drops the column and adds it again |
+| SQL Server | Drops the column and adds it again | Drops the column and adds it again |
+| MySQL / MariaDB | In place | Drops the column and adds it again, in the same place |
+| SQLite | Table recreation | Table recreation |
+
+If DapperMatic drops the column and adds it again:
+
+- The indexes and constraints that use the column come back too.
+- On PostgreSQL and SQL Server, the column moves to the end of the table. This affects code that reads columns by position, such as `INSERT` without column names.
+- DapperMatic refuses the change if something would be lost, such as a comment on the column or a permission on only this column.
+
+MySQL, MariaDB and SQLite do not check a foreign key when the expression changes. DapperMatic refuses the change if the column is in a foreign key. Drop the foreign key first, and create it again afterwards.
 
 ## Column Deletion
 

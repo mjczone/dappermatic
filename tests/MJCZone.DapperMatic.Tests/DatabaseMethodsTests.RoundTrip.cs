@@ -173,10 +173,10 @@ public abstract partial class DatabaseMethodsTests
         var read = (await db.GetTableAsync(schema, tableName))!;
 
         // What was read is what is there
-        var plan = await db.GetTableReconciliationPlanAsync(read, applySafeAlterations: true, replaceIndexes: true);
+        var plan = await db.GetTableReconciliationPlanAsync(read, applySafeAlterations: true, replaceIndexes: true, updateGeneratedColumns: true);
         Assert.True(plan.Drift.Count == 0, string.Join("\n", plan.Drift));
         Assert.True(plan.Blocked.Count == 0, string.Join("\n", plan.Blocked));
-        Assert.False(plan.HasChanges, string.Join("; ", plan.Additions));
+        Assert.False(plan.HasChanges, string.Join("; ", [.. plan.Additions, .. plan.GeneratedColumnUpdates]));
 
         var referencing = (await db.GetTablesAsync(schema))
             .SelectMany(t => t.ForeignKeyConstraints)
@@ -241,6 +241,11 @@ public abstract partial class DatabaseMethodsTests
                                 ? new[] { $"{m.Groups[1]} {m.Groups[2]}", $"{m.Groups[3]} ({m.Groups[1]})" }
                                 : [l]
                         )
+                        .SelectMany(l =>
+                            Regex.Match(l, @"^(""\w+"" .*) (CONSTRAINT ""\w+"" CHECK .*)$") is { Success: true } m
+                                ? new[] { m.Groups[1].Value, m.Groups[2].Value }
+                                : [l]
+                        )
                         .Order(StringComparer.Ordinal),
                 ];
             case DbProviderType.PostgreSql:
@@ -276,8 +281,9 @@ public abstract partial class DatabaseMethodsTests
                         DECLARE @t int = OBJECT_ID(@name);
                         SELECT line FROM (
                             SELECT CONCAT('column ', c.name, ' ', TYPE_NAME(c.user_type_id), ' ', c.max_length, ' ', c.precision, ' ', c.scale, ' null:',
-                                c.is_nullable, ' identity:', c.is_identity, ' computed:', c.is_computed, ' default:', d.name, ' ', d.definition, ' ', c.collation_name COLLATE DATABASE_DEFAULT) AS line
-                            FROM sys.columns c LEFT JOIN sys.default_constraints d ON d.object_id = c.default_object_id WHERE c.object_id = @t
+                                c.is_nullable, ' identity:', c.is_identity, ' computed:', p.definition, p.is_persisted, ' default:', d.name, ' ', d.definition, ' ', c.collation_name COLLATE DATABASE_DEFAULT) AS line
+                            FROM sys.columns c LEFT JOIN sys.default_constraints d ON d.object_id = c.default_object_id
+                                LEFT JOIN sys.computed_columns p ON p.object_id = c.object_id AND p.column_id = c.column_id WHERE c.object_id = @t
                             UNION ALL SELECT CONCAT('check ', name, ' ', definition) FROM sys.check_constraints WHERE parent_object_id = @t
                             UNION ALL SELECT CONCAT('foreign key ', f.name, ' ', OBJECT_NAME(f.referenced_object_id), ' ', f.delete_referential_action_desc COLLATE DATABASE_DEFAULT, ' ',
                                 f.update_referential_action_desc COLLATE DATABASE_DEFAULT, ' ', c.constraint_column_id, ' ', c.parent_column_id, ' ', c.referenced_column_id)

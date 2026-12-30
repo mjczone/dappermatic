@@ -18,6 +18,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
     private readonly string[] _dependentsOnDrop;
     private readonly HashSet<string> _filteredIndexes;
     private readonly HashSet<string> _withStatistics;
+    private readonly HashSet<string> _generated;
     private readonly HashSet<string> _inKey;
     private readonly HashSet<string> _inIndex;
     private readonly Dictionary<string, string> _types;
@@ -47,6 +48,7 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
         _dependentsOnDrop = [.. dependentsOnDrop.Where(d => d.IsPartOfTable == 0).Select(d => d.Dependent).Distinct()];
         _filteredIndexes = table.Indexes.Select(ix => $"filtered index {ix.IndexName}").ToHashSet(names);
         _withStatistics = columnsWithStatistics.ToHashSet(names);
+        _generated = table.Columns.Where(c => c.GeneratedExpression is not null).Select(c => c.ColumnName).ToHashSet(names);
         _inKey = (table.PrimaryKeyConstraint?.Columns ?? [])
             .Concat(table.ForeignKeyConstraints.SelectMany(fk => fk.SourceColumns))
             .Select(c => c.ColumnName)
@@ -71,7 +73,10 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
     public override string? ForTableRename() => Reason("table", _dependentsOnTable);
 
     /// <inheritdoc/>
-    public override string? ForColumnRename(string columnName) => Reason("column", [.. _dependentsByColumn[columnName]]);
+    public override string? ForColumnRename(string columnName) =>
+        _generated.Contains(columnName)
+            ? "SQL Server cannot rename a generated column; declare the old name as dropped to add it under the new one"
+            : Reason("column", [.. _dependentsByColumn[columnName]]);
 
     /// <inheritdoc/>
     public override string? ForColumnAlteration(string columnName, DmColumnAlteration alteration)
@@ -115,8 +120,17 @@ internal sealed class SqlServerChangeRefusals : DmChangeRefusals
 
     /// <inheritdoc/>
     /// <remarks>The indexes that use the column are dropped with it.</remarks>
-    public override string? ForColumnDrop(string columnName) =>
-        Reason("column", [.. _dependentsByColumn[columnName].Where(d => !_filteredIndexes.Contains(d))])
+    public override string? ForColumnDrop(string columnName, IReadOnlyCollection<string>? changedFirst = null) =>
+        Reason(
+            "column",
+            [
+                .. _dependentsByColumn[columnName]
+                    .Where(d => !_filteredIndexes.Contains(d))
+                    .Where(d =>
+                        changedFirst?.Any(c => d.Equals($"computed column {c}", StringComparison.OrdinalIgnoreCase)) != true
+                    ),
+            ]
+        )
         ?? (
             _withStatistics.Contains(columnName)
                 ? "SQL Server cannot drop a column that has statistics created by hand"

@@ -166,9 +166,17 @@ public abstract partial class DatabaseMethodsBase
         // stored on the column: DmColumn instances come from a process-wide DmTableFactory cache.
         var columnType = SqlColumnType(column, dbVersion);
 
-        sql.Append($"{SqlInlineColumnNameAndType(column, dbVersion)}");
+        var isGenerated = column.GetGeneratedExpression(ProviderType) is not null;
+        if (isGenerated)
+        {
+            sql.Append(SqlInlineGeneratedColumn(column, dbVersion));
+        }
+        else
+        {
+            sql.Append($"{SqlInlineColumnNameAndType(column, dbVersion)}");
 
-        sql.Append($" {SqlInlineColumnNullable(column, columnType)}");
+            sql.Append($" {SqlInlineColumnNullable(column, columnType)}");
+        }
 
         // Only add the primary key here if the primary key is a single column key
         // and doesn't already exist in the existing table constraints
@@ -244,6 +252,14 @@ public abstract partial class DatabaseMethodsBase
             );
             if (defaultConstraint != null)
             {
+                if (isGenerated)
+                {
+                    throw new ArgumentException(
+                        $"Column '{column.ColumnName}' is generated, so it cannot have a default.",
+                        nameof(column)
+                    );
+                }
+
                 sql.Append(
                     $" {SqlInlineDefaultColumnConstraint(defaultConstraint.ConstraintName, defaultConstraint.Expression)}"
                 );
@@ -494,6 +510,36 @@ public abstract partial class DatabaseMethodsBase
     protected virtual string SqlInlineColumnNameAndType(DmColumn column, Version dbVersion)
     {
         return $"{QuoteName(column.ColumnName)} {SqlColumnType(column, dbVersion)}";
+    }
+
+    /// <summary>
+    /// Generates the name, type, expression and nullability of a generated column.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <param name="dbVersion">The database version.</param>
+    /// <returns>The start of the column definition.</returns>
+    /// <remarks>
+    /// The nullability comes after the expression, and only when the column does not allow nulls, because MySQL does not
+    /// accept it before the expression, and MariaDB does not accept it at all.
+    /// </remarks>
+    protected virtual string SqlInlineGeneratedColumn(DmColumn column, Version dbVersion)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        return $"{SqlInlineColumnNameAndType(column, dbVersion)} {SqlGeneratedClause(column)}"
+            + (column.IsNullable && !column.IsPrimaryKey ? string.Empty : " NOT NULL");
+    }
+
+    /// <summary>
+    /// Generates the clause of a generated column with its expression.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <returns>The clause.</returns>
+    protected virtual string SqlGeneratedClause(DmColumn column)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        var expression = column.GetGeneratedExpression(ProviderType)!;
+        ValidateExpression(expression);
+        return $"GENERATED ALWAYS AS ({expression}) {(column.IsStored ? "STORED" : "VIRTUAL")}";
     }
 
     /// <summary>
@@ -1071,10 +1117,10 @@ public abstract partial class DatabaseMethodsBase
     }
 
     /// <summary>
-    /// Refuses an expression of an index that could contain more than an expression.
+    /// Refuses an expression of an index or a generated column that could contain more than an expression.
     /// </summary>
     /// <param name="expression">The expression.</param>
-    protected virtual void ValidateIndexExpression(string expression) =>
+    protected virtual void ValidateExpression(string expression) =>
         SqlExpressionValidator.ValidateCondition(expression, nameof(expression));
 
     /// <summary>

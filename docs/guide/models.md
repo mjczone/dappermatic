@@ -131,6 +131,20 @@ var usernameColumn = new DmColumn("Username", typeof(string))
     IsNullable = false,
     CheckExpressionFunc = CommonProviderCheckExpressions.LengthGreaterThanCheck("Username", 0)
 };
+
+// Column that the database calculates, with an expression for each database
+var fullNameColumn = new DmColumn("FullName", typeof(string))
+{
+    Length = 101,
+    IsNullable = true,
+    IsStored = true,
+    GeneratedExpressionFunc = provider => provider switch
+    {
+        DbProviderType.SqlServer => "FirstName + ' ' + LastName",
+        DbProviderType.MySql => "concat(FirstName, ' ', LastName)",
+        _ => "FirstName || ' ' || LastName",
+    }
+};
 ```
 
 **Key Properties:**
@@ -170,9 +184,15 @@ var usernameColumn = new DmColumn("Username", typeof(string))
 - `CheckExpression` - Static check constraint expression
 - `CheckExpressionFunc` - Provider-specific check constraint function
 
+**[Generated Columns](./data-annotations#generated-columns):**
+- `GeneratedExpression` - Expression that the database calculates the column from
+- `GeneratedExpressionFunc` - Function that returns the expression for each database
+- `IsStored` - Whether the database stores the values
+
 **Helper Methods:**
 - `GetDefaultExpression(DbProviderType)` - Gets appropriate default expression for provider
 - `GetCheckExpression(DbProviderType)` - Gets appropriate check expression for provider
+- `GetGeneratedExpression(DbProviderType)` - Gets the expression of a generated column for provider
 - `IsNumeric()` - Returns true if column is numeric type
 - `IsText()` - Returns true if column is text type
 - `IsDateTime()` - Returns true if column is date/time type

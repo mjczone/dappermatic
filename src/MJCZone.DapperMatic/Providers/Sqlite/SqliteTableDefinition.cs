@@ -172,6 +172,17 @@ internal sealed class SqliteTableDefinition
     }
 
     /// <summary>
+    /// Gives a generated column another expression.
+    /// </summary>
+    /// <param name="columnName">The name of the column.</param>
+    /// <param name="generatedClause">The new clause.</param>
+    public void ReplaceGeneratedClause(string columnName, string generatedClause)
+    {
+        var column = GetColumn(columnName);
+        column.ReplaceClause(column.GetClauses().First(c => c.Type == SqliteClauseType.Generated), generatedClause);
+    }
+
+    /// <summary>
     /// Adds a clause to a column.
     /// </summary>
     /// <param name="columnName">The name of the column.</param>

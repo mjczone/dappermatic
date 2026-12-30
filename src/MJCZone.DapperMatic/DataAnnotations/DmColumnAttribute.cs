@@ -38,6 +38,8 @@ public sealed class DmColumnAttribute : Attribute
     /// <param name="onDelete">The action to take when a referenced row is deleted.</param>
     /// <param name="onUpdate">The action to take when a referenced row is updated.</param>
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
+    /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
+    /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
     public DmColumnAttribute(
         string? columnName = null,
         string? providerDataType = null,
@@ -57,7 +59,9 @@ public sealed class DmColumnAttribute : Attribute
         string? referencedColumnName = null,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
         DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
-        string? referencedSchemaName = null
+        string? referencedSchemaName = null,
+        string? generatedExpression = null,
+        bool isStored = false
     )
     {
         ColumnName = columnName;
@@ -84,6 +88,8 @@ public sealed class DmColumnAttribute : Attribute
         ReferencedColumnName = referencedColumnName;
         OnDelete = onDelete;
         OnUpdate = onUpdate;
+        GeneratedExpression = generatedExpression;
+        IsStored = isStored;
     }
 
     /// <summary>
@@ -121,6 +127,16 @@ public sealed class DmColumnAttribute : Attribute
     /// Gets the default expression for the column.
     /// </summary>
     public string? DefaultExpression { get; }
+
+    /// <summary>
+    /// Gets the expression that the database calculates the column from, or null for an ordinary column.
+    /// </summary>
+    public string? GeneratedExpression { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the database stores the values of a generated column.
+    /// </summary>
+    public bool IsStored { get; }
 
     /// <summary>
     /// Gets a value indicating whether the column is nullable.

@@ -34,10 +34,14 @@ public partial class SqlServerMethods
                 c.CHARACTER_MAXIMUM_LENGTH AS max_length,
                 c.NUMERIC_PRECISION AS numeric_precision,
                 c.DATETIME_PRECISION AS datetime_precision,
-                c.NUMERIC_SCALE AS numeric_scale
+                c.NUMERIC_SCALE AS numeric_scale,
+                computed.definition AS generated_expression,
+                COALESCE(computed.is_persisted, 0) AS is_stored
 
             FROM INFORMATION_SCHEMA.TABLES t
                 LEFT OUTER JOIN INFORMATION_SCHEMA.COLUMNS c ON t.TABLE_SCHEMA = c.TABLE_SCHEMA and t.TABLE_NAME = c.TABLE_NAME
+                LEFT OUTER JOIN sys.computed_columns computed
+                    ON computed.object_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME)) AND computed.name = c.COLUMN_NAME
                 LEFT OUTER JOIN (
                     SELECT tc.TABLE_SCHEMA, tc.TABLE_NAME, ccu.COLUMN_NAME, ccu.CONSTRAINT_NAME
                     FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS tc
@@ -65,7 +69,9 @@ public partial class SqlServerMethods
             int? max_length,
             int? numeric_precision,
             int? datetime_precision,
-            int? numeric_scale
+            int? numeric_scale,
+            string? generated_expression,
+            bool is_stored
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
@@ -492,7 +498,11 @@ public partial class SqlServerMethods
                             && c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                         ?.Expression,
-                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName
+                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName,
+                    generatedExpression: tableColumn.generated_expression is { } generated
+                        ? SqlExpressionText.StripParentheses(generated)
+                        : null,
+                    isStored: tableColumn.is_stored
                 );
 
                 // Apply standardized auto-increment detection

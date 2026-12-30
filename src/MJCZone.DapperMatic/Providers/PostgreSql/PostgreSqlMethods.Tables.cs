@@ -49,7 +49,8 @@ public partial class PostgreSqlMethods
                                 when types.typtype = 'd' then format_type(types.typbasetype, types.typtypmod)
                                 when elements.typtype = 'e' then 'text[]'
                                 when elements.typtype = 'd' then format_type(elements.typbasetype, elements.typtypmod) || '[]'
-                            end as base_data_type
+                            end as base_data_type,
+                            columns.attgenerated::text as generated
                         FROM pg_catalog.pg_attribute AS columns
                             join pg_catalog.pg_type as types on columns.atttypid = types.oid
                             left outer join pg_catalog.pg_type as elements on types.typcategory = 'A' and types.typelem = elements.oid
@@ -80,7 +81,8 @@ public partial class PostgreSqlMethods
             string data_type,
             string data_type_ext,
             bool is_serial,
-            string? base_data_type
+            string? base_data_type,
+            string generated
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
@@ -281,7 +283,8 @@ public partial class PostgreSqlMethods
                 .ToArray();
 
             var tableDefaultConstraints = tableColumnResults
-                // ignore default values that are sequences (from SERIAL columns)
+                // ignore default values that are sequences (from SERIAL columns), and the expressions of generated columns
+                .Where(t => t.generated.Length == 0)
                 .Where(t => !string.IsNullOrWhiteSpace(t.column_default) && !IsSerial(t.is_serial, t.column_default))
                 .Select(c =>
                 {
@@ -447,7 +450,11 @@ public partial class PostgreSqlMethods
                             && c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                         ?.Expression,
-                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName
+                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName,
+                    generatedExpression: tableColumn.generated.Length > 0
+                        ? SqlExpressionText.StripParentheses(tableColumn.column_default)
+                        : null,
+                    isStored: tableColumn.generated == "s"
                 );
 
                 // Apply standardized auto-increment detection

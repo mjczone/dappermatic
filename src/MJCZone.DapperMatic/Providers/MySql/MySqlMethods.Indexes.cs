@@ -78,7 +78,7 @@ public partial class MySqlMethods
     }
 
     /// <inheritdoc/>
-    protected override void ValidateIndexExpression(string expression) => ValidateFilterCondition(expression);
+    protected override void ValidateExpression(string expression) => ValidateFilterCondition(expression);
 
     /// <inheritdoc/>
     protected override async Task<bool?> HasSameStoredExpressionsAsync(

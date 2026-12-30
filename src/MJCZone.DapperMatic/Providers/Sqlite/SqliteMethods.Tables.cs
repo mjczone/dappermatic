@@ -147,7 +147,7 @@ public partial class SqliteMethods
                         .ConfigureAwait(false);
                     await DropTableIfExistsAsync(db, schemaName, tableName, own, cancellationToken)
                         .ConfigureAwait(false);
-                    foreach (var (_, sql) in statements)
+                    foreach (var (_, _, sql) in statements)
                     {
                         await ExecuteAsync(db, sql, tx: own, cancellationToken: cancellationToken)
                             .ConfigureAwait(false);
@@ -266,6 +266,7 @@ public partial class SqliteMethods
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="newIndexes">The indexes to create after the change, besides those of the existing table.</param>
+    /// <param name="droppedIndexes">The names of the indexes not to create again.</param>
     /// <returns>True if the table was altered, otherwise false.</returns>
     private async Task<bool> AlterTableUsingRecreateTableStrategyAsync(
         IDbConnection db,
@@ -275,7 +276,8 @@ public partial class SqliteMethods
         Action<DmTable, SqliteTableDefinition> change,
         IDbTransaction? tx,
         CancellationToken cancellationToken,
-        List<DmIndex>? newIndexes = null
+        List<DmIndex>? newIndexes = null,
+        List<string>? droppedIndexes = null
     )
     {
         var table = await GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
@@ -301,7 +303,15 @@ public partial class SqliteMethods
         var updated = SqliteTableDefinition.Parse(statements[0].Sql);
         change(table, updated);
 
-        await AlterTableUsingRecreateTableStrategyAsync(db, existing, updated, newIndexes, tx, cancellationToken)
+        await AlterTableUsingRecreateTableStrategyAsync(
+                db,
+                existing,
+                updated,
+                newIndexes,
+                droppedIndexes,
+                tx,
+                cancellationToken
+            )
             .ConfigureAwait(false);
 
         return true;
@@ -314,8 +324,8 @@ public partial class SqliteMethods
     /// <param name="tableName">The table name.</param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The type of each object, as SQLite calls it, and its statement.</returns>
-    private async Task<List<(string Type, string Sql)>> GetTableStatementsAsync(
+    /// <returns>The type of each object, as SQLite calls it, its name, and its statement.</returns>
+    private async Task<List<(string Type, string Name, string Sql)>> GetTableStatementsAsync(
         IDbConnection db,
         string tableName,
         IDbTransaction? tx,
@@ -323,7 +333,7 @@ public partial class SqliteMethods
     )
     {
         var (sql, parameters) = SqlGetTableStatements(tableName);
-        return await QueryAsync<(string Type, string Sql)>(
+        return await QueryAsync<(string Type, string Name, string Sql)>(
                 db,
                 sql,
                 parameters,
@@ -340,6 +350,7 @@ public partial class SqliteMethods
     /// <param name="existingTable">The definition of the existing table.</param>
     /// <param name="updatedTable">The changed definition.</param>
     /// <param name="newIndexes">The indexes to create after the change, besides those of the existing table.</param>
+    /// <param name="droppedIndexes">The names of the indexes not to create again.</param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     private async Task AlterTableUsingRecreateTableStrategyAsync(
@@ -347,6 +358,7 @@ public partial class SqliteMethods
         SqliteTableDefinition existingTable,
         SqliteTableDefinition updatedTable,
         List<DmIndex>? newIndexes,
+        List<string>? droppedIndexes,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     )
@@ -451,7 +463,10 @@ public partial class SqliteMethods
             // SQLite deletes a table's indexes and triggers with the table, so they are created again once it is rebuilt.
             var statements = await GetTableStatementsAsync(db, tableName, innerTx, cancellationToken)
                 .ConfigureAwait(false);
-            var indexes = statements.Where(o => o.Type == "index").Select(o => o.Sql).ToList();
+            var indexes = statements
+                .Where(o => o.Type == "index" && droppedIndexes?.Contains(o.Name, StringComparer.OrdinalIgnoreCase) != true)
+                .Select(o => o.Sql)
+                .ToList();
             var triggers = statements.Where(o => o.Type == "trigger").Select(o => o.Sql).ToList();
 
             // SQLite creates a trigger that uses a missing column without complaint, and then every write that fires

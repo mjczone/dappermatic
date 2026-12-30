@@ -201,6 +201,8 @@ public abstract partial class DatabaseMethodsBase
             var column = table.Columns[i];
             column.SchemaName = schemaName;
             column.TableName = tableName;
+            column = await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
 
             if (afterAllTablesConstraints != null)
             {

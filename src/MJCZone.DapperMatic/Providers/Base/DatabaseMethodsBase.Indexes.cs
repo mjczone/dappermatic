@@ -676,7 +676,7 @@ public abstract partial class DatabaseMethodsBase
     {
         foreach (var expression in index.Columns.Select(c => c.Expression).Append(index.Condition).OfType<string>())
         {
-            ValidateIndexExpression(expression);
+            ValidateExpression(expression);
         }
     }
 

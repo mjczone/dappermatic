@@ -23,7 +23,7 @@ namespace MJCZone.DapperMatic.Migrations;
 /// query instead of reading every table back from the database.
 /// </para>
 /// <para>
-/// Reconciling is what <see cref="DbConnectionExtensions.ReconcileTableAsync(IDbConnection, DmTable, DmReconcileElements, bool, bool, bool, IDbTransaction?, CancellationToken)"/>
+/// Reconciling is what <see cref="DbConnectionExtensions.ReconcileTableAsync(IDbConnection, DmTable, DmReconcileElements, bool, bool, bool, bool, IDbTransaction?, CancellationToken)"/>
 /// does: it adds what is missing, renames what is declared through previous names, and, unless
 /// <see cref="DmMigrationOptions.ApplySafeAlterations"/> or <see cref="DmMigrationOptions.ApplyDrops"/> is off, makes safe
 /// column alterations and drops what is declared as dropped. Across the tables of one run, foreign keys are
@@ -377,6 +377,7 @@ public sealed partial class DmMigrator
             Renamed = [.. first.Renamed, .. second.Renamed.Where(r => IsForeignKey(r.ElementType))],
             Dropped = first.Dropped,
             ReplacedIndexes = first.ReplacedIndexes,
+            UpdatedGeneratedColumns = first.UpdatedGeneratedColumns,
             ReducedIndexes = first.ReducedIndexes,
             IgnoredIndexes = first.IgnoredIndexes,
             Drift = [.. first.Drift, .. second.Drift.Where(d => IsForeignKey(d.ElementType))],
@@ -418,6 +419,11 @@ public sealed partial class DmMigrator
             if (result.ReplacedIndexes.Count > 0)
             {
                 parts.Add($"replaced {string.Join("; ", result.ReplacedIndexes)}");
+            }
+
+            if (result.UpdatedGeneratedColumns.Count > 0)
+            {
+                parts.Add($"updated {string.Join("; ", result.UpdatedGeneratedColumns)}");
             }
         }
 
@@ -719,7 +725,8 @@ public sealed partial class DmMigrator
                     tx,
                     cancellationToken,
                     withElements,
-                    replaceIndexes: Options.ReplaceIndexes
+                    replaceIndexes: Options.ReplaceIndexes,
+                    updateGeneratedColumns: Options.UpdateGeneratedColumns
                 )
                 .ConfigureAwait(false);
             await RecordReplacedAsync(
@@ -731,7 +738,8 @@ public sealed partial class DmMigrator
                     first[state.TableKey].Dropped,
                     rows,
                     cancellationToken,
-                    replacedIndexes: first[state.TableKey].ReplacedIndexes
+                    replacedIndexes: first[state.TableKey].ReplacedIndexes,
+                    updatedGeneratedColumns: first[state.TableKey].UpdatedGeneratedColumns
                 )
                 .ConfigureAwait(false);
         }
@@ -974,12 +982,20 @@ public sealed partial class DmMigrator
         Dictionary<string, LedgerRow> rows,
         CancellationToken cancellationToken,
         IReadOnlyList<DmProviderElementChange>? elementChanges = null,
-        IReadOnlyList<DmIndexReplacement>? replacedIndexes = null
+        IReadOnlyList<DmIndexReplacement>? replacedIndexes = null,
+        IReadOnlyList<DmGeneratedColumnUpdate>? updatedGeneratedColumns = null
     )
     {
         elementChanges ??= [];
         replacedIndexes ??= [];
-        if (renamed.Count == 0 && dropped.Count == 0 && elementChanges.Count == 0 && replacedIndexes.Count == 0)
+        updatedGeneratedColumns ??= [];
+        if (
+            renamed.Count == 0
+            && dropped.Count == 0
+            && elementChanges.Count == 0
+            && replacedIndexes.Count == 0
+            && updatedGeneratedColumns.Count == 0
+        )
         {
             return;
         }
@@ -1004,9 +1020,11 @@ public sealed partial class DmMigrator
                 .. dropped.Select(d => $"dropped {d}"),
                 .. elementChanges.Select(c => c.ToString()),
                 .. replacedIndexes.Select(r => $"replaced {r}"),
+                .. updatedGeneratedColumns.Select(u => $"updated {u}"),
             ],
             renamed.Count > 0
             || replacedIndexes.Count > 0
+            || updatedGeneratedColumns.Count > 0
             || elementChanges.Any(c => c.ChangeType != DmProviderElementChangeType.Dropped)
                 ? null
                 : [.. dropped.Select(d => d.Name), .. elementChanges.Select(c => c.Name)]

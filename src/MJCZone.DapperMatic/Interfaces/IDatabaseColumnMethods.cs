@@ -49,6 +49,8 @@ public interface IDatabaseColumnMethods
     /// <param name="onDelete">The action to take on delete.</param>
     /// <param name="onUpdate">The action to take on update.</param>
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
+    /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
+    /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
     /// <param name="tx">The transaction to use, or null.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, false otherwise.</returns>
@@ -76,6 +78,8 @@ public interface IDatabaseColumnMethods
         DmForeignKeyAction? onDelete = null,
         DmForeignKeyAction? onUpdate = null,
         string? referencedSchemaName = null,
+        string? generatedExpression = null,
+        bool isStored = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
@@ -237,6 +241,76 @@ public interface IDatabaseColumnMethods
     Task<bool> AlterColumnIfExistsAsync(
         IDbConnection db,
         DmColumn column,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Changes the expression of a generated column if the column exists, keeping its type and nullability.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <param name="generatedExpression">The new expression.</param>
+    /// <param name="isStored">Whether to store the values. When false, the column stays as it is: stored or not.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column exists and now has the expression, false otherwise.</returns>
+    /// <remarks>
+    /// Where the database cannot change the expression, the column is dropped and added again, with the constraints and
+    /// indexes that use it. It is then the last column of the table.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The column is an ordinary one, whose values would be lost.</exception>
+    Task<bool> AlterGeneratedColumnIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string columnName,
+        string generatedExpression,
+        bool isStored = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Gets a generated column as this database can have it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="column">The column.</param>
+    /// <param name="existing">The generated column that the database has under this name, or null.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The column itself when the database supports all of it, and for an ordinary column; otherwise, a copy.</returns>
+    /// <remarks>
+    /// PostgreSQL before version 18 stores every generated column, MariaDB does not accept <c>NOT NULL</c> for one, and SQL
+    /// Server decides its type itself.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The column also has a default or is auto-incremented.</exception>
+    Task<DmColumn> GetSupportedColumnAsync(
+        IDbConnection db,
+        DmColumn column,
+        DmColumn? existing = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Determines whether a stored generated column is calculated in the same way as a declared one.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="declared">The declared column, as <see cref="GetSupportedColumnAsync"/> returns it.</param>
+    /// <param name="stored">The column in the database, with the name that its table has there.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// <c>true</c> if it is, <c>false</c> if it is not, or null if the database does not let DapperMatic compare the
+    /// expressions.
+    /// </returns>
+    Task<bool?> IsSameGeneratedColumnAsync(
+        IDbConnection db,
+        DmColumn declared,
+        DmColumn stored,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );

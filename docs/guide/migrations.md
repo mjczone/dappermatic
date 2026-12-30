@@ -24,6 +24,7 @@ The migrator compares each model with its table and makes these changes:
 - It renames tables, columns, indexes and constraints when the model [declares the old name](#renaming-tables-and-columns).
 - It makes [safe changes to existing columns](#changing-existing-columns), such as increasing a length.
 - It [replaces an index](#changing-an-index) when you change it in the model.
+- It [updates a generated column](#changing-a-generated-column) when you change its expression in the model.
 - It drops what you [declare as dropped](#dropping-columns-constraints-indexes-and-tables).
 - It creates and updates the [row-level security policies and permissions on your models](./row-level-security#policies-on-models). On MySQL and MariaDB, filtered views take the place of policies.
 
@@ -181,6 +182,24 @@ var migrator = new DmMigrator(new DmMigrationOptions { ReplaceIndexes = false })
 - Otherwise, the migrator does not create the index. It lists it in `Blocked`, with `Unsupported` set to `true`.
 
 The migrator writes a message to the [log](#logging) for each of these indexes when it checks the table. To turn off these messages, set `LogUnsupportedIndexes` to `false`.
+
+## Changing a generated column
+
+Change the expression of a [generated column](./data-annotations#generated-columns) in your model. On the next run, the migrator changes it in the database.
+
+- **The database calculates the stored values again.** On a large table, this can take a while and block the table.
+- **On some databases, the column moves to the end of the table.** See [how each database makes the change](./extension-methods/column-methods#altergeneratedcolumnifexistsasync).
+- **If the database refuses the new expression, the old one stays.** The migrator lists the reason in `Blocked`, and the table becomes `Pending`. For example, PostgreSQL can refuse if a view uses the column.
+- **The migrator does not turn an ordinary column into a generated one, or the other way round.** It reports the difference as drift. To make this change, declare the old column as dropped and add the new one with another name.
+- **A column whose values are stored stays stored.** If you remove `isStored` from the model, nothing changes.
+
+If an instance of the previous version restarts after the change, it does not put the old expression back. Its outcome is `Superseded`.
+
+To change expressions yourself, set `UpdateGeneratedColumns` to `false`. The migrator then reports the difference as drift:
+
+```csharp
+var migrator = new DmMigrator(new DmMigrationOptions { UpdateGeneratedColumns = false });
+```
 
 ## Dropping columns, constraints, indexes and tables
 
@@ -367,8 +386,8 @@ If the migrator's user is a member of `db_owner`, you do not need to do anything
 | Database | What happens |
 |----------|--------------|
 | PostgreSQL | Views, policies and trigger definitions follow the new name. Function and procedure bodies do not, and fail when you call them. |
-| SQL Server | Views, triggers, functions and procedures keep the old name, and fail when you use them. If a computed column, a security policy, the filter of an index, or an object created `WITH SCHEMABINDING` uses the column, the database refuses the rename and the table becomes `Pending`. A policy in your models does not block the rename. |
-| MySQL, MariaDB | Views, triggers and procedures keep the old name, and fail when you use them. |
+| SQL Server | Views, triggers, functions and procedures keep the old name, and fail when you use them. If a computed column, a security policy, the filter of an index, or an object created `WITH SCHEMABINDING` uses the column, the database refuses the rename and the table becomes `Pending`. A policy in your models does not block the rename. A computed column itself cannot get another name: declare the old name as dropped, and the migrator adds the column with the new name. |
+| MySQL, MariaDB | Views, triggers and procedures keep the old name, and fail when you use them. If a generated column uses the column, MySQL refuses the rename and the table becomes `Pending`. MariaDB changes the name in the expression too. |
 | SQLite | Views and triggers follow the new name. A view column without an alias also gets the new name, so queries that read `email` from the view fail. |
 
 ### Dropping and creating a view around a run
@@ -570,9 +589,12 @@ A tenant's table can have a foreign key to a shared table. You do not need to na
 |--------|---------|-------------|
 | `ApplySafeAlterations` | `true` | Change existing columns when no data can be lost. |
 | `ApplyDrops` | `true` | Drop what you declare as dropped. |
+| `ReplaceIndexes` | `true` | Replace an index that differs from the model. |
+| `UpdateGeneratedColumns` | `true` | Change a generated column whose expression differs from the model. |
 | `ThrowOnBlocked` | `false` | Throw an exception if any table is `Pending` after the run. |
 | `AppliedBy` | `null` | A name to save with each updated table, such as the machine name. |
 | `Log` | `null` | A callback that receives a message for each step. |
+| `LogUnsupportedIndexes` | `true` | Log a message for each index that the database does not support. |
 | `LogIgnoredProviderElements` | `true` | Name the attributes and indexes for other databases in the log messages. |
 | `SchemaName` | The database's default schema | The schema that contains the ledger. |
 | `TableStateTableName` | `dm_table_state` | The name of the ledger table. |

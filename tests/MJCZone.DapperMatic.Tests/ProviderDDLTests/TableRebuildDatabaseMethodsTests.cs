@@ -230,13 +230,14 @@ public abstract class TableRebuildDatabaseMethodsTests(ITestOutputHelper output)
         var before = await GetSchemaAsync(db, "rb_t");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => db.DropColumnIfExistsAsync(null, "rb_t", "a"));
-        await Assert.ThrowsAnyAsync<DbException>(() => db.DropColumnIfExistsAsync(null, "rb_t", "b"));
 
         Assert.Equal(before, await GetSchemaAsync(db, "rb_t"));
         Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM rb_t"));
 
-        // Its own check goes with it
+        // Its own check goes with it, and so does an index, as on the other databases
         Assert.True(await db.DropColumnIfExistsAsync(null, "rb_t", "c"));
+        Assert.True(await db.DropColumnIfExistsAsync(null, "rb_t", "b"));
+        Assert.DoesNotContain(await GetSchemaAsync(db, "rb_t"), s => s.Contains("ix_b"));
     }
 
     [Fact]

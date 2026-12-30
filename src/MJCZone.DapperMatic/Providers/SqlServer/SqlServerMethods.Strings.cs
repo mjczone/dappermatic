@@ -96,6 +96,95 @@ public partial class SqlServerMethods
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} ALTER COLUMN {GetQuotedIdentifier(columnName)} {sqlType}{collate} {(isNullable ? "NULL" : "NOT NULL")}";
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// SQL Server calls it a computed column. It accepts no type for one, and NOT NULL only when its values are stored.
+    /// </remarks>
+    protected override string SqlInlineGeneratedColumn(DmColumn column, Version dbVersion)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        var nullable = column.IsNullable ? string.Empty : " NOT NULL";
+        return $"{QuoteName(column.ColumnName)} {SqlGeneratedClause(column)}{(column.IsStored ? nullable : string.Empty)}";
+    }
+
+    /// <inheritdoc/>
+    protected override string SqlGeneratedClause(DmColumn column)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        var expression = column.GetGeneratedExpression(ProviderType)!;
+        ValidateExpression(expression);
+        return $"AS ({expression}){(column.IsStored ? " PERSISTED" : string.Empty)}";
+    }
+
+    /// <summary>
+    /// Generates SQL that returns the expression of a computed column in the way that SQL Server stores it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnNames">The columns that the expression uses.</param>
+    /// <param name="expression">The expression.</param>
+    /// <returns>The SQL statements.</returns>
+    protected virtual string SqlRewriteGeneratedExpression(
+        string? schemaName,
+        string tableName,
+        IReadOnlyList<string> columnNames,
+        string expression
+    )
+    {
+        ValidateExpression(expression);
+        return $"""
+            DROP TABLE IF EXISTS #dm_column_comparison;
+            SELECT TOP (0) {string.Join(", ", columnNames.Select(QuoteStoredName).Prepend("1 AS dm_key"))}
+                INTO #dm_column_comparison
+                FROM {GetSchemaQualifiedIdentifierName(schemaName, tableName)};
+            ALTER TABLE #dm_column_comparison ADD dm_generated AS ({expression});
+            SELECT definition FROM tempdb.sys.computed_columns
+                WHERE object_id = OBJECT_ID('tempdb..#dm_column_comparison') AND name = 'dm_generated';
+            DROP TABLE #dm_column_comparison;
+            """;
+    }
+
+    /// <summary>
+    /// Generates SQL that finds what a column has that DapperMatic does not read.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The column name.</param>
+    /// <returns>The SQL query and its parameters. Each row describes one thing.</returns>
+    protected virtual (string sql, object parameters) SqlGetOtherColumnFeatures(
+        string? schemaName,
+        string tableName,
+        string columnName
+    )
+    {
+        const string sql = """
+            SELECT 'permissions on only this column'
+            FROM sys.columns c
+            WHERE c.object_id = OBJECT_ID(@table) AND c.name = @columnName AND EXISTS (
+                SELECT 1 FROM sys.database_permissions p
+                WHERE p.class = 1 AND p.major_id = c.object_id AND p.minor_id = c.column_id
+            )
+            UNION ALL
+            SELECT 'extended property ' + p.name
+            FROM sys.columns c
+                JOIN sys.extended_properties p ON p.class = 1 AND p.major_id = c.object_id AND p.minor_id = c.column_id
+            WHERE c.object_id = OBJECT_ID(@table) AND c.name = @columnName
+            UNION ALL
+            SELECT 'check constraint ' + name + ', which is disabled or not trusted'
+            FROM sys.check_constraints
+            WHERE parent_object_id = OBJECT_ID(@table) AND is_not_trusted = 1
+                AND CHARINDEX(QUOTENAME(@columnName), definition) > 0
+            UNION ALL
+            SELECT 'foreign key ' + f.name + ', which is disabled or not trusted'
+            FROM sys.foreign_keys f
+                JOIN sys.foreign_key_columns fc ON fc.constraint_object_id = f.object_id
+            WHERE f.parent_object_id = OBJECT_ID(@table) AND f.is_not_trusted = 1
+                AND COL_NAME(fc.parent_object_id, fc.parent_column_id) = @columnName
+            """;
+
+        return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), columnName });
+    }
+
     #endregion // Column Strings
 
     #region Check Constraint Strings

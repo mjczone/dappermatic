@@ -57,6 +57,11 @@ internal sealed class SqliteClause(SqliteClauseType type, int start, int end, Sq
     public bool IsAutoIncrement { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the values of a generated column are stored.
+    /// </summary>
+    public bool IsStored { get; init; }
+
+    /// <summary>
     /// Gets the table that a foreign key references.
     /// </summary>
     public string? ReferencedTableName { get; init; }

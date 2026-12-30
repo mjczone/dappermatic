@@ -206,6 +206,7 @@ public sealed partial class DmMigrator
                     Renamed = before.Renamed,
                     Dropped = [.. before.Dropped, .. again.Dropped],
                     ReplacedIndexes = before.ReplacedIndexes,
+                    UpdatedGeneratedColumns = before.UpdatedGeneratedColumns,
                     ReducedIndexes = before.ReducedIndexes,
                     IgnoredIndexes = before.IgnoredIndexes,
                     Drift = before.Drift,

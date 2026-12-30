@@ -244,6 +244,8 @@ public static class DmTableFingerprint
             .Add("on-update", column.OnUpdate?.ToString())
             .AddExpression("check", column.CheckExpression, column.CheckExpressionFunc is not null)
             .AddExpression("default", column.DefaultExpression, column.DefaultExpressionFunc is not null)
+            .AddExpressionWhenSet("generated", column.GeneratedExpression, column.GeneratedExpressionFunc is not null)
+            .AddWhenSet("stored", column.IsStored ? "1" : null)
             .Add("previous", column.PreviousNames)
             .ToString();
 
@@ -342,6 +344,9 @@ public static class DmTableFingerprint
 
             return Add(key, expression);
         }
+
+        public Line AddExpressionWhenSet(string key, string? expression, bool hasFunction) =>
+            expression is null && !hasFunction ? this : AddExpression(key, expression, hasFunction);
 
         public override string ToString() => _text.ToString();
 

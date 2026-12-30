@@ -79,6 +79,8 @@ public abstract partial class DatabaseMethodsBase
             tableConstraints.PrimaryKeyConstraint = table.PrimaryKeyConstraint;
         }
 
+        column = await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
         var columnDefinitionSql = SqlInlineColumnDefinition(table, column, tableConstraints, dbVersion);
 
         await ExecuteAsync(
@@ -182,6 +184,8 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="onDelete">The action on delete for foreign key.</param>
     /// <param name="onUpdate">The action on update for foreign key.</param>
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
+    /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
+    /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -209,6 +213,8 @@ public abstract partial class DatabaseMethodsBase
         DmForeignKeyAction? onDelete = null,
         DmForeignKeyAction? onUpdate = null,
         string? referencedSchemaName = null,
+        string? generatedExpression = null,
+        bool isStored = false,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -239,7 +245,9 @@ public abstract partial class DatabaseMethodsBase
                     onUpdate,
                     checkExpression: checkExpression,
                     defaultExpression: defaultExpression,
-                    referencedSchemaName: referencedSchemaName
+                    referencedSchemaName: referencedSchemaName,
+                    generatedExpression: generatedExpression,
+                    isStored: isStored
                 ),
                 tx,
                 cancellationToken
@@ -529,6 +537,28 @@ public abstract partial class DatabaseMethodsBase
         if (string.IsNullOrWhiteSpace(column.ColumnName))
         {
             throw new ArgumentException("Column name is required", nameof(column));
+        }
+
+        if (column.GetGeneratedExpression(ProviderType) is { } expression)
+        {
+            var exists = await AlterGeneratedColumnIfExistsAsync(
+                    db,
+                    column.SchemaName,
+                    column.TableName,
+                    column.ColumnName,
+                    expression,
+                    column.IsStored,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (!exists)
+            {
+                return false;
+            }
+
+            column = await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
         }
 
         var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);

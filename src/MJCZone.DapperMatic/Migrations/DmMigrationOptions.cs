@@ -77,6 +77,17 @@ public sealed class DmMigrationOptions
     public bool ReplaceIndexes { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the migrator changes a generated column whose expression differs from the one in
+    /// the model. If the database refuses the new expression, the old one stays.
+    /// </summary>
+    /// <remarks>
+    /// When the values are stored, the database calculates every row again, which can take a while and block a large table.
+    /// When false, the difference is reported in <see cref="Models.DmTableReconciliationResult.Drift"/>, and the old
+    /// expression stays.
+    /// </remarks>
+    public bool UpdateGeneratedColumns { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a run that leaves any table blocked throws a
     /// <see cref="DmMigrationException"/> once its work is saved. When false, blocked tables are reported in the
     /// result and tried again on the next run.

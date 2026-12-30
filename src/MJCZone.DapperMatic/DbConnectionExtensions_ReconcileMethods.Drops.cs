@@ -109,6 +109,7 @@ public static partial class DbConnectionExtensions
         DmTable table,
         DmTable actual,
         bool applyDrops,
+        bool updateGeneratedColumns,
         bool tableIsReachable,
         DmChangeRefusals refusals,
         List<DmSchemaDrift> drift,
@@ -212,6 +213,9 @@ public static partial class DbConnectionExtensions
             }
         }
 
+        // A generated column goes before the columns that it uses
+        columns = [.. columns.Where(c => c.GeneratedExpression is not null).Reverse(), .. columns.Where(c => c.GeneratedExpression is null)];
+        var dropped = new List<string>();
         foreach (var column in columns)
         {
             var name = column.ColumnName;
@@ -231,12 +235,24 @@ public static partial class DbConnectionExtensions
                 actual.Columns.Any(c => !columns.Contains(c) && SqlExpressionText.Mentions(cc.Expression, c.ColumnName))
             );
 
+            var generatedUsers = actual.Columns.FindAll(c =>
+                c != column && SqlExpressionText.Mentions(c.GeneratedExpression, name)
+            );
+            bool IsUpdated(DmColumn user) =>
+                updateGeneratedColumns
+                && table
+                    .Columns.Find(c => Same(c.ColumnName, user.ColumnName) || In(c.PreviousNames, user.ColumnName))
+                    ?.GetGeneratedExpression(Database(db).ProviderType)
+                    is { } expression
+                && !SqlExpressionText.Mentions(expression, name);
+
             var reason =
                 primaryKey is not null && Uses(primaryKey.Columns) ? "it is part of the primary key"
                 : references.FirstOrDefault(r => Uses(r.ForeignKey.ReferencedColumns)) is { } reference ? $"{reference} references it"
                 : sharedCheck is not null
                     ? $"the check constraint '{sharedCheck.ConstraintName}' uses it; declare that constraint as dropped too"
-                : refusals.ForColumnDrop(name);
+                : generatedUsers.Find(c => !IsUpdated(c)) is { } user ? $"the generated column '{user.ColumnName}' uses it"
+                : refusals.ForColumnDrop(name, [.. dropped, .. generatedUsers.Select(c => c.ColumnName)]);
 
             actual.Columns.Remove(column);
             if (reason is not null)
@@ -256,6 +272,7 @@ public static partial class DbConnectionExtensions
             drops.AddRange(usingUniques.Select(x => new DmSchemaDrop(DmSchemaElementType.UniqueConstraint, x.ConstraintName, name)));
             drops.AddRange(usingChecks.Select(x => new DmSchemaDrop(DmSchemaElementType.CheckConstraint, x.ConstraintName, name)));
             drops.Add(new DmSchemaDrop(DmSchemaElementType.Column, name));
+            dropped.Add(name);
         }
 
         return drops;

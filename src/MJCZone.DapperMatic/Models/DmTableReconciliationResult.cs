@@ -51,6 +51,12 @@ public sealed class DmTableReconciliationResult
     public IReadOnlyList<DmIndexReplacement> ReplacedIndexes { get; init; } = [];
 
     /// <summary>
+    /// Gets the generated columns that got another expression. Empty unless the reconciliation was asked to update generated
+    /// columns.
+    /// </summary>
+    public IReadOnlyList<DmGeneratedColumnUpdate> UpdatedGeneratedColumns { get; init; } = [];
+
+    /// <summary>
     /// Gets the indexes that this database has without a part that the model declares, each with a note that says which part.
     /// </summary>
     /// <remarks>
@@ -103,6 +109,7 @@ public sealed class DmTableReconciliationResult
         || Renamed.Count > 0
         || Dropped.Count > 0
         || ReplacedIndexes.Count > 0
+        || UpdatedGeneratedColumns.Count > 0
         || ProviderElementChanges.Count > 0;
 
     /// <summary>
@@ -142,6 +149,7 @@ public sealed class DmTableReconciliationResult
             Renamed = Renamed,
             Dropped = Dropped,
             ReplacedIndexes = ReplacedIndexes,
+            UpdatedGeneratedColumns = UpdatedGeneratedColumns,
             ReducedIndexes = ReducedIndexes,
             IgnoredIndexes = IgnoredIndexes,
             Blocked = Blocked,
