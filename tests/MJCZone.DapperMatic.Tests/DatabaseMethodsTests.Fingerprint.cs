@@ -5,7 +5,7 @@ namespace MJCZone.DapperMatic.Tests;
 public abstract partial class DatabaseMethodsTests
 {
     /// <summary>
-    /// The library writes normalized names back onto the models it creates tables from. A fingerprint that
+    /// Creating or reconciling a table must not change anything on its model that the fingerprint covers. One that
     /// moved when that happened would differ between a process that has created the table and one that has not,
     /// so a migrator serving several databases from one process would reconcile them on every run.
     /// </summary>

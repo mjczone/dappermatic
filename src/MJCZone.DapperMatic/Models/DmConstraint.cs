@@ -32,4 +32,10 @@ public abstract class DmConstraint
     /// The names cost nothing to keep: they are only consulted when the current name is missing.
     /// </remarks>
     public List<string> PreviousNames { get; set; } = [];
+
+    /// <summary>
+    /// Copies the constraint, so that the copy can get another schema or table name.
+    /// </summary>
+    /// <returns>The copy.</returns>
+    internal DmConstraint Copy() => (DmConstraint)MemberwiseClone();
 }

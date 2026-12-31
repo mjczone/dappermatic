@@ -226,6 +226,25 @@ public class DmTable
     }
 
     /// <summary>
+    /// Copies the model with its columns, constraints and indexes, for code that sets their schema or table name.
+    /// </summary>
+    /// <remarks><see cref="DmTableFactory"/> shares its models with the whole process. A name set on one of their parts
+    /// would also be used by a connection to another database at the same time.</remarks>
+    /// <returns>The copy.</returns>
+    internal DmTable Copy()
+    {
+        var copy = (DmTable)MemberwiseClone();
+        copy.Columns = [.. Columns.Select(c => c.Copy())];
+        copy.PrimaryKeyConstraint = (DmPrimaryKeyConstraint?)PrimaryKeyConstraint?.Copy();
+        copy.CheckConstraints = [.. CheckConstraints.Select(c => (DmCheckConstraint)c.Copy())];
+        copy.DefaultConstraints = [.. DefaultConstraints.Select(c => (DmDefaultConstraint)c.Copy())];
+        copy.UniqueConstraints = [.. UniqueConstraints.Select(c => (DmUniqueConstraint)c.Copy())];
+        copy.ForeignKeyConstraints = [.. ForeignKeyConstraints.Select(c => (DmForeignKeyConstraint)c.Copy())];
+        copy.Indexes = [.. Indexes.Select(i => i.Copy())];
+        return copy;
+    }
+
+    /// <summary>
     /// Returns a table that shares everything with this one except the indexes.
     /// </summary>
     /// <param name="indexes">The indexes of the copy.</param>

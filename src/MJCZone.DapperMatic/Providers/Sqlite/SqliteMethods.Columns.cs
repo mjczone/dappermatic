@@ -31,6 +31,8 @@ public partial class SqliteMethods
             throw new ArgumentException("Column name is required", nameof(column));
         }
 
+        // The names are set on the column below, and it can be part of a model that DmTableFactory shares
+        column = column.Copy();
         RequireSupportedNames(new DmTable(column.SchemaName, column.TableName, [column]));
 
         var (_, tableName, columnName) = NormalizeNames(column.SchemaName, column.TableName, column.ColumnName);
