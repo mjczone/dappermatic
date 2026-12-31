@@ -194,6 +194,12 @@ public class DmIndex
     internal bool UsesInCondition(string columnName) => SqlExpressionText.Mentions(Condition, columnName);
 
     /// <summary>
+    /// Copies the index, so that the copy can get another schema or table name.
+    /// </summary>
+    /// <returns>The copy.</returns>
+    internal DmIndex Copy() => (DmIndex)MemberwiseClone();
+
+    /// <summary>
     /// Returns a copy with other keys, included columns and condition.
     /// </summary>
     /// <param name="columns">The keys.</param>

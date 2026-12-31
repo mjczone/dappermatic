@@ -517,6 +517,9 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Column name is required", nameof(column));
         }
 
+        // The names are set on the parts below, and the model can be one that DmTableFactory shares
+        column = column.Copy();
+        keys = keys?.Copy();
         RequireSupportedNames(new DmTable(column.SchemaName, column.TableName, [column]));
 
         var table = await GetTableAsync(db, column.SchemaName, column.TableName, tx, cancellationToken)

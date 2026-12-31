@@ -161,7 +161,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("At least one column is required.", nameof(table));
         }
 
-        table = table.ForProvider(ProviderType);
+        // The names are set on the parts below, and the model can be one that DmTableFactory shares
+        table = table.ForProvider(ProviderType).Copy();
 
         RequireSupportedNames(table.SchemaName, table.TableName);
 
@@ -414,26 +415,20 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("At least one column is required.", nameof(columns));
         }
 
-        foreach (var column in columns)
-        {
-            column.SchemaName = schemaName;
-            column.TableName = tableName;
-        }
-
+        // Not with the constructor that takes the parts: it sets the names on them, and they can be parts of a shared model
         return await CreateTableIfNotExistsAsync(
                 db,
-                new DmTable(
-                    schemaName,
-                    tableName,
-                    columns,
-                    primaryKey,
-                    checkConstraints,
-                    defaultConstraints,
-                    uniqueConstraints,
-                    foreignKeyConstraints,
-                    indexes
-                )
+                new DmTable
                 {
+                    SchemaName = schemaName,
+                    TableName = tableName,
+                    Columns = [.. columns],
+                    PrimaryKeyConstraint = primaryKey,
+                    CheckConstraints = [.. checkConstraints ?? []],
+                    DefaultConstraints = [.. defaultConstraints ?? []],
+                    UniqueConstraints = [.. uniqueConstraints ?? []],
+                    ForeignKeyConstraints = [.. foreignKeyConstraints ?? []],
+                    Indexes = [.. indexes ?? []],
                     Comment = comment,
                 },
                 tx,

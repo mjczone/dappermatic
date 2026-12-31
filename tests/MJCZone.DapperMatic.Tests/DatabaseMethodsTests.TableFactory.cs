@@ -483,6 +483,58 @@ public abstract partial class DatabaseMethodsTests
     }
 
     /// <summary>
+    /// The names of a schema and table must not be written to the parts of a shared model. SQL Server's <c>dbo</c> once
+    /// ended up in the CREATE INDEX of a PostgreSQL connection that created the same model at the same time.
+    /// </summary>
+    [Fact]
+    protected virtual async Task Creating_a_table_or_column_leaves_the_names_in_the_cached_model_alone_Async()
+    {
+        var model = DmTableFactory.GetTable(typeof(TestTableForSharedNames));
+        var before = NamesOfParts(model);
+
+        using var db = await OpenConnectionAsync();
+        const string otherName = "test_shared_names_too";
+        await db.DropTableIfExistsAsync(null, model.TableName);
+        await db.DropTableIfExistsAsync(null, otherName);
+
+        await db.CreateTableIfNotExistsAsync(model);
+        Assert.Equal(before, NamesOfParts(model));
+        Assert.True(await db.DoesIndexExistAsync(null, model.TableName, "ix_test_shared_names_code"));
+
+        await db.DropTableIfExistsAsync(null, model.TableName);
+        await db.CreateTablesIfNotExistsAsync([model]);
+        Assert.Equal(before, NamesOfParts(model));
+
+        // The parts of a model, given to create another table. The key has the same name, so the first table goes first
+        await db.DropTableIfExistsAsync(null, model.TableName);
+        var columns = model.Columns.Where(c => !c.IsForeignKey).ToArray();
+        await db.CreateTableIfNotExistsAsync(null, otherName, columns, model.PrimaryKeyConstraint);
+        Assert.Equal(before, NamesOfParts(model));
+        await db.DropTableIfExistsAsync(null, otherName);
+
+        // A column that is missing, with its key where the database wants that in the same statement
+        await db.CreateTableIfNotExistsAsync(null, model.TableName, [new DmColumn("code", typeof(int))]);
+        await db.ReconcileTableAsync(model);
+        Assert.Equal(before, NamesOfParts(model));
+
+        await db.DropTableIfExistsAsync(null, model.TableName);
+    }
+
+    private static string NamesOfParts(DmTable table) =>
+        string.Join(
+            "\n",
+            [
+                .. table.Columns.Select(c => $"{c.ColumnName}: {c.SchemaName ?? "null"}.{c.TableName}"),
+                $"key: {table.PrimaryKeyConstraint?.SchemaName ?? "null"}.{table.PrimaryKeyConstraint?.TableName}",
+                .. table.CheckConstraints.Select(c => $"{c.ConstraintName}: {c.SchemaName ?? "null"}.{c.TableName}"),
+                .. table.DefaultConstraints.Select(c => $"{c.ConstraintName}: {c.SchemaName ?? "null"}.{c.TableName}"),
+                .. table.UniqueConstraints.Select(c => $"{c.ConstraintName}: {c.SchemaName ?? "null"}.{c.TableName}"),
+                .. table.ForeignKeyConstraints.Select(c => $"{c.ConstraintName}: {c.SchemaName ?? "null"}.{c.TableName}"),
+                .. table.Indexes.Select(i => $"{i.IndexName}: {i.SchemaName ?? "null"}.{i.TableName}"),
+            ]
+        );
+
+    /// <summary>
     /// <c>configureColumn</c> adjusts the column being created, not the model it was taken from:
     /// <see cref="DmTableFactory"/> shares that model process-wide, so a change made to it would carry into
     /// every later use of the type, on every connection and thread.
@@ -1143,6 +1195,33 @@ public class TestTableForCacheMutation
 
     [DmColumn("notes", isNullable: true)]
     public string? Notes { get; set; }
+}
+
+/// <summary>
+/// Test table with one part of each kind, to verify that their names stay as they are in the cached model.
+/// </summary>
+[DmTable(tableName: "test_shared_names")]
+[DmPrimaryKeyConstraint(["id"], "pk_test_shared_names")]
+[DmUniqueConstraint(["number"], "uc_test_shared_names_number")]
+[DmCheckConstraint("quantity > 0", "ck_test_shared_names_quantity")]
+[DmIndex(false, ["code"], "ix_test_shared_names_code")]
+public class TestTableForSharedNames
+{
+    [DmColumn("id", isAutoIncrement: true)]
+    public int Id { get; set; }
+
+    [DmColumn("code")]
+    public int Code { get; set; }
+
+    [DmColumn("number")]
+    public int Number { get; set; }
+
+    [DmColumn("quantity", defaultExpression: "1")]
+    public int Quantity { get; set; }
+
+    [DmColumn("parent_id", isNullable: true)]
+    [DmForeignKeyConstraint(referencedType: typeof(TestTableForSharedNames), referencedColumnNames: ["id"])]
+    public int? ParentId { get; set; }
 }
 
 /// <summary>
