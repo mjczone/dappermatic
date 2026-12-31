@@ -388,6 +388,12 @@ var options = new DmMigrationOptions
 };
 ```
 
+## PostgreSQL enums, domains and extensions
+
+The migrator creates and changes the [enum types, domains and extensions](./data-annotations#enums-on-postgresql) on your models. It creates missing extensions, types and enum values first, in a transaction of their own, because PostgreSQL cannot use a new enum value before it is committed. If the run then fails, they stay. The next run uses them.
+
+If you share the connections of an `NpgsqlDataSource`, open a new connection after the run. An open connection does not know types that another connection created.
+
 ## Views, triggers, functions and procedures
 
 DapperMatic does not know which views, triggers, functions and procedures use your tables. They can affect a migration in two ways: the database refuses the change, or the change succeeds and the object stops working.

@@ -289,7 +289,7 @@ await target.CreateTableIfNotExistsAsync(table);
 
 | Database | Provider elements |
 |----------|-------------------|
-| PostgreSQL | Row-level security, policies, exclusion constraints, and grants to roles other than the owner |
+| PostgreSQL | The enum types, domains and extensions that the table uses, row-level security, policies, exclusion constraints, and grants to roles other than the owner |
 | SQL Server | The security policy, permissions, and a nonclustered primary key |
 | MySQL and MariaDB | Filtered views, and permissions on the table and on these views |
 

@@ -42,7 +42,12 @@ public partial class PostgreSqlMethods
                             case when columns.attnotnull then 0 else 1 end AS is_nullable,
                             case when (columns.attidentity = '') then 0 else 1 end as is_identity,
                             types.typname as data_type,
-                        	format_type(columns.atttypid, columns.atttypmod) as data_type_ext,
+                        	case
+                                when coalesce(elements.typtype, types.typtype) in ('e', 'd')
+                                    then case when coalesce(elements.typnamespace, types.typnamespace) = tables.relnamespace then '' else quote_ident(type_schemas.nspname) || '.' end
+                                        || quote_ident(coalesce(elements.typname, types.typname)) || case when elements.oid is null then '' else '[]' end
+                                else format_type(columns.atttypid, columns.atttypmod)
+                            end as data_type_ext,
                             columns.attidentity = '' and pg_get_serial_sequence(quote_ident(schemas.nspname) || '.' || quote_ident(tables.relname), columns.attname) is not null as is_serial,
                             case
                                 when types.typtype = 'e' then 'text'
@@ -62,6 +67,7 @@ public partial class PostgreSqlMethods
                         FROM pg_catalog.pg_attribute AS columns
                             join pg_catalog.pg_type as types on columns.atttypid = types.oid
                             left outer join pg_catalog.pg_type as elements on types.typcategory = 'A' and types.typelem = elements.oid
+                            join pg_catalog.pg_namespace as type_schemas on type_schemas.oid = coalesce(elements.typnamespace, types.typnamespace)
                             JOIN pg_catalog.pg_class AS tables ON columns.attrelid = tables.oid and tables.relkind IN ('r', 'p') and tables.relpersistence = 'p'
                             JOIN pg_catalog.pg_namespace AS schemas ON tables.relnamespace = schemas.oid
                             left outer join pg_catalog.pg_sequence as sequences on sequences.seqrelid = pg_get_serial_sequence(quote_ident(schemas.nspname) || '.' || quote_ident(tables.relname), columns.attname)::regclass

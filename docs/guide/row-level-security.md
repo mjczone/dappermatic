@@ -674,6 +674,7 @@ await connection.ExecuteAsync(
 - **On a partitioned table, the policies apply only to queries on the parent table.** A query on a partition uses the policies of that partition. Do not give the application role permissions on the partitions.
 - **`TRUNCATE` ignores policies.** Do not give this permission to the application role.
 - **Foreign keys and unique constraints check every row.** A row can therefore reference another organization's row. To prevent this, include the organization in the key: `FOREIGN KEY (organization_id, project_id) REFERENCES projects (organization_id, id)`.
+- **Do not count on an index on an enum or `citext` column.** PostgreSQL does not use it for a user that a policy applies to. An index on a number or `text` column works.
 - **Add an index on the column that the policy compares**, which is usually `organization_id`. Every query now filters on it.
 
 ## SQL Server

@@ -144,10 +144,12 @@ public sealed class DmTableReconciliationResult
     /// </summary>
     /// <param name="elements">The changes that were made.</param>
     /// <param name="releasedByOthers">The elements of this table that were dropped to change a column of another table.</param>
+    /// <param name="prepared">The changes that were made before the run.</param>
     /// <returns>The combined result.</returns>
     internal DmTableReconciliationResult With(
         DmProviderElementPlan elements,
-        IEnumerable<DmProviderElementChange>? releasedByOthers = null
+        IEnumerable<DmProviderElementChange>? releasedByOthers = null,
+        IEnumerable<DmProviderElementChange>? prepared = null
     )
     {
         List<DmProviderElementChange> released = [.. ReleasedProviderElements, .. releasedByOthers ?? []];
@@ -166,13 +168,15 @@ public sealed class DmTableReconciliationResult
             UpdatedComments = UpdatedComments,
             ReducedIndexes = ReducedIndexes,
             IgnoredIndexes = IgnoredIndexes,
-            Blocked = Blocked,
+            Blocked = [.. Blocked, .. elements.Blocked],
             Drift = [.. Drift, .. elements.Drift],
             IgnoredProviderElements = elements.Ignored,
 
             // An element that was dropped for a column change and created again is not a new one
             ProviderElementChanges =
             [
+                .. prepared ?? [],
+                .. ProviderElementChanges,
                 .. released.Where(r => !elements.Changes.Any(c => IsSameElement(r, c))),
                 .. elements.Changes.Select(c =>
                     c.ChangeType == DmProviderElementChangeType.Created

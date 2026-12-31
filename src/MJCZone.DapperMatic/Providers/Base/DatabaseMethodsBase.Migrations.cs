@@ -202,10 +202,27 @@ public abstract partial class DatabaseMethodsBase
     ) => Task.CompletedTask;
 
     /// <inheritdoc/>
+    public virtual Task<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>> PrepareProviderElementsAsync(
+        IDbConnection db,
+        IReadOnlyList<DmTable> tables,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>>([]);
+
+    /// <inheritdoc/>
+    public virtual Task<DmProviderElementPlan> ApplyElementsBeforeTableAsync(
+        IDbConnection db,
+        DmTable table,
+        bool applyChanges,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(new DmProviderElementPlan());
+
+    /// <inheritdoc/>
     public virtual Task<DmProviderElementPlan> ApplyProviderElementsAsync(
         IDbConnection db,
         DmTable table,
         bool applyChanges,
+        bool applySharedChanges,
         bool applyDrops,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default

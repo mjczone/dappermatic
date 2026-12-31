@@ -325,6 +325,7 @@ public static class DmTableFactory
 
         DmPrimaryKeyConstraint? primaryKey = null;
         var columns = new List<DmColumn>();
+        var typeElements = new Dictionary<(Type, DbProviderType), DmProviderElement>();
         var checkConstraints = new List<DmCheckConstraint>();
         var defaultConstraints = new List<DmDefaultConstraint>();
         var uniqueConstraints = new List<DmUniqueConstraint>();
@@ -377,6 +378,21 @@ public static class DmTableFactory
             // Format of provider data types: {mysql:varchar(255),sqlserver:nvarchar(255)}
             // Parse using helper that properly handles parameterized types like decimal(10,2)
             var providerDataTypes = TypeMappingHelpers.ParseProviderDataTypes(columnAttribute?.ProviderDataType);
+
+            // An enum can have a type of its own on one database. A type that the property states comes first.
+            foreach (
+                var typeAttribute in property.PropertyType.OrUnderlyingTypeIfNullable().GetCustomAttributes<DmProviderTypeAttribute>()
+            )
+            {
+                if (
+                    !providerDataTypes.ContainsKey(DbProviderType.Other)
+                    && providerDataTypes.TryAdd(typeAttribute.ProviderType, typeAttribute.ColumnType)
+                )
+                {
+                    var enumType = property.PropertyType.OrUnderlyingTypeIfNullable();
+                    typeElements.TryAdd((enumType, typeAttribute.ProviderType), typeAttribute.CreateElement(enumType));
+                }
+            }
 
             // If there is no DmColumnAttribute, the property is nullable by default, IF it's a reference type or a nullable type.
             var isNullable = columnAttribute == null ? property.PropertyType.IsNullable() : columnAttribute.IsNullable;
@@ -918,7 +934,7 @@ public static class DmTableFactory
         table.DroppedColumns = [.. type.GetCustomAttributes<DmDroppedColumnsAttribute>().SelectMany(a => a.ColumnNames)];
         table.DroppedConstraints = [.. type.GetCustomAttributes<DmDroppedConstraintsAttribute>().SelectMany(a => a.ConstraintNames)];
         table.DroppedIndexes = [.. type.GetCustomAttributes<DmDroppedIndexesAttribute>().SelectMany(a => a.IndexNames)];
-        table.ProviderElements = [.. type.GetCustomAttributes<DmProviderElementAttribute>().SelectMany(a => a.CreateElements(tableName))];
+        table.ProviderElements = [.. type.GetCustomAttributes<DmProviderElementAttribute>().SelectMany(a => a.CreateElements(tableName)), .. typeElements.Values];
         return table;
     }
 }

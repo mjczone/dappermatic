@@ -37,9 +37,12 @@ public partial class PostgreSqlMethods
         (schemaName, tableName, columnName) = NormalizeNames(schemaName, tableName, columnName);
         var schemaQualifiedTableName = GetSchemaQualifiedIdentifierName(schemaName, tableName);
 
+        // A type of the table's own schema is written without it, and that schema may not be in the search path
+        var ownType = await FindTypeOfSchemaAsync(db, schemaName, sqlType, tx, cancellationToken).ConfigureAwait(false);
+
         // The collation is reported only when it differs from the type's default, which is the only case where
         // it has to be restated: ALTER COLUMN ... TYPE without COLLATE gives the column the new type's default.
-        var current = await QueryAsync<(string data_type, bool not_null, string? collation)>(
+        var current = await QueryAsync<(string data_type, bool not_null, string? collation, bool is_own_type)>(
                 db,
                 """
                 SELECT
@@ -47,7 +50,8 @@ public partial class PostgreSqlMethods
                     a.attnotnull AS not_null,
                     CASE WHEN a.attcollation <> 0 AND a.attcollation <> t.typcollation
                          THEN quote_ident(n.nspname) || '.' || quote_ident(c.collname)
-                    END AS collation
+                    END AS collation,
+                    coalesce(a.atttypid = to_regtype(@ownType), false) AS is_own_type
                 FROM pg_attribute a
                 JOIN pg_type t ON t.oid = a.atttypid
                 LEFT JOIN pg_collation c ON c.oid = a.attcollation
@@ -57,7 +61,7 @@ public partial class PostgreSqlMethods
                   AND a.attnum > 0
                   AND NOT a.attisdropped
                 """,
-                new { table = schemaQualifiedTableName, column = columnName },
+                new { table = schemaQualifiedTableName, column = columnName, ownType },
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -68,7 +72,7 @@ public partial class PostgreSqlMethods
             return false;
         }
 
-        var changesType = !IsSameSqlType(current[0].data_type, sqlType);
+        var changesType = ownType is null ? !IsSameSqlType(current[0].data_type, sqlType) : !current[0].is_own_type;
         var changesNullability = current[0].not_null == isNullable;
         string? collation = null;
 
@@ -76,8 +80,11 @@ public partial class PostgreSqlMethods
         {
             var baseType = sqlType.DiscardLengthPrecisionAndScaleFromSqlTypeName();
             var isCharacterType =
-                baseType.Contains("char", StringComparison.OrdinalIgnoreCase)
-                || baseType.Contains("text", StringComparison.OrdinalIgnoreCase);
+                ownType is null
+                && (
+                    baseType.Contains("char", StringComparison.OrdinalIgnoreCase)
+                    || baseType.Contains("text", StringComparison.OrdinalIgnoreCase)
+                );
 
             collation = isCharacterType && !string.IsNullOrWhiteSpace(current[0].collation) ? current[0].collation : null;
         }
@@ -90,7 +97,7 @@ public partial class PostgreSqlMethods
                         schemaName,
                         tableName,
                         columnName,
-                        changesType ? sqlType : null,
+                        changesType ? ownType ?? sqlType : null,
                         collation,
                         changesNullability ? isNullable : null
                     ),

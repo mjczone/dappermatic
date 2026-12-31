@@ -205,6 +205,32 @@ public abstract partial class DatabaseMethodsTests
         Assert.Equal(("t4", "again"), (await CmGetAsync(db), await CmGetAsync(db, "note")));
         await db.DropTableIfExistsAsync(null, "cm_state");
         await db.DropTableIfExistsAsync(null, "cm_items");
+
+        // Also on a table with a foreign key, which the migrator creates in two steps
+        var child = new DmTable(
+            null,
+            "cm_children",
+            [new DmColumn("id", typeof(int), isPrimaryKey: true), new DmColumn("item_id", typeof(int))],
+            foreignKeyConstraints:
+            [
+                new DmForeignKeyConstraint(
+                    null,
+                    "cm_children",
+                    "fk_cm_children_item",
+                    [new DmOrderedColumn("item_id")],
+                    "cm_items",
+                    [new DmOrderedColumn("id")]
+                ),
+            ]
+        )
+        {
+            Comment = "child",
+        };
+        await new DmMigrator(options).AddTable(child).AddTable(Model("parent", null, null)).MigrateAsync(db);
+        Assert.Equal("child", (await db.GetTableAsync(null, "cm_children"))!.Comment);
+        await db.DropTableIfExistsAsync(null, "cm_children");
+        await db.DropTableIfExistsAsync(null, "cm_state");
+        await db.DropTableIfExistsAsync(null, "cm_items");
     }
 
     [Theory]

@@ -48,6 +48,7 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentNullException.ThrowIfNull(tables);
+        await ReadTypesAsync(db, schemaName, tables, tx, cancellationToken).ConfigureAwait(false);
         var (sql, parameters) = SqlGetTablesWithElements(schemaName);
         var rows = await QueryAsync<(
             string table_name,
@@ -98,6 +99,7 @@ public partial class PostgreSqlMethods
         IDbConnection db,
         DmTable table,
         bool applyChanges,
+        bool applySharedChanges,
         bool applyDrops,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
@@ -106,6 +108,10 @@ public partial class PostgreSqlMethods
         ArgumentNullException.ThrowIfNull(table);
         async Task<DmProviderElementPlan> ApplyAsync(IDbTransaction? transaction)
         {
+            var types = HasTypes(table)
+                ? await ApplyTypesAsync(db, table, isAdditive: false, applySharedChanges, transaction, cancellationToken)
+                    .ConfigureAwait(false)
+                : null;
             var (plan, statements) = await PlanElementsAsync(
                     db,
                     table,
@@ -113,7 +119,8 @@ public partial class PostgreSqlMethods
                     applyChanges,
                     applyDrops,
                     transaction,
-                    cancellationToken
+                    cancellationToken,
+                    types
                 )
                 .ConfigureAwait(false);
             foreach (var sql in statements)
@@ -213,7 +220,8 @@ public partial class PostgreSqlMethods
         bool applyChanges,
         bool applyDrops,
         IDbTransaction? tx,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        TypePlan? types = null
     )
     {
         var schema = table.SchemaName;
@@ -233,6 +241,15 @@ public partial class PostgreSqlMethods
         var changes = new List<DmProviderElementChange>();
         var statements = new List<string>();
         var drift = new List<DmSchemaDrift>();
+        if (HasTypes(table))
+        {
+            types ??= await PlanTypesAsync(db, table, isAdditive: false, applyChanges, tx, cancellationToken)
+                .ConfigureAwait(false);
+            changes.AddRange(types.Changes);
+            drift.AddRange(types.Drift);
+            await ReportColumnTypesAsync(db, table, existingTableName, drift, tx, cancellationToken).ConfigureAwait(false);
+        }
+
         var stored = await GetPoliciesAsync(db, schema, existingTableName, null, tx, cancellationToken)
             .ConfigureAwait(false);
 
@@ -429,6 +446,7 @@ public partial class PostgreSqlMethods
         {
             Changes = changes,
             Drift = drift,
+            Blocked = types?.Blocked ?? [],
             Ignored = [.. table.ProviderElements.Except(own)],
         };
         return (plan, statements);
@@ -714,6 +732,9 @@ public partial class PostgreSqlMethods
                         and not DmPostgreSqlGrant
                         and not DmPostgreSqlExclusionConstraint
                         and not DmPostgreSqlDroppedExclusionConstraint
+                        and not DmPostgreSqlEnum
+                        and not DmPostgreSqlDomain
+                        and not DmPostgreSqlExtension
             ) is
             { } unknown
         )

@@ -1,3 +1,4 @@
+using Dapper;
 using MJCZone.DapperMatic.DataAnnotations;
 using MJCZone.DapperMatic.Migrations;
 using MJCZone.DapperMatic.Models;
@@ -34,7 +35,7 @@ public abstract partial class DatabaseMethodsTests
         }
 
         var elements = DmTableFactory.GetTable(typeof(ElementsModel)).ProviderElements;
-        Assert.Equal(8, elements.Count);
+        Assert.Equal(11, elements.Count);
         var others = elements.Where(e => e.ProviderType != provider).ToList();
         var table = new DmTable(null, "mg_elements", [new DmColumn(null, "mg_elements", "id", typeof(int), isPrimaryKey: true)])
         {
@@ -78,9 +79,46 @@ public abstract partial class DatabaseMethodsTests
     [DmSqlServerGrant("app", DmSqlServerTablePrivileges.Select)]
     [DmMySqlFilteredView("mg_elements_view", Where = "id > 0")]
     [DmMySqlGrant("app", DmMySqlTablePrivileges.Select, On = "mg_elements_view")]
+    [DmPostgreSqlDomain("mg_code", "text")]
+    [DmPostgreSqlExtension("citext")]
     public class ElementsModel
     {
         [DmColumn("id", isPrimaryKey: true)]
         public int Id { get; set; }
+
+        [DmColumn("kind", isNullable: true)]
+        public ElementsKind Kind { get; set; }
+    }
+
+    [DmPostgreSqlEnum("mg_kind")]
+    public enum ElementsKind
+    {
+        One,
+        Two,
+    }
+
+    /// <summary>
+    /// Only PostgreSQL stores such an enum as text. The others keep the number.
+    /// </summary>
+    [Fact]
+    protected virtual async Task An_enum_type_for_one_database_is_a_number_on_the_others_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        var column = DmTableFactory.GetTable(typeof(ElementsModel)).Columns.Single(c => c.ColumnName == "kind");
+        var isPostgreSql = db.GetDbProviderType() == DbProviderType.PostgreSql;
+        var table = new DmTable(null, "mg_kinds", [column.Copy()])
+        {
+            ProviderElements = [DmPostgreSqlEnum.FromType<ElementsKind>()],
+        };
+        await db.DropTableIfExistsAsync(null, "mg_kinds");
+        await db.CreateTableIfNotExistsAsync(table);
+        await db.ExecuteAsync("INSERT INTO mg_kinds (kind) VALUES (@kind)", new { kind = ElementsKind.Two });
+        Assert.Equal(isPostgreSql ? "Two" : "1", (await db.ExecuteScalarAsync<object>("SELECT kind FROM mg_kinds"))!.ToString());
+        Assert.Equal(ElementsKind.Two, (await db.QuerySingleAsync<ElementsModel>("SELECT 1 AS id, kind FROM mg_kinds")).Kind);
+        await db.DropTableIfExistsAsync(null, "mg_kinds");
+        if (isPostgreSql)
+        {
+            await db.PostgreSql().DropEnumIfExistsAsync(null, "mg_kind");
+        }
     }
 }

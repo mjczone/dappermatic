@@ -789,6 +789,29 @@ public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
         return db;
     }
 
+    [Fact]
+    public async Task A_run_with_policies_waits_no_longer_than_the_lock_timeout_Async()
+    {
+        using var db = await OpenPolicyDatabaseAsync();
+        using var other = OpenAnotherConnectionForPolicies();
+        var table = Guide("projects", new DmSqlServerPolicy("projects_policy", Org, Org));
+        var waited = TimeSpan.Zero;
+
+        // The first run has not committed the ledger that it created
+        var migrator = PolicyMigrator(table)
+            .AfterChanges(async _ =>
+            {
+                var second = new DmMigrator(
+                    new DmMigrationOptions { SchemaName = "rls", LockTimeout = TimeSpan.FromSeconds(1) }
+                ).AddTable(table);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                await Assert.ThrowsAsync<TimeoutException>(() => second.MigrateAsync(other));
+                waited = watch.Elapsed;
+            });
+        Assert.True((await migrator.MigrateAsync(db)).IsComplete);
+        Assert.InRange(waited, TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(15));
+    }
+
     private IDbConnection OpenAnotherConnectionForPolicies()
     {
         var db = OpenConnectionAsync().GetAwaiter().GetResult();

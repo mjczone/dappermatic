@@ -474,8 +474,13 @@ public static partial class DbConnectionExtensions
         var ownsElements = table.ProviderElements.Any(e => e.ProviderType == methods.ProviderType);
         if (ownsElements && !providerElementsFollow && !inTransaction)
         {
+            // A caller's transaction cannot use what has to be committed first
+            var prepared = tx is null && (elements & (DmReconcileElements.Columns | DmReconcileElements.ProviderElements)) != 0
+                ? await methods.PrepareProviderElementsAsync(db, [table], cancellationToken).ConfigureAwait(false)
+                : [];
+
             // So that no other connection finds the table without its policies, and a failure does not leave it without them
-            return await methods
+            var reconciled = await methods
                 .InTransactionAsync(
                     db,
                     tx,
@@ -497,10 +502,30 @@ public static partial class DbConnectionExtensions
                     cancellationToken: cancellationToken
                 )
                 .ConfigureAwait(false);
+            return prepared.Count == 0
+                ? reconciled
+                : reconciled.With(
+                    new DmProviderElementPlan { Ignored = reconciled.IgnoredProviderElements },
+                    prepared: prepared.Select(p => p.Change)
+                );
         }
 
         var appliesElements =
             !providerElementsFollow && elements.HasFlag(DmReconcileElements.ProviderElements);
+
+        // Columns cannot be created without their types, so those do not wait for the other elements
+        var before =
+            ownsElements && (appliesElements || elements.HasFlag(DmReconcileElements.Columns))
+                ? await methods
+                    .ApplyElementsBeforeTableAsync(
+                        db,
+                        table,
+                        providerElementsFollow || (appliesElements && applySafeAlterations),
+                        tx,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+                : new DmProviderElementPlan();
 
         // A policy keeps the database from dropping a column it uses, or changing its type. Those of the models step aside,
         // and are created again below, or by the migrator.
@@ -528,6 +553,20 @@ public static partial class DbConnectionExtensions
 
         if (plan.TableMissing)
         {
+            // The filter does not apply to a table that is missing, so its columns need their types after all
+            if (ownsElements && !appliesElements && !elements.HasFlag(DmReconcileElements.Columns))
+            {
+                before = await methods
+                    .ApplyElementsBeforeTableAsync(
+                        db,
+                        table,
+                        providerElementsFollow || applySafeAlterations,
+                        tx,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+
             // CREATE TABLE fails outright when the table's schema does not exist yet.
             if (!string.IsNullOrWhiteSpace(table.SchemaName) && db.SupportsSchemas())
             {
@@ -553,12 +592,21 @@ public static partial class DbConnectionExtensions
                 Blocked = plan.Blocked,
                 ReducedIndexes = plan.ReducedIndexes,
                 IgnoredIndexes = plan.IgnoredIndexes,
+                ProviderElementChanges = before.Changes,
             };
             return providerElementsFollow || table.ProviderElements.Count == 0
                 ? creation
                 : creation.With(
                     await methods
-                        .ApplyProviderElementsAsync(db, table, applyChanges: true, applyDrops, tx, cancellationToken)
+                        .ApplyProviderElementsAsync(
+                            db,
+                            table,
+                            applyChanges: true,
+                            applySharedChanges: applySafeAlterations,
+                            applyDrops,
+                            tx,
+                            cancellationToken
+                        )
                         .ConfigureAwait(false)
                 );
         }
@@ -1020,6 +1068,7 @@ public static partial class DbConnectionExtensions
             Drift = drift,
             Blocked = blocked,
             IgnoredProviderElements = plan.IgnoredProviderElements,
+            ProviderElementChanges = before.Changes,
             ReleasedProviderElements = [.. released.Where(r => ReferenceEquals(r.Table, table)).Select(r => r.Change)],
             ReleasedElsewhere = [.. released.Where(r => !ReferenceEquals(r.Table, table))],
         };
@@ -1027,7 +1076,15 @@ public static partial class DbConnectionExtensions
         return appliesElements && !blocked.Any(b => b.ElementType == DmSchemaElementType.Table)
             ? result.With(
                 await methods
-                    .ApplyProviderElementsAsync(db, table, applySafeAlterations, applyDrops, tx, cancellationToken)
+                    .ApplyProviderElementsAsync(
+                        db,
+                        table,
+                        applySafeAlterations,
+                        applySafeAlterations,
+                        applyDrops,
+                        tx,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false)
             )
             : result;

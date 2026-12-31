@@ -247,6 +247,8 @@ var orders = await connection.QueryAsync<Order>(
 );
 ```
 
+On PostgreSQL, you can store an enum as an [enum type](./data-annotations#enums-on-postgresql) instead.
+
 ### Property Name Fallback
 
 If no mapping attribute is found, DapperMatic falls back to case-insensitive property name matching:

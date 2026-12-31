@@ -1,6 +1,6 @@
 # PostgreSQL Methods
 
-`db.PostgreSql()` has the methods for features that only PostgreSQL has: policies, exclusion constraints, grants, roles, session value functions and security-invoker views. On any other database it throws `NotSupportedException`.
+`db.PostgreSql()` has the methods for features that only PostgreSQL has: policies, exclusion constraints, enums, domains, extensions, grants, roles, session value functions and security-invoker views. On any other database it throws `NotSupportedException`.
 
 ```csharp
 var pg = db.PostgreSql();
@@ -72,6 +72,32 @@ await pg.CreateExclusionConstraintIfNotExistsAsync<Booking>(
 ```
 
 PostgreSQL refuses to create the constraint when existing rows break it. You can also [declare the constraint on your model](../data-annotations#exclusion-constraints-on-postgresql).
+
+## Enums, domains and extensions
+
+| Method | What it does |
+|--------|--------------|
+| `DoesEnumExistAsync`, `DoesDomainExistAsync`, `DoesExtensionExistAsync` | Checks whether it exists. |
+| `GetEnumAsync`, `GetDomainAsync`, `GetExtensionAsync` | Gets one, or `null`. |
+| `GetEnumsAsync`, `GetDomainsAsync`, `GetExtensionsAsync` | Gets those of a schema, or all installed extensions. The name filter accepts `*`. |
+| `GetEnumNamesAsync`, `GetDomainNamesAsync`, `GetExtensionNamesAsync` | Gets their names. |
+| `CreateEnumIfNotExistsAsync`, `CreateDomainIfNotExistsAsync`, `CreateExtensionIfNotExistsAsync` | Creates it. |
+| `AlterEnumIfExistsAsync` | Adds and renames values, and creates or drops the casts. |
+| `AlterDomainIfExistsAsync` | Changes the check, the default and `NOT NULL`. |
+| `AlterExtensionIfExistsAsync` | Moves the extension to another schema, or updates it to another version. |
+| `RenameEnumIfExistsAsync`, `RenameDomainIfExistsAsync` | Renames it. PostgreSQL cannot rename an extension. |
+| `DropEnumIfExistsAsync`, `DropDomainIfExistsAsync`, `DropExtensionIfExistsAsync` | Drops it. PostgreSQL refuses while something uses it. |
+
+```csharp
+await pg.CreateEnumIfNotExistsAsync<OrderStatus>();
+await pg.CreateEnumIfNotExistsAsync("app", "priority", ["Low", "High"]);
+await pg.CreateDomainIfNotExistsAsync("app", "email", "text", "VALUE LIKE '%@%'");
+await pg.CreateExtensionIfNotExistsAsync("citext");
+```
+
+The first line needs [`[DmPostgreSqlEnum]`](../data-annotations#enums-on-postgresql) on the .NET enum.
+
+`AlterEnumIfExistsAsync` and `AlterDomainIfExistsAsync` throw when PostgreSQL cannot make the change, such as removing a value. You cannot use a new value of an enum until the transaction that added it is committed.
 
 ## Grants
 

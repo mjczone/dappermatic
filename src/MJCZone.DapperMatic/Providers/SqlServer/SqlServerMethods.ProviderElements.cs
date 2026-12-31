@@ -72,6 +72,7 @@ public partial class SqlServerMethods
         IDbConnection db,
         DmTable table,
         bool applyChanges,
+        bool applySharedChanges,
         bool applyDrops,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default

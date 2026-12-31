@@ -15,6 +15,7 @@ public partial class PostgreSqlMethods
     )
     {
         column = await base.GetSupportedColumnAsync(db, column, existing, tx, cancellationToken).ConfigureAwait(false);
+        column = await WithTypeOfSchemaAsync(db, column, tx, cancellationToken).ConfigureAwait(false);
         if (
             column.GetGeneratedExpression(ProviderType) is null
             || column.IsStored

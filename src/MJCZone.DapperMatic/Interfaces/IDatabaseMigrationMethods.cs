@@ -248,11 +248,43 @@ public interface IDatabaseMigrationMethods
     );
 
     /// <summary>
+    /// Creates what has to be committed before a migration can use it, such as a new value of a PostgreSQL enum. It uses a
+    /// transaction of its own, and only adds things, so it does no harm when the migration then fails.
+    /// </summary>
+    /// <param name="db">The database connection, without a transaction.</param>
+    /// <param name="tables">The models of the tables that the migration will change.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>What was created, each with the model that declares it.</returns>
+    Task<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>> PrepareProviderElementsAsync(
+        IDbConnection db,
+        IReadOnlyList<DmTable> tables,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Creates and changes the provider elements that have to be there before the table is, such as the types of its columns.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="table">The model.</param>
+    /// <param name="applyChanges">Whether to change those that differ. Missing ones are always created.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The changes. <see cref="ApplyProviderElementsAsync"/> reports the differences that remain.</returns>
+    Task<DmProviderElementPlan> ApplyElementsBeforeTableAsync(
+        IDbConnection db,
+        DmTable table,
+        bool applyChanges,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Brings what the model has for this database only in line with the model. The table exists.
     /// </summary>
     /// <param name="db">The database connection.</param>
     /// <param name="table">The model.</param>
     /// <param name="applyChanges">Whether to change existing elements that differ. Otherwise they are drift.</param>
+    /// <param name="applySharedChanges">The same for elements that other tables can use too, such as the type of a column.</param>
     /// <param name="applyDrops">Whether to make the drops the model declares. Otherwise they are drift.</param>
     /// <param name="tx">The database transaction. Without one, the changes get a transaction of their own.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -264,6 +296,7 @@ public interface IDatabaseMigrationMethods
         IDbConnection db,
         DmTable table,
         bool applyChanges,
+        bool applySharedChanges,
         bool applyDrops,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default

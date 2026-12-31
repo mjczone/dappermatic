@@ -17,7 +17,7 @@ public enum DmReconcileElements
     None = 0,
 
     /// <summary>
-    /// Missing columns.
+    /// Missing columns, and the types that they need, such as PostgreSQL enums.
     /// </summary>
     Columns = 1 << 0,
 

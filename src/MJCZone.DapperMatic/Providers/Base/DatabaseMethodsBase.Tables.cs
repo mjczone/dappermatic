@@ -92,12 +92,30 @@ public abstract partial class DatabaseMethodsBase
                 tx,
                 async own =>
                 {
+                    if (
+                        await DoesTableExistAsync(db, table.SchemaName, table.TableName, own, cancellationToken)
+                            .ConfigureAwait(false)
+                    )
+                    {
+                        return false;
+                    }
+
+                    await ApplyElementsBeforeTableAsync(db, table, applyChanges: false, own, cancellationToken)
+                        .ConfigureAwait(false);
                     if (!await CreateTableIfNotExistsAsync(db, table, null, own, cancellationToken).ConfigureAwait(false))
                     {
                         return false;
                     }
 
-                    await ApplyProviderElementsAsync(db, table, applyChanges: true, applyDrops: false, own, cancellationToken)
+                    await ApplyProviderElementsAsync(
+                            db,
+                            table,
+                            applyChanges: true,
+                            applySharedChanges: false,
+                            applyDrops: false,
+                            own,
+                            cancellationToken
+                        )
                         .ConfigureAwait(false);
                     return true;
                 },
@@ -688,6 +706,16 @@ public abstract partial class DatabaseMethodsBase
 
         foreach (var table in tables)
         {
+            if (
+                HasOwnElements(table)
+                && !await DoesTableExistAsync(db, table.SchemaName, table.TableName, tx, cancellationToken)
+                    .ConfigureAwait(false)
+            )
+            {
+                await ApplyElementsBeforeTableAsync(db, table, applyChanges: false, tx, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             // CreateTableIfNotExistsAsync returns false if table already exists - that's OK, continue to next table
             var created = await CreateTableIfNotExistsAsync(db, table, afterAllTablesConstraints, tx, cancellationToken)
                 .ConfigureAwait(false);
@@ -712,7 +740,15 @@ public abstract partial class DatabaseMethodsBase
         // A policy can query any of the tables
         foreach (var table in createdWithElements)
         {
-            await ApplyProviderElementsAsync(db, table, applyChanges: true, applyDrops: false, tx, cancellationToken)
+            await ApplyProviderElementsAsync(
+                    db,
+                    table,
+                    applyChanges: true,
+                    applySharedChanges: false,
+                    applyDrops: false,
+                    tx,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
         }
     }

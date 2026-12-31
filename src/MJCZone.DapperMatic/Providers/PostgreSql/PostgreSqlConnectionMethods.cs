@@ -1776,4 +1776,415 @@ public sealed class PostgreSqlConnectionMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => _methods.RemoveRoleMemberIfExistsAsync(_db, roleName, memberName, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether an enum type exists.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="enumName">The name of the enum type.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the enum type exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesEnumExistAsync(
+        string? schemaName,
+        string enumName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DoesEnumExistAsync(_db, schemaName, enumName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the names of the enum types.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="enumNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names, as they are stored.</returns>
+    public Task<List<string>> GetEnumNamesAsync(
+        string? schemaName,
+        string? enumNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetEnumNamesAsync(_db, schemaName, enumNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the enum types.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="enumNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The enum types.</returns>
+    public Task<List<DmPostgreSqlEnum>> GetEnumsAsync(
+        string? schemaName,
+        string? enumNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetEnumsAsync(_db, schemaName, enumNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets an enum type.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="enumName">The name of the enum type.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The enum type, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlEnum?> GetEnumAsync(
+        string? schemaName,
+        string enumName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetEnumAsync(_db, schemaName, enumName, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates an enum type, with the casts that Dapper needs to write its values.
+    /// </summary>
+    /// <param name="enumeration">The enum type.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the enum type was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateEnumIfNotExistsAsync(
+        DmPostgreSqlEnum enumeration,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateEnumIfNotExistsAsync(_db, enumeration, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates an enum type, with the casts that Dapper needs to write its values.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="enumName">The name of the enum type.</param>
+    /// <param name="labels">The values, in the order in which PostgreSQL sorts them.</param>
+    /// <param name="hasCasts">Whether to create the casts that Dapper needs to write the values.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the enum type was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateEnumIfNotExistsAsync(
+        string? schemaName,
+        string enumName,
+        IEnumerable<string> labels,
+        bool hasCasts = true,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateEnumIfNotExistsAsync(_db, schemaName, enumName, labels, hasCasts, tx, cancellationToken);
+
+    /// <summary>
+    /// Changes an enum type to match the one you give: adds and renames values, and creates the casts. PostgreSQL cannot remove a value, so that throws. A new value cannot be used in the same transaction.
+    /// </summary>
+    /// <param name="enumeration">The enum type as it should be.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the enum type exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> AlterEnumIfExistsAsync(
+        DmPostgreSqlEnum enumeration,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.AlterEnumIfExistsAsync(_db, enumeration, tx, cancellationToken);
+
+    /// <summary>
+    /// Renames an enum type. The columns that use it keep it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="enumName">The name of the enum type.</param>
+    /// <param name="newEnumName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the enum type was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameEnumIfExistsAsync(
+        string? schemaName,
+        string enumName,
+        string newEnumName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.RenameEnumIfExistsAsync(_db, schemaName, enumName, newEnumName, tx, cancellationToken);
+
+    /// <summary>
+    /// Drops an enum type and its casts. PostgreSQL refuses while a column uses it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="enumName">The name of the enum type.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the enum type was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropEnumIfExistsAsync(
+        string? schemaName,
+        string enumName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DropEnumIfExistsAsync(_db, schemaName, enumName, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether a domain exists.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="domainName">The name of the domain.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the domain exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesDomainExistAsync(
+        string? schemaName,
+        string domainName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DoesDomainExistAsync(_db, schemaName, domainName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the names of the domains.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="domainNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names, as they are stored.</returns>
+    public Task<List<string>> GetDomainNamesAsync(
+        string? schemaName,
+        string? domainNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetDomainNamesAsync(_db, schemaName, domainNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the domains.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="domainNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The domains.</returns>
+    public Task<List<DmPostgreSqlDomain>> GetDomainsAsync(
+        string? schemaName,
+        string? domainNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetDomainsAsync(_db, schemaName, domainNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets a domain.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="domainName">The name of the domain.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The domain, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlDomain?> GetDomainAsync(
+        string? schemaName,
+        string domainName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetDomainAsync(_db, schemaName, domainName, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a domain.
+    /// </summary>
+    /// <param name="domain">The domain.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the domain was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateDomainIfNotExistsAsync(
+        DmPostgreSqlDomain domain,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateDomainIfNotExistsAsync(_db, domain, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a domain.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="domainName">The name of the domain.</param>
+    /// <param name="dataType">The type that it is based on, such as <c>varchar(80)</c>.</param>
+    /// <param name="check">The condition for the values, which it calls <c>VALUE</c>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the domain was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateDomainIfNotExistsAsync(
+        string? schemaName,
+        string domainName,
+        string dataType,
+        string? check = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateDomainIfNotExistsAsync(_db, schemaName, domainName, dataType, check, tx, cancellationToken);
+
+    /// <summary>
+    /// Changes the check, the default and NOT NULL of a domain to match the one you give. PostgreSQL refuses when rows break the check. It cannot change the type, so that throws.
+    /// </summary>
+    /// <param name="domain">The domain as it should be.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the domain exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> AlterDomainIfExistsAsync(
+        DmPostgreSqlDomain domain,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.AlterDomainIfExistsAsync(_db, domain, tx, cancellationToken);
+
+    /// <summary>
+    /// Renames a domain. The columns that use it keep it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="domainName">The name of the domain.</param>
+    /// <param name="newDomainName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the domain was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameDomainIfExistsAsync(
+        string? schemaName,
+        string domainName,
+        string newDomainName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.RenameDomainIfExistsAsync(_db, schemaName, domainName, newDomainName, tx, cancellationToken);
+
+    /// <summary>
+    /// Drops a domain. PostgreSQL refuses while a column uses it.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="domainName">The name of the domain.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the domain was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropDomainIfExistsAsync(
+        string? schemaName,
+        string domainName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DropDomainIfExistsAsync(_db, schemaName, domainName, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether an extension exists.
+    /// </summary>
+    /// <param name="extensionName">The name of the extension.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the extension exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesExtensionExistAsync(
+        string extensionName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DoesExtensionExistAsync(_db, extensionName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the names of the extensions.
+    /// </summary>
+    /// <param name="extensionNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names, as they are stored.</returns>
+    public Task<List<string>> GetExtensionNamesAsync(
+        string? extensionNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetExtensionNamesAsync(_db, extensionNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the installed extensions.
+    /// </summary>
+    /// <param name="extensionNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The extensions.</returns>
+    public Task<List<DmPostgreSqlExtension>> GetExtensionsAsync(
+        string? extensionNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetExtensionsAsync(_db, extensionNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets an extension.
+    /// </summary>
+    /// <param name="extensionName">The name of the extension.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The extension, or null if it does not exist.</returns>
+    public Task<DmPostgreSqlExtension?> GetExtensionAsync(
+        string extensionName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.GetExtensionAsync(_db, extensionName, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates an extension, and the extensions that it needs.
+    /// </summary>
+    /// <param name="extension">The extension.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the extension was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateExtensionIfNotExistsAsync(
+        DmPostgreSqlExtension extension,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateExtensionIfNotExistsAsync(_db, extension, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates an extension, and the extensions that it needs.
+    /// </summary>
+    /// <param name="extensionName">The name of the extension.</param>
+    /// <param name="schemaName">The schema for its types and functions. Null is the default schema.</param>
+    /// <param name="version">The version. Null is the one that PostgreSQL chooses.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the extension was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateExtensionIfNotExistsAsync(
+        string extensionName,
+        string? schemaName = null,
+        string? version = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.CreateExtensionIfNotExistsAsync(_db, extensionName, schemaName, version, tx, cancellationToken);
+
+    /// <summary>
+    /// Moves an extension to another schema, or updates it to another version. What is null stays as it is.
+    /// </summary>
+    /// <param name="extension">The extension as it should be.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the extension exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> AlterExtensionIfExistsAsync(
+        DmPostgreSqlExtension extension,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.AlterExtensionIfExistsAsync(_db, extension, tx, cancellationToken);
+
+    /// <summary>
+    /// Drops an extension. PostgreSQL refuses while something uses it.
+    /// </summary>
+    /// <param name="extensionName">The name of the extension.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the extension was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropExtensionIfExistsAsync(
+        string extensionName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => _methods.DropExtensionIfExistsAsync(_db, extensionName, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates the enum type of a .NET enum with <c>[DmPostgreSqlEnum]</c>, with the casts that Dapper needs to write its values.
+    /// </summary>
+    /// <typeparam name="TEnum">The .NET enum.</typeparam>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the enum type was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateEnumIfNotExistsAsync<TEnum>(
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+        where TEnum : struct, Enum =>
+        _methods.CreateEnumIfNotExistsAsync(_db, DmPostgreSqlEnum.FromType<TEnum>(), tx, cancellationToken);
+
+    /// <summary>
+    /// Changes the enum type of a .NET enum with <c>[DmPostgreSqlEnum]</c> to match it: adds and renames values, and creates the
+    /// casts. PostgreSQL cannot remove a value, so that throws.
+    /// </summary>
+    /// <typeparam name="TEnum">The .NET enum.</typeparam>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the enum type exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> AlterEnumIfExistsAsync<TEnum>(
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+        where TEnum : struct, Enum =>
+        _methods.AlterEnumIfExistsAsync(_db, DmPostgreSqlEnum.FromType<TEnum>(), tx, cancellationToken);
 }

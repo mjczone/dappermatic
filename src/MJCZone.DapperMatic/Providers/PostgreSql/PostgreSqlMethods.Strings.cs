@@ -1655,4 +1655,559 @@ public partial class PostgreSqlMethods
         );
     }
     #endregion // View Strings
+
+    #region Type Strings
+
+    /// <summary>
+    /// Creates SQL that keeps other connections from creating the same types and extensions until the transaction ends.
+    /// </summary>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlLockTypes() => "SELECT pg_catalog.pg_advisory_xact_lock(4919131752989213764)";
+
+    /// <summary>
+    /// Creates SQL that gets the enum types of a schema, with a row for each value.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="enumNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="isStoredName">Whether the schema name is exactly as it is stored.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetEnums(
+        string? schemaName,
+        string? enumNameFilter = null,
+        bool isStoredName = false
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(enumNameFilter) ? null : ToLikeString(enumNameFilter);
+        var sql = $"""
+            SELECT
+                s.nspname::text AS schema_name,
+                t.typname::text AS enum_name,
+                e.enumlabel::text AS label,
+                EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_cast c WHERE c.casttarget = t.oid AND c.castsource = 'text'::regtype
+                ) AS has_casts,
+                n.number_type,
+                n.number_function,
+                n.number_function_body
+            FROM pg_catalog.pg_type t
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.typnamespace
+                LEFT JOIN pg_catalog.pg_enum e ON e.enumtypid = t.oid
+                LEFT JOIN LATERAL (
+                    SELECT
+                        pg_catalog.format_type(c.castsource, NULL) AS number_type,
+                        '"' || replace(fs.nspname, '"', '""') || '"."' || replace(f.proname, '"', '""') || '"' AS number_function,
+                        pg_catalog.pg_get_function_sqlbody(f.oid) AS number_function_body
+                    FROM pg_catalog.pg_cast c
+                        INNER JOIN pg_catalog.pg_proc f ON f.oid = c.castfunc
+                        INNER JOIN pg_catalog.pg_namespace fs ON fs.oid = f.pronamespace
+                    WHERE c.casttarget = t.oid
+                        AND c.castsource IN ('smallint'::regtype, 'integer'::regtype, 'bigint'::regtype)
+                    ORDER BY c.castsource
+                    LIMIT 1
+                ) n ON true
+            WHERE t.typtype = 'e' AND {(isStoredName ? "s.nspname = @schemaName" : "lower(s.nspname) = lower(@schemaName)")}
+                {(where is null ? string.Empty : "AND lower(t.typname) LIKE @where")}
+            ORDER BY s.nspname, t.typname, e.enumsortorder
+            """;
+        return (sql, new { schemaName = isStoredName ? schemaName : NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that creates an enum type.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="enumeration">The enum type.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateEnum(string? schemaName, DmPostgreSqlEnum enumeration)
+    {
+        ArgumentNullException.ThrowIfNull(enumeration);
+        RequireSupportedName("enum", enumeration.Name);
+        return $"CREATE TYPE {GetSchemaQualifiedIdentifierName(schemaName, enumeration.Name)} AS ENUM ("
+            + $"{string.Join(", ", enumeration.Values.Select(v => SqlLabel(v.Label)))})";
+    }
+
+    /// <summary>
+    /// Creates SQL that lets a text parameter be written to a column of an enum type.
+    /// </summary>
+    /// <param name="qualifiedEnumName">The name of the type, with its schema and in quotes.</param>
+    /// <returns>SQL statement.</returns>
+    /// <remarks>
+    /// The cast works by itself only in an assignment. DapperMatic does not create an <c>=</c> operator for text: PostgreSQL would
+    /// also use it for literals, and then not use the indexes on the column.
+    /// </remarks>
+    protected virtual string SqlCreateEnumTextCast(string qualifiedEnumName) =>
+        $"CREATE CAST (text AS {qualifiedEnumName}) WITH INOUT AS ASSIGNMENT";
+
+    /// <summary>
+    /// Creates SQL that creates or replaces the function that casts numbers to an enum type.
+    /// </summary>
+    /// <param name="qualifiedFunctionName">The name of the function, with its schema and in quotes.</param>
+    /// <param name="qualifiedEnumName">The name of the type, with its schema and in quotes.</param>
+    /// <param name="numberType">The type of the numbers.</param>
+    /// <param name="numbers">The number of each value.</param>
+    /// <returns>SQL statement.</returns>
+    /// <remarks>
+    /// The function goes through the text of a value, because a value that was added in the same transaction cannot be used in it. A
+    /// number without a value fails: without the ELSE, it would be stored as NULL.
+    /// </remarks>
+    protected virtual string SqlCreateEnumNumberFunction(
+        string qualifiedFunctionName,
+        string qualifiedEnumName,
+        string numberType,
+        IEnumerable<(string Label, long Number)> numbers
+    )
+    {
+        ArgumentNullException.ThrowIfNull(numbers);
+        var cases = string.Concat(
+            numbers.Select(n => FormattableString.Invariant($" WHEN {n.Number} THEN {SqlLabel(n.Label)}"))
+        );
+        return $"CREATE OR REPLACE FUNCTION {qualifiedFunctionName}(value {numberType}) RETURNS {qualifiedEnumName}"
+            + " LANGUAGE sql STABLE STRICT PARALLEL SAFE"
+            + $" RETURN (CASE value{cases} ELSE 'no value has the number ' || value END)::{qualifiedEnumName}";
+    }
+
+    /// <summary>
+    /// Creates SQL that lets a number be written to a column of an enum type.
+    /// </summary>
+    /// <param name="qualifiedFunctionName">The name of the function, with its schema and in quotes.</param>
+    /// <param name="qualifiedEnumName">The name of the type, with its schema and in quotes.</param>
+    /// <param name="numberType">The type of the numbers.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateEnumNumberCast(
+        string qualifiedFunctionName,
+        string qualifiedEnumName,
+        string numberType
+    ) =>
+        $"CREATE CAST ({numberType} AS {qualifiedEnumName}) WITH FUNCTION {qualifiedFunctionName}({numberType}) AS ASSIGNMENT";
+
+    /// <summary>
+    /// Creates SQL that drops a cast to an enum type.
+    /// </summary>
+    /// <param name="qualifiedEnumName">The name of the type, with its schema and in quotes.</param>
+    /// <param name="sourceType">The type that is cast.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropEnumCast(string qualifiedEnumName, string sourceType) =>
+        $"DROP CAST IF EXISTS ({sourceType} AS {qualifiedEnumName})";
+
+    /// <summary>
+    /// Creates SQL that drops the function that casts numbers to an enum type.
+    /// </summary>
+    /// <param name="qualifiedFunctionName">The name of the function, with its schema and in quotes.</param>
+    /// <param name="numberType">The type of the numbers.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropEnumNumberFunction(string qualifiedFunctionName, string numberType) =>
+        $"DROP FUNCTION IF EXISTS {qualifiedFunctionName}({numberType})";
+
+    /// <summary>
+    /// Creates SQL that renames the function that casts numbers to an enum type.
+    /// </summary>
+    /// <param name="qualifiedFunctionName">The name of the function, with its schema and in quotes.</param>
+    /// <param name="numberType">The type of the numbers.</param>
+    /// <param name="newFunctionName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameEnumNumberFunction(
+        string qualifiedFunctionName,
+        string numberType,
+        string newFunctionName
+    ) => $"ALTER FUNCTION {qualifiedFunctionName}({numberType}) RENAME TO {QuoteStoredName(newFunctionName)}";
+
+    /// <summary>
+    /// Creates SQL that adds a value to an enum type.
+    /// </summary>
+    /// <param name="qualifiedEnumName">The name of the type, with its schema and in quotes.</param>
+    /// <param name="label">The value.</param>
+    /// <param name="neighbor">The value next to it, or null when the type has none.</param>
+    /// <param name="isAfter">Whether it comes after that value, or before it.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlAddEnumValue(string qualifiedEnumName, string label, string? neighbor, bool isAfter) =>
+        $"ALTER TYPE {qualifiedEnumName} ADD VALUE {SqlLabel(label)}"
+        + (neighbor is null ? string.Empty : $" {(isAfter ? "AFTER" : "BEFORE")} {SqlLabel(neighbor)}");
+
+    /// <summary>
+    /// Creates SQL that renames a value of an enum type.
+    /// </summary>
+    /// <param name="qualifiedEnumName">The name of the type, with its schema and in quotes.</param>
+    /// <param name="label">The value.</param>
+    /// <param name="newLabel">The new text of the value.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameEnumValue(string qualifiedEnumName, string label, string newLabel) =>
+        $"ALTER TYPE {qualifiedEnumName} RENAME VALUE {SqlLabel(label)} TO {SqlLabel(newLabel)}";
+
+    /// <summary>
+    /// Creates SQL that renames an enum type or a domain.
+    /// </summary>
+    /// <param name="qualifiedTypeName">The name of the type, with its schema and in quotes.</param>
+    /// <param name="newTypeName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameType(string qualifiedTypeName, string newTypeName) =>
+        $"ALTER TYPE {qualifiedTypeName} RENAME TO {QuoteName(newTypeName)}";
+
+    /// <summary>
+    /// Creates SQL that drops an enum type.
+    /// </summary>
+    /// <param name="qualifiedEnumName">The name of the type, with its schema and in quotes.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropEnum(string qualifiedEnumName) => $"DROP TYPE {qualifiedEnumName}";
+
+    /// <summary>
+    /// Creates SQL that gets the domains of a schema.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="domainNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <param name="isStoredName">Whether the schema name is exactly as it is stored.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetDomains(
+        string? schemaName,
+        string? domainNameFilter = null,
+        bool isStoredName = false
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(domainNameFilter) ? null : ToLikeString(domainNameFilter);
+        var sql =
+            SqlSelectDomains("s.nspname")
+            + (isStoredName ? " AND s.nspname = @schemaName" : " AND lower(s.nspname) = lower(@schemaName)")
+            + (where is null ? string.Empty : " AND lower(t.typname) LIKE @where")
+            + " ORDER BY t.typname";
+        return (sql, new { schemaName = isStoredName ? schemaName : NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the domain that <see cref="SqlCreateDomainForComparison"/> creates.
+    /// </summary>
+    /// <param name="schemaName">The schema of the domain that it is compared with, exactly as it is stored.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetComparedDomain(string schemaName) =>
+        (
+            SqlSelectDomains("@schemaName") + $" AND t.oid = '{TemporarySchema}.{ComparedDomain}'::regtype",
+            new { schemaName }
+        );
+
+    /// <summary>
+    /// Creates SQL that creates a domain.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="domain">The domain.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateDomain(string? schemaName, DmPostgreSqlDomain domain)
+    {
+        ArgumentNullException.ThrowIfNull(domain);
+        RequireSupportedName("domain", domain.Name);
+        return SqlCreateQualifiedDomain(GetSchemaQualifiedIdentifierName(schemaName, domain.Name), domain);
+    }
+
+    /// <summary>
+    /// Creates SQL that creates a temporary domain, to let PostgreSQL rewrite a declared one.
+    /// </summary>
+    /// <param name="domain">The declared domain.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateDomainForComparison(DmPostgreSqlDomain domain) =>
+        SqlCreateQualifiedDomain($"{TemporarySchema}.{ComparedDomain}", domain);
+
+    /// <summary>
+    /// Creates the SQL statements that change what differs between two domains, but not their type or collation.
+    /// </summary>
+    /// <param name="qualifiedDomainName">The name of the stored domain, with its schema and in quotes.</param>
+    /// <param name="stored">The stored domain.</param>
+    /// <param name="domain">The domain as it should be.</param>
+    /// <param name="hasCheckChanged">Whether the checks differ.</param>
+    /// <param name="hasDefaultChanged">Whether the defaults differ.</param>
+    /// <returns>SQL statements.</returns>
+    protected virtual IEnumerable<string> SqlAlterDomain(
+        string qualifiedDomainName,
+        DmPostgreSqlDomain stored,
+        DmPostgreSqlDomain domain,
+        bool hasCheckChanged,
+        bool hasDefaultChanged
+    )
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        ArgumentNullException.ThrowIfNull(domain);
+        var alter = $"ALTER DOMAIN {qualifiedDomainName}";
+        if (hasCheckChanged)
+        {
+            foreach (var name in stored.CheckNames)
+            {
+                yield return $"{alter} DROP CONSTRAINT {QuoteStoredName(name)}";
+            }
+
+            if (domain.Check is not null)
+            {
+                yield return $"{alter} ADD {SqlDomainCheck(domain.Check)}";
+            }
+        }
+
+        if (hasDefaultChanged)
+        {
+            yield return domain.DefaultExpression is null
+                ? $"{alter} DROP DEFAULT"
+                : $"{alter} SET DEFAULT {SqlDomainDefault(domain.DefaultExpression)}";
+        }
+
+        if (stored.IsNullable != domain.IsNullable)
+        {
+            yield return $"{alter} {(domain.IsNullable ? "DROP" : "SET")} NOT NULL";
+        }
+    }
+
+    /// <summary>
+    /// Creates SQL that drops a domain.
+    /// </summary>
+    /// <param name="qualifiedDomainName">The name of the domain, with its schema and in quotes.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropDomain(string qualifiedDomainName) => $"DROP DOMAIN {qualifiedDomainName}";
+
+    /// <summary>
+    /// Creates SQL that gets the installed extensions.
+    /// </summary>
+    /// <param name="extensionNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetExtensions(string? extensionNameFilter = null)
+    {
+        // Not ToLikeString, which removes the hyphen of uuid-ossp
+        var where = string.IsNullOrWhiteSpace(extensionNameFilter)
+            ? null
+            : extensionNameFilter
+                .Trim()
+                .ToLowerInvariant()
+                .Replace("_", "\\_", StringComparison.Ordinal)
+                .Replace('*', '%');
+        var sql = $"""
+            SELECT e.extname::text AS extension_name, s.nspname::text AS schema_name, e.extversion AS version
+            FROM pg_catalog.pg_extension e
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = e.extnamespace
+            {(where is null ? string.Empty : "WHERE lower(e.extname) LIKE @where")}
+            ORDER BY e.extname
+            """;
+        return (sql, new { where });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the schema that an extension demands. Most have none.
+    /// </summary>
+    /// <param name="extension">The extension.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetDemandedExtensionSchema(DmPostgreSqlExtension extension)
+    {
+        ArgumentNullException.ThrowIfNull(extension);
+        const string sql = """
+            SELECT v.schema::text
+            FROM pg_catalog.pg_available_extension_versions v
+                INNER JOIN pg_catalog.pg_available_extensions a ON a.name = v.name
+            WHERE v.name = @name AND v.version = coalesce(@version, a.default_version)
+            """;
+        return (sql, new { name = extension.Name, version = extension.Version });
+    }
+
+    /// <summary>
+    /// Creates SQL that creates an extension, and the extensions that it needs.
+    /// </summary>
+    /// <param name="extension">The extension.</param>
+    /// <param name="hasSchema">Whether to say in which schema. PostgreSQL refuses that for an extension that demands one.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateExtension(DmPostgreSqlExtension extension, bool hasSchema)
+    {
+        ArgumentNullException.ThrowIfNull(extension);
+        return $"CREATE EXTENSION IF NOT EXISTS {QuoteStoredName(extension.Name)}"
+            + (hasSchema ? $" SCHEMA {QuoteName(NormalizeSchemaName(extension.SchemaName) ?? DefaultSchema)}" : string.Empty)
+            + (extension.Version is null ? string.Empty : $" VERSION {SqlLabel(extension.Version)}")
+            + " CASCADE";
+    }
+
+    /// <summary>
+    /// Creates SQL that updates an extension to another version.
+    /// </summary>
+    /// <param name="extensionName">The name of the extension.</param>
+    /// <param name="version">The version.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlUpdateExtension(string extensionName, string version) =>
+        $"ALTER EXTENSION {QuoteStoredName(extensionName)} UPDATE TO {SqlLabel(version)}";
+
+    /// <summary>
+    /// Creates SQL that moves an extension to another schema.
+    /// </summary>
+    /// <param name="extensionName">The name of the extension.</param>
+    /// <param name="schemaName">Schema name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlMoveExtension(string extensionName, string schemaName) =>
+        $"ALTER EXTENSION {QuoteStoredName(extensionName)} SET SCHEMA {QuoteName(schemaName)}";
+
+    /// <summary>
+    /// Creates SQL that drops an extension.
+    /// </summary>
+    /// <param name="extensionName">The name of the extension.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropExtension(string extensionName) =>
+        $"DROP EXTENSION {QuoteStoredName(extensionName)}";
+
+    /// <summary>
+    /// Creates SQL that checks whether a schema has a type.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="typeName">The name of the type, exactly as it is stored.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlDoesTypeExist(string schemaName, string typeName)
+    {
+        const string sql = """
+            SELECT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_type t
+                    INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.typnamespace
+                WHERE s.nspname = @schemaName AND t.typname = @typeName
+            )
+            """;
+        return (sql, new { schemaName, typeName });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the names of the types of the columns of a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetColumnTypes(string? schemaName, string tableName)
+    {
+        const string sql = """
+            SELECT a.attname::text AS column_name, coalesce(e.typname, y.typname)::text AS type_name,
+                pg_catalog.format_type(a.atttypid, a.atttypmod) AS full_type_name
+            FROM pg_catalog.pg_attribute a
+                INNER JOIN pg_catalog.pg_class t ON t.oid = a.attrelid AND t.relkind IN ('r', 'p')
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+                INNER JOIN pg_catalog.pg_type y ON y.oid = a.atttypid
+                LEFT JOIN pg_catalog.pg_type e ON y.typcategory = 'A' AND e.oid = y.typelem
+            WHERE lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
+                AND a.attnum > 0 AND NOT a.attisdropped
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the enum types, domains and extensions that the tables of a schema need.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    /// <remarks>
+    /// An extension can own the type of a column, a function in a default, or the operator class or access method of an index.
+    /// </remarks>
+    protected virtual (string sql, object parameters) SqlGetTypesOfTables(string? schemaName)
+    {
+        const string sql = """
+            WITH RECURSIVE tables AS (
+                SELECT t.oid, t.relname
+                FROM pg_catalog.pg_class t INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+                WHERE t.relkind IN ('r', 'p') AND lower(s.nspname) = lower(@schemaName)
+            ), types AS (
+                SELECT a.attrelid, a.atttypid AS oid
+                FROM pg_catalog.pg_attribute a INNER JOIN tables t ON t.oid = a.attrelid
+                WHERE a.attnum > 0 AND NOT a.attisdropped
+                UNION
+                SELECT u.attrelid, CASE WHEN y.typtype = 'd' THEN y.typbasetype ELSE y.typelem END
+                FROM types u INNER JOIN pg_catalog.pg_type y ON y.oid = u.oid
+                WHERE y.typtype = 'd' OR (y.typcategory = 'A' AND y.typelem <> 0)
+            ), objects AS (
+                SELECT attrelid, 'pg_type'::regclass AS classid, oid AS objid FROM types
+                UNION
+                SELECT d.adrelid, p.refclassid, p.refobjid
+                FROM pg_catalog.pg_attrdef d
+                    INNER JOIN tables t ON t.oid = d.adrelid
+                    INNER JOIN pg_catalog.pg_depend p ON p.classid = 'pg_attrdef'::regclass AND p.objid = d.oid
+                UNION
+                SELECT i.indrelid, 'pg_opclass'::regclass, c.oid
+                FROM pg_catalog.pg_index i
+                    INNER JOIN tables t ON t.oid = i.indrelid
+                    CROSS JOIN LATERAL unnest(i.indclass::oid[]) AS c (oid)
+                UNION
+                SELECT i.indrelid, 'pg_am'::regclass, x.relam
+                FROM pg_catalog.pg_index i
+                    INNER JOIN tables t ON t.oid = i.indrelid
+                    INNER JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
+            )
+            SELECT DISTINCT t.relname::text AS table_name, x.kind, x.schema_name, x.name, x.position
+            FROM objects o
+                INNER JOIN tables t ON t.oid = o.attrelid
+                CROSS JOIN LATERAL (
+                    SELECT 'extension' AS kind, s.nspname::text AS schema_name, e.extname::text AS name, 1 AS position
+                    FROM pg_catalog.pg_depend d
+                        INNER JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+                        INNER JOIN pg_catalog.pg_namespace s ON s.oid = e.extnamespace
+                    WHERE d.classid = o.classid AND d.objid = o.objid
+                        AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+                    UNION ALL
+                    SELECT CASE y.typtype WHEN 'e' THEN 'enum' ELSE 'domain' END, s.nspname::text, y.typname::text,
+                        CASE y.typtype WHEN 'e' THEN 2 ELSE 3 END
+                    FROM pg_catalog.pg_type y INNER JOIN pg_catalog.pg_namespace s ON s.oid = y.typnamespace
+                    WHERE o.classid = 'pg_type'::regclass AND y.oid = o.objid AND y.typtype IN ('e', 'd')
+                        AND NOT EXISTS (
+                            SELECT 1 FROM pg_catalog.pg_depend d
+                            WHERE d.classid = 'pg_type'::regclass AND d.objid = y.oid AND d.deptype = 'e'
+                        )
+                ) x
+            ORDER BY table_name, position, name
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName) });
+    }
+
+    private static string SqlLabel(string label) =>
+        label.Contains('\\', StringComparison.Ordinal)
+            ? throw new ArgumentException($"DapperMatic does not support a backslash in '{label}'.", nameof(label))
+            : $"'{label.Replace("'", "''", StringComparison.Ordinal)}'";
+
+    // A type of the domain's own schema is written without it, as for columns
+    private static string SqlSelectDomains(string ownSchema) =>
+        $"""
+            SELECT
+                s.nspname::text AS schema_name,
+                t.typname::text AS domain_name,
+                CASE WHEN coalesce(e.typtype, b.typtype) IN ('e', 'd')
+                    THEN CASE WHEN bs.nspname = {ownSchema} THEN '' ELSE quote_ident(bs.nspname) || '.' END
+                        || quote_ident(coalesce(e.typname, b.typname)) || CASE WHEN e.oid IS NULL THEN '' ELSE '[]' END
+                    ELSE pg_catalog.format_type(t.typbasetype, t.typtypmod)
+                END AS data_type,
+                NOT t.typnotnull AS is_nullable,
+                t.typdefault AS default_expression,
+                CASE WHEN t.typcollation <> b.typcollation THEN c.collname::text END AS collation_name,
+                k.names AS check_names,
+                k.definitions AS check_definitions
+            FROM pg_catalog.pg_type t
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.typnamespace
+                INNER JOIN pg_catalog.pg_type b ON b.oid = t.typbasetype
+                LEFT JOIN pg_catalog.pg_type e ON b.typcategory = 'A' AND e.oid = b.typelem
+                INNER JOIN pg_catalog.pg_namespace bs ON bs.oid = coalesce(e.typnamespace, b.typnamespace)
+                LEFT JOIN pg_catalog.pg_collation c ON c.oid = t.typcollation
+                LEFT JOIN LATERAL (
+                    SELECT array_agg(x.conname::text ORDER BY x.conname) AS names,
+                        array_agg(pg_catalog.pg_get_constraintdef(x.oid) ORDER BY x.conname) AS definitions
+                    FROM pg_catalog.pg_constraint x WHERE x.contypid = t.oid AND x.contype = 'c'
+                ) k ON true
+            WHERE t.typtype = 'd'
+            """;
+
+    private string SqlCreateQualifiedDomain(string qualifiedDomainName, DmPostgreSqlDomain domain)
+    {
+        if (!DomainType().IsMatch(domain.DataType))
+        {
+            throw new ArgumentException(
+                $"'{domain.DataType}' is not the type of a domain, such as varchar(80).",
+                nameof(domain)
+            );
+        }
+
+        return $"CREATE DOMAIN {qualifiedDomainName} AS {domain.DataType}"
+            + (domain.Collation is null ? string.Empty : $" {SqlCollate(domain.Collation)}")
+            + (domain.DefaultExpression is null ? string.Empty : $" DEFAULT {SqlDomainDefault(domain.DefaultExpression)}")
+            + (domain.IsNullable ? string.Empty : " NOT NULL")
+            + (domain.Check is null ? string.Empty : $" {SqlDomainCheck(domain.Check)}");
+    }
+
+    private static string SqlDomainCheck(string check)
+    {
+        SqlExpressionValidator.ValidateCondition(check, nameof(check));
+        return $"CHECK ({check})";
+    }
+
+    private static string SqlDomainDefault(string expression)
+    {
+        SqlExpressionValidator.ValidateCondition(expression, nameof(expression));
+        return $"({expression})";
+    }
+
+    #endregion // Type Strings
 }

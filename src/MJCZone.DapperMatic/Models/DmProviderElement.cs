@@ -40,4 +40,11 @@ public abstract class DmProviderElement
 
     /// <inheritdoc/>
     public override string ToString() => $"{Kind} '{Name}'";
+
+    /// <summary>
+    /// Gets the declared renames of what several tables, perhaps in other schemas, can share. The migrator notes them for each
+    /// table, because only one run makes them.
+    /// </summary>
+    /// <returns>The renames, in words.</returns>
+    internal virtual IEnumerable<string> GetSharedRenames() => [];
 }

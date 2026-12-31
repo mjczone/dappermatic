@@ -1074,6 +1074,9 @@ Some attributes are for one database only. For example, the attributes for Postg
 | `[DmPostgreSqlExclusionConstraint]` | An [exclusion constraint](#exclusion-constraints-on-postgresql) |
 | `[DmPostgreSqlDroppedExclusionConstraints]` | Exclusion constraints to drop |
 | `[DmPostgreSqlDroppedPolicies]` | Policies to drop |
+| `[DmPostgreSqlEnum]` | An [enum type](#enums-on-postgresql) for a .NET enum |
+| `[DmPostgreSqlDomain]` | A [domain](#domains-on-postgresql): a type with a check |
+| `[DmPostgreSqlExtension]` | An [extension](#extensions-on-postgresql), such as `citext` |
 | `[DmSqlServerPolicy]` | The security policy of the table |
 | `[DmSqlServerGrant]` | Permissions for a role or user |
 | `[DmSqlServerNonclusteredPrimaryKey]` | A [nonclustered primary key](#nonclustered-primary-keys-on-sql-server) |
@@ -1102,11 +1105,105 @@ public class Booking
 }
 ```
 
-The second argument is the SQL that follows `EXCLUDE`. It uses the names of columns, and can end with `WHERE (...)` or `DEFERRABLE`. To use `=` in a `gist` constraint, install the `btree_gist` extension first.
+The second argument is the SQL that follows `EXCLUDE`. It uses the names of columns, and can end with `WHERE (...)` or `DEFERRABLE`. To use `=` in a `gist` constraint, add `[DmPostgreSqlExtension("btree_gist")]` too.
 
 The migrator creates the constraint, and replaces it when the definition in your model changes. If existing rows break the constraint, PostgreSQL refuses it, and the run stops and rolls back. To compare the definitions, the migrator needs the `TEMPORARY` permission on the database, which every role has by default. Without it, the migrator only reports the difference. To rename a constraint, set `PreviousNames`. To drop one, add its name to `[DmPostgreSqlDroppedExclusionConstraints]`. When you drop a column, PostgreSQL also drops the exclusion constraints that use it.
 
 `db.PostgreSql()` has [methods for exclusion constraints](./extension-methods/postgresql-methods#exclusion-constraints) too.
+
+### Enums on PostgreSQL
+
+DapperMatic stores a .NET enum as a number. On PostgreSQL, you can store it as an enum type instead. Then you see names in the database, and PostgreSQL refuses other values:
+
+```csharp
+[DmPostgreSqlEnum("order_status")]
+public enum OrderStatus
+{
+    Pending,
+    Shipped,
+}
+
+public class Order
+{
+    [DmColumn("status", defaultExpression: "'Pending'")]
+    public OrderStatus Status { get; set; }
+}
+```
+
+The attribute is on the enum, so every column with that enum gets the type. The values have the names of the members, in the order of their numbers. The other databases ignore the attribute and store the number, so there you need another default.
+
+Dapper sends an enum as a number. DapperMatic therefore creates casts from numbers and from text, which PostgreSQL uses when you write to a column. In a condition, add the cast yourself:
+
+```csharp
+await db.ExecuteAsync("INSERT INTO orders (status) VALUES (@Status)", order);
+await db.QueryAsync<Order>("SELECT * FROM orders WHERE status = @status::order_status", new { status = OrderStatus.Shipped });
+```
+
+A number that the enum does not have gives an error.
+
+| Property | Purpose |
+|----------|---------|
+| `SchemaName` | The schema of the type. By default, each schema with such a table has its own type. |
+| `HasCasts` | Set it to `false` if you do not want the casts. Your SQL must then convert every value. |
+| `PreviousNames` | Earlier names of the type |
+
+The migrator follows the changes in your enum:
+
+| You | The migrator |
+|-----|--------------|
+| Add a member | Adds the value. |
+| Rename a member | Renames the value, if you put `[DmPostgreSqlEnumValue(PreviousNames = ["Sent"])]` on the member. Without the attribute, it adds a value and reports the old one. |
+| Remove a member | Reports the value. PostgreSQL cannot remove one. |
+| Change the number of a member | Changes the cast. The rows keep their values. |
+| Set `HasCasts` to `false` | Drops the casts. |
+| Change the order | Reports it. PostgreSQL cannot change the order. |
+| Add the attribute to an enum that you store as a number | Creates the type, and reports the column. |
+
+To convert a column with numbers, drop its default, and change the type. PostgreSQL locks the table while it does this:
+
+```csharp
+await db.AlterColumnIfExistsAsync<Order>(o => o.Status);
+```
+
+You cannot use the attribute on an enum with `[Flags]`, or on one with the same number twice. The numbers of the enum cannot be `sbyte`, `ushort`, `uint` or `ulong`, which PostgreSQL does not have. A collection of enum values, such as `OrderStatus[]`, does not use the type.
+
+::: warning Row-level security
+PostgreSQL does not use an index on an enum or `citext` column for a user that a policy applies to. If you search a large table with row-level security by such a column, store the enum as a number.
+:::
+
+### Domains on PostgreSQL
+
+A domain is a type with a check. Several columns can share it:
+
+```csharp
+[DmPostgreSqlDomain("email", "text", Check = "VALUE LIKE '%@%'")]
+public class Customer
+{
+    [DmColumn("email", providerDataType: "{postgresql:email}")]
+    public string Email { get; set; }
+}
+```
+
+In the check, `VALUE` is the value of the column. You can also set `DefaultExpression`, `IsNullable`, `Collation`, `SchemaName` and `PreviousNames`. If several classes use the domain, declare it in the same way on each. A domain can be based on another domain or on an enum type.
+
+The migrator changes the check, the default and `NOT NULL` when they change in your model. If rows break the new check, the domain stays as it is, and the table is `Pending`. PostgreSQL cannot change the type or the collation of a domain, so the migrator reports that.
+
+### Extensions on PostgreSQL
+
+Declare an extension on a class that needs it:
+
+```csharp
+[DmPostgreSqlExtension("citext")]
+public class Customer
+{
+    [DmColumn("name", providerDataType: "{postgresql:citext}")]
+    public string Name { get; set; }
+}
+```
+
+The migrator creates the extension, and the extensions that it needs. The server must have its files, and the user must have permission to create it. Set `SchemaName` to put its types and functions in another schema than the default one. Set `Version` to have the migrator update it to that version.
+
+DapperMatic never drops an enum type, a domain or an extension that you remove from your models. Use the [methods for PostgreSQL](./extension-methods/postgresql-methods#enums-domains-and-extensions) for that.
 
 ### Nonclustered Primary Keys on SQL Server
 

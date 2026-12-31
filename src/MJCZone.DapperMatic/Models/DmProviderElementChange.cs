@@ -53,6 +53,11 @@ public sealed class DmProviderElementChange
     /// </summary>
     public string? Description { get; }
 
+    /// <summary>
+    /// Gets the element, when models of several tables can declare the same one. Null for an element of one table.
+    /// </summary>
+    internal DmProviderElement? SharedElement { get; init; }
+
     /// <inheritdoc/>
     public override string ToString() =>
         $"{ChangeType.ToString().ToLowerInvariant()} {Kind} '{Name}'" + (Description is null ? string.Empty : $" ({Description})");

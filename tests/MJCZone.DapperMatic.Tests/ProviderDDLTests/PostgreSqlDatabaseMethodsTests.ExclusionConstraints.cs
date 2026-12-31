@@ -75,7 +75,7 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         // In other words than PostgreSQL uses itself
         await MigrateAsync(new DmPostgreSqlExclusionConstraint("ex_room", "using GIST(room_id with =, during with &&) where (id > 0 and room_id <> 7)"));
         var read = await AssertCreatesTheSameAgainAsync(db, "rls", "bookings");
-        Assert.Equal("ex_room", Assert.IsType<DmPostgreSqlExclusionConstraint>(Assert.Single(read.ProviderElements)).Name);
+        Assert.Equal(["extension btree_gist", "exclusion constraint ex_room"], read.ProviderElements.Select(e => $"{e.Kind} {e.Name}"));
 
         // Only the migrator changes it without being asked
         var changed = new DmPostgreSqlExclusionConstraint("ex_room", NoOverlap);

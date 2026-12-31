@@ -79,7 +79,7 @@ var table = new DmTable(null /* or schemaName */, "Users")
 - `DefaultConstraints` - Default value constraints
 - `UniqueConstraints` - Unique constraints
 - `Indexes` - Table indexes
-- `ProviderElements` - What only one database has, such as [policies and exclusion constraints](./data-annotations#attributes-for-one-database)
+- `ProviderElements` - What only one database has, such as [policies, exclusion constraints and enum types](./data-annotations#attributes-for-one-database)
 
 ### DmColumn
 

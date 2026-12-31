@@ -16,6 +16,11 @@ public sealed class DmProviderElementPlan
     public IReadOnlyList<DmSchemaDrift> Drift { get; init; } = [];
 
     /// <summary>
+    /// Gets the changes that the database refused, because of the rows for example. They are tried again on the next run.
+    /// </summary>
+    public IReadOnlyList<DmSchemaAddition> Blocked { get; init; } = [];
+
+    /// <summary>
     /// Gets the elements of the model that are for another database.
     /// </summary>
     public IReadOnlyList<DmProviderElement> Ignored { get; init; } = [];
