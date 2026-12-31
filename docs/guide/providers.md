@@ -17,7 +17,7 @@ DapperMatic supports multiple database providers, each with their own connection
 
 ### SQL Server
 
-**Supported Versions:** SQL Server 2017+, 2019, 2022  
+**Supported Versions:** SQL Server 2017, 2019, 2022, 2025  
 **Connection Packages:** `Microsoft.Data.SqlClient` or `System.Data.SqlClient`  
 **Schema Support:** Full schema support with `dbo` as default
 
@@ -65,7 +65,7 @@ await connection.CreateTableIfNotExistsAsync(table);
 **Key Features:**
 
 - Auto-increment columns via `AUTO_INCREMENT`
-- Full-text search indexes
+- [Full-text and spatial indexes](./extension-methods/index-methods#mysql-and-mariadb-indexes)
 - Spatial data types and functions
 - JSON column type support
 - Partitioning support
@@ -78,7 +78,7 @@ await connection.CreateTableIfNotExistsAsync(table);
 
 ### PostgreSQL
 
-**Supported Versions:** PostgreSQL 15+, 16+ (with optional PostGIS extension support)  
+**Supported Versions:** PostgreSQL 15, 16, 17, 18 (with optional PostGIS extension support)  
 **Connection Package:** `Npgsql`  
 **Schema Support:** Full schema support with `public` as default
 
@@ -98,7 +98,7 @@ await connection.CreateTableIfNotExistsAsync(table);
 - Advanced data types (arrays, JSON, UUID, etc.)
 - Full ACID compliance
 - Excellent performance with large datasets
-- Rich indexing options (GiST, GIN, SP-GiST, BRIN)
+- [GIN, GiST, SP-GiST, BRIN and hash indexes](./extension-methods/index-methods#postgresql-indexes)
 - Native array support in DapperMatic
 
 **Limitations:**
@@ -140,16 +140,17 @@ await connection.CreateTableIfNotExistsAsync(table);
 
 **How DapperMatic Handles SQLite Limitations:**
 
-SQLite's `ALTER TABLE` statement has significant restrictions - it cannot modify existing columns, drop columns, or change column types. DapperMatic automatically works around these limitations using a sophisticated "table recreation strategy":
+SQLite's `ALTER TABLE` can make only a few changes. For the others, DapperMatic recreates the table:
 
-1. **Automatic Detection**: When a column operation would fail in SQLite, DapperMatic detects this and switches to recreation mode
-2. **Data Preservation**: Creates a temporary table with existing data before making schema changes
-3. **Schema Recreation**: Drops and recreates the table with the new schema structure
-4. **Intelligent Data Migration**: Copies compatible data from the temporary table to the new table
-5. **Transaction Safety**: The entire process runs within a transaction for atomicity
-6. **Foreign Key Handling**: Turns off foreign key enforcement while it recreates the table, and then restores your setting
+1. It copies the rows to a temporary table.
+2. It drops the table and creates it again with the change.
+3. It copies the rows back, and creates the indexes and triggers again.
 
-This means operations like `DropColumnIfExistsAsync()`, `CreateColumnIfNotExistsAsync()`, and constraint modifications work seamlessly in SQLite, just like other providers - you don't need to worry about SQLite's native limitations.
+This happens in one transaction. DapperMatic turns off foreign keys during this work, and then restores your setting.
+
+DapperMatic changes only the part of the `CREATE TABLE` statement that you ask it to change. Everything else stays, such as generated columns, collations, `STRICT` and `WITHOUT ROWID`.
+
+If you drop a column, DapperMatic also drops the indexes that use it. You cannot drop a column that a constraint of the table or a generated column uses. Drop that first. DapperMatic cannot recreate a virtual table, and throws a `NotSupportedException`.
 
 ::: warning Recreating a referenced table inside a transaction
 DapperMatic throws an `InvalidOperationException` if all of these are true:
@@ -281,6 +282,8 @@ public class ResilientDbConnection : IDbConnection
                     logger.LogWarning("Retrying database operation. Attempt {RetryCount}", retryCount);
                 });
     }
+
+    public IDbConnection InnerConnection => _innerConnection;
 
     // Implement IDbConnection by delegating to _innerConnection
     // with retry policy applied to operations
@@ -464,22 +467,14 @@ public async Task CustomProvider_CreateTable_ShouldWork()
 }
 ```
 
-4. **Handle Provider-Specific Features**: Custom providers may have unique capabilities or limitations.
+4. **Handle Provider-Specific Features**: `IDatabaseMethods` has members that tell what a database can do, such as `SupportsSchemas` and `SupportsComments`. Return the right values in your class.
 
 ```csharp
 public class CustomMethodsFactory : DatabaseMethodsFactoryBase
 {
-    protected override IDatabaseMethods CreateMethodsCore()
-    {
-        var methods = new CustomMethods();
+    public override bool SupportsConnection(IDbConnection db) => db is CustomDbConnection;
 
-        // Configure provider-specific settings
-        methods.SupportsTransactions = true;
-        methods.SupportsSchemas = false;
-        methods.MaxIdentifierLength = 128;
-
-        return methods;
-    }
+    protected override IDatabaseMethods CreateMethodsCore() => new CustomMethods();
 }
 ```
 
@@ -803,7 +798,7 @@ new DmColumn("Id", typeof(int))
 new DmColumn("Id", typeof(int))
 {
     IsNullable = false,
-    IsAutoIncrement = true // Creates SERIAL/IDENTITY
+    IsAutoIncrement = true // Creates GENERATED BY DEFAULT AS IDENTITY
 }
 ```
 
@@ -811,11 +806,13 @@ new DmColumn("Id", typeof(int))
 new DmColumn("Id", typeof(int))
 {
     IsNullable = false,
-    IsAutoIncrement = true // Uses INTEGER PRIMARY KEY
+    IsAutoIncrement = true // Creates INTEGER PRIMARY KEY AUTOINCREMENT
 }
 ```
 
 :::
+
+To choose the first number and the step, and to see which columns can auto-increment, see [Auto-increment columns](./data-annotations#auto-increment-columns).
 
 ### General Type Mapping Notes
 
@@ -964,7 +961,7 @@ This gives you consistent `Geometry`, `Point`, `LineString`, etc. types regardle
 | `geometry` | `Geometry` or `MySqlGeometry` or `string` | | | | | Spatial geometry type (NetTopologySuite or MySql.Data) |
 | `geometrycollection` | `GeometryCollection` or `MySqlGeometry` or `string` | | | | | Spatial collection (NetTopologySuite or MySql.Data) |
 | `int` | `int` | | | | | 32-bit integer |
-| `json` | MySQL: `JsonDocument`<br/>MariaDB: `string` | | | | Yes | JSON type (MySQL 5.7+) / TEXT with validation (MariaDB 10.x) |
+| `json` | `JsonDocument` | | | | Yes | JSON type (MySQL 5.7+) / TEXT with validation (MariaDB 10.x) |
 | `linestring` | `LineString` or `MySqlGeometry` or `string` | | | | | Spatial linestring (NetTopologySuite or MySql.Data) |
 | `longblob` | `byte[]` | | | | Yes | Large binary object (up to 4GB) |
 | `longtext` | `string` | | | | Yes | Large text (up to 4GB) |
@@ -990,7 +987,7 @@ This gives you consistent `Geometry`, `Point`, `LineString`, etc. types regardle
 
 ::: info MySQL vs MariaDB
 - **MySQL 5.7+**: `JSON` type is true binary JSON (`JsonDocument`)
-- **MariaDB 10.x**: `JSON` is an alias for `LONGTEXT` with JSON validation constraints (maps to `string`)
+- **MariaDB 10.x**: `JSON` is an alias for `LONGTEXT` with a check that the text is valid JSON. DapperMatic reads such a column as `json` (`JsonDocument`)
 :::
 
 ### PostgreSQL Types → .NET Types

@@ -144,6 +144,10 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         yield return Case(CoverageColor.Green);
         yield return Case(CoverageByteEnum.B);
         yield return Case(CoverageLongEnum.Big);
+        yield return Case(CoverageSByteEnum.Low);
+        yield return Case(CoverageUShortEnum.Big);
+        yield return Case(CoverageUIntEnum.Big);
+        yield return Case(CoverageULongEnum.Big);
         yield return Case(CoverageFlags.A | CoverageFlags.C);
 
         // Binary, text-like and network
@@ -313,6 +317,23 @@ public abstract partial class DapperMaticDmlTypeMappingTests
                 return "scalar read: " + Describe(ex);
             }
 
+            try
+            {
+                var parameters = new DynamicParameters();
+                parameters.Add("Id", 3);
+                parameters.Add("Payload", value);
+                await db.ExecuteAsync(insert, parameters);
+                row = (await db.QueryAsync<CoverageRow<T>>(select, new { id = 3 })).Single();
+                if (!Same(value, row.Payload))
+                {
+                    return $"with DynamicParameters read back {Show(row.Payload)}, wrote {Show(value)}";
+                }
+            }
+            catch (Exception ex)
+            {
+                return "write with DynamicParameters: " + Describe(ex);
+            }
+
             if (default(T) is null)
             {
                 try
@@ -471,6 +492,30 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         B = 2,
     }
 
+    public enum CoverageSByteEnum : sbyte
+    {
+        None,
+        Low = -5,
+    }
+
+    public enum CoverageUShortEnum : ushort
+    {
+        None,
+        Big = 60_000,
+    }
+
+    public enum CoverageUIntEnum : uint
+    {
+        None,
+        Big = 4_000_000_000,
+    }
+
+    public enum CoverageULongEnum : ulong
+    {
+        None,
+        Big = 9_000_000_000_000_000_000,
+    }
+
     public enum CoverageLongEnum : long
     {
         Small = 1,
@@ -484,5 +529,33 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         A = 1,
         B = 2,
         C = 4,
+    }
+
+    [Fact]
+    protected virtual async Task Every_kind_of_json_value_can_be_written_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await InitFreshSchemaAsync(db, null);
+        DapperMaticTypeMapping.Initialize(new DapperMaticMappingOptions { HandlerPrecedence = TypeHandlerPrecedence.OverrideExisting });
+
+        // The values have types of their own, and DynamicParameters sees only those
+        JsonValue[] values =
+        [
+            JsonValue.Create(5),
+            JsonValue.Create("it's"),
+            JsonValue.Create(true),
+            JsonValue.Create(1.5m),
+            JsonValue.Create(Guid.Empty),
+            JsonValue.Create(new DateOnly(2026, 12, 31))!,
+            JsonValue.Create((Half)1.5)!,
+            JsonValue.Create(new Uri("https://example.com/a"))!,
+            JsonNode.Parse("[7]")![0]!.AsValue(),
+            JsonNode.Parse("\"parsed\"")!.AsValue(),
+            JsonNode.Parse("false")!.AsValue(),
+        ];
+        foreach (var value in values)
+        {
+            Assert.Null(await CoverageRoundTripAsync<JsonValue>(db, "dml_cov_json", value));
+        }
     }
 }

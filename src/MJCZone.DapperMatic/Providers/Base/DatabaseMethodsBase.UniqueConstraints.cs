@@ -114,6 +114,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("At least one column must be specified.", nameof(columns));
         }
 
+        RequireSupportedNames(schemaName, tableName, "unique constraint", constraintName, columns.Select(c => c.ColumnName));
+
         if (
             await DoesUniqueConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
                 .ConfigureAwait(false)
@@ -355,17 +357,9 @@ public abstract partial class DatabaseMethodsBase
                 cancellationToken
             )
             .ConfigureAwait(false);
-
-        if (string.IsNullOrWhiteSpace(constraintName))
-        {
-            return false;
-        }
-
-        var sql = SqlDropUniqueConstraint(schemaName, tableName, constraintName);
-
-        await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        return true;
+        return constraintName != null
+            && await DropUniqueConstraintIfExistsAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
+                .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -389,8 +383,11 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("unique constraint", newConstraintName, tableName);
+
         if (
-            !await DoesUniqueConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken).ConfigureAwait(false)
+            !await DoesUniqueConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
+                .ConfigureAwait(false)
             || await DoesUniqueConstraintExistAsync(db, schemaName, tableName, newConstraintName, tx, cancellationToken)
                 .ConfigureAwait(false)
         )
@@ -398,7 +395,16 @@ public abstract partial class DatabaseMethodsBase
             return false;
         }
 
-        await RenameUniqueConstraintAsync(db, schemaName, tableName, constraintName, newConstraintName, tx, cancellationToken).ConfigureAwait(false);
+        await RenameUniqueConstraintAsync(
+                db,
+                schemaName,
+                tableName,
+                constraintName,
+                newConstraintName,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
         return true;
     }
 

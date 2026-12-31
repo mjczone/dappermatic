@@ -24,7 +24,7 @@ public abstract partial class DatabaseMethodsBase
     )
     {
         return (await GetViewNamesAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false)).Count
-            == 1;
+            > 0;
     }
 
     /// <summary>
@@ -42,11 +42,12 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentNullException.ThrowIfNull(view);
         return await CreateViewIfNotExistsAsync(
                 db,
                 view.SchemaName,
                 view.ViewName,
-                view.Definition,
+                view.GetDefinition(ProviderType),
                 tx,
                 cancellationToken
             )
@@ -76,6 +77,9 @@ public abstract partial class DatabaseMethodsBase
         {
             throw new ArgumentException("View definition is required.", nameof(definition));
         }
+
+        RequireSupportedName("schema", schemaName);
+        RequireSupportedName("view", viewName);
 
         if (await DoesViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
         {
@@ -111,9 +115,9 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("View name is required.", nameof(viewName));
         }
 
-        return (
-            await GetViewsAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false)
-        ).SingleOrDefault();
+        // PostgreSQL can have two views whose names differ only in case
+        var views = await GetViewsAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
+        return views.Find(v => v.ViewName == NormalizeName(viewName)) ?? views.FirstOrDefault();
     }
 
     /// <summary>
@@ -168,6 +172,46 @@ public abstract partial class DatabaseMethodsBase
         return views;
     }
 
+    /// <inheritdoc/>
+    public virtual async Task<bool> UpdateViewIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string viewName,
+        string definition,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (!await DoesViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        // Together, so that the view stays as it was when the database refuses the new definition
+        await ExecuteTogetherAsync(db, SqlUpdateView(schemaName, viewName, definition), tx, cancellationToken)
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public virtual Task<bool> UpdateViewIfExistsAsync(
+        IDbConnection db,
+        DmView view,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        return UpdateViewIfExistsAsync(
+            db,
+            view.SchemaName,
+            view.ViewName,
+            view.GetDefinition(ProviderType),
+            tx,
+            cancellationToken
+        );
+    }
+
     /// <summary>
     /// Drops a view if it exists.
     /// </summary>
@@ -216,6 +260,8 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("view", newViewName);
+
         var view = await GetViewAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
 
         if (view == null || string.IsNullOrWhiteSpace(view.Definition))
@@ -223,11 +269,13 @@ public abstract partial class DatabaseMethodsBase
             return false;
         }
 
-        await DropViewIfExistsAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
-
-        await CreateViewIfNotExistsAsync(db, schemaName, newViewName, view.Definition, tx, cancellationToken)
+        await ExecuteTogetherAsync(
+                db,
+                SqlRenameView(schemaName, viewName, newViewName, view.Definition),
+                tx,
+                cancellationToken
+            )
             .ConfigureAwait(false);
-
         return true;
     }
 }

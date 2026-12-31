@@ -19,11 +19,84 @@ public class DmTableFingerprintTests
     private static readonly (Func<Type, PropertyInfo, bool> Applies, string Reason)[] NotFacets =
     [
         ((_, p) => p.Name == "ConstraintType", "derived from the constraint's class; each kind has its own line"),
+        ((_, p) => p.Name == "ProviderType", "derived from the index's class; see the test for those classes"),
         (
             (t, p) => t != typeof(DmTable) && p.Name is "SchemaName" or "TableName",
             "a child repeats its table's schema and name, and creating the table overwrites them with normalized ones"
         ),
     ];
+
+    [Fact]
+    public void Another_collation_changes_the_fingerprint()
+    {
+        static string Compute(string? collation)
+        {
+            var table = Model();
+            if (collation is not null)
+            {
+                table.Columns[1].SetCollation(DbProviderType.Sqlite, collation);
+            }
+
+            return DmTableFingerprint.Compute(table);
+        }
+
+        Assert.NotEqual(Compute("NOCASE"), Compute("RTRIM"));
+        Assert.NotEqual(Compute("NOCASE"), Compute(null));
+    }
+
+    /// <summary>
+    /// The migrator notices a change only when the feature is in <see cref="DmIndex.GetFeatures"/>. A property added to an
+    /// index for one database fails here until it is.
+    /// </summary>
+    [Fact]
+    public void Every_feature_of_an_index_for_one_database_changes_the_fingerprint()
+    {
+        var changes = new Dictionary<string, object>
+        {
+            [nameof(DmPostgreSqlIndex.Method)] = "gin",
+            [nameof(DmPostgreSqlIndex.OperatorClasses)] = new List<string?> { "text_ops" },
+            [nameof(DmPostgreSqlIndex.Collations)] = new List<string?> { "C" },
+            [nameof(DmPostgreSqlIndex.NullsOrders)] = new List<DmPostgreSqlNullsOrder> { DmPostgreSqlNullsOrder.First },
+            [nameof(DmPostgreSqlIndex.NullsNotDistinct)] = true,
+            [nameof(DmPostgreSqlIndex.Options)] = new List<string> { "fillfactor=70" },
+            [nameof(DmMySqlIndex.IndexType)] = DmMySqlIndexType.FullText,
+            [nameof(DmMySqlIndex.PrefixLengths)] = new List<int> { 10 },
+            [nameof(DmMySqlIndex.IsInvisible)] = true,
+            [nameof(DmMySqlIndex.Parser)] = "ngram",
+            [nameof(DmSqlServerIndex.IsClustered)] = true,
+            [nameof(DmSqlServerIndex.IsColumnstore)] = true,
+            [nameof(DmSqlServerIndex.FillFactor)] = 70,
+            [nameof(DmSqlServerIndex.Compression)] = DmSqlServerCompression.Page,
+            [nameof(DmSqlServerIndex.IgnoreDuplicateKeys)] = true,
+        };
+
+        string Fingerprint(DmIndex index) =>
+            DmTableFingerprint.Compute(
+                new DmTable(null, "t", [new DmColumn("name", typeof(string))], indexes: [index])
+            );
+
+        var types = typeof(DmIndex).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(DmIndex))).ToList();
+        Assert.NotEmpty(types);
+        foreach (var type in types)
+        {
+            DmIndex Create()
+            {
+                var index = (DmIndex)Activator.CreateInstance(type)!;
+                (index.IndexName, index.Columns) = ("ix", [new("name")]);
+                return index;
+            }
+
+            var plain = Fingerprint(Create());
+            Assert.NotEqual(plain, Fingerprint(new DmIndex("ix", [new("name")])));
+            foreach (var property in type.GetProperties().Where(p => p.DeclaringType == type && p.CanWrite))
+            {
+                Assert.True(changes.TryGetValue(property.Name, out var value), $"No change for {type.Name}.{property.Name}");
+                var changed = Create();
+                property.SetValue(changed, value);
+                Assert.NotEqual(plain, Fingerprint(changed));
+            }
+        }
+    }
 
     /// <summary>
     /// Mutates every public property of every model type in turn -- every column facet, every constraint and
@@ -69,6 +142,107 @@ public class DmTableFingerprintTests
         table.Columns[1].ReferencedSchemaName = null;
         table.ForeignKeyConstraints[0].ReferencedSchemaName = null;
         Assert.DoesNotContain("references-schema", DmTableFingerprint.GetCanonicalForm(table), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Every way in which two provider elements can differ, each one step from the first of its kind.
+    /// </summary>
+    private static IEnumerable<DmPostgreSqlTrigger> PostgreSqlTriggers()
+    {
+        const DmPostgreSqlTriggerTiming after = DmPostgreSqlTriggerTiming.After;
+        const DmPostgreSqlTriggerEvents update = DmPostgreSqlTriggerEvents.Update;
+        return
+        [
+            new("t", after, update, "a"),
+            new("t2", after, update, "a"),
+            new("t", DmPostgreSqlTriggerTiming.Before, update, "a"),
+            new("t", after, DmPostgreSqlTriggerEvents.Insert, "a"),
+            new("t", after, update, "b"),
+            new("t", after, update, function: "a"),
+            new("t", after, update, function: "a", arguments: ["b", "c"]),
+            new("t", after, update, function: "a", arguments: ["b, c"]),
+            new("t", after, update, "a", when: "b"),
+            new("t", after, update, "a", updateOf: ["b"]),
+            new("t", after, update, "a", forEachStatement: true),
+            new("t", after, update, "a", oldTable: "b"),
+            new("t", after, update, "a", newTable: "b"),
+            new("t", after, update, "a", isConstraint: true),
+            new("t", after, update, "a", isConstraint: true, isDeferrable: true),
+            new("t", after, update, "a", isConstraint: true, isDeferrable: true, isInitiallyDeferred: true),
+            new("t", after, update, "a", isSecurityDefiner: true),
+            new("t", after, update, "a", isEnabled: false),
+            new("t", after, update, "a", previousNames: ["b"]),
+        ];
+    }
+
+    private static IEnumerable<DmProviderTrigger> OtherTriggers() =>
+        [
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "a"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.InsteadOf, DmSqlServerTriggerEvents.Update, "a"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Insert, "a"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "b"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "a", "OWNER"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "a", isNotForReplication: true),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "a", isEnabled: false),
+            new DmMySqlTrigger("t", DmMySqlTriggerTiming.After, DmMySqlTriggerEvents.Update, "a"),
+            new DmMySqlTrigger("t", DmMySqlTriggerTiming.After, DmMySqlTriggerEvents.Update, "a", ["b"]),
+            new DmMySqlTrigger("t", DmMySqlTriggerTiming.Before, DmMySqlTriggerEvents.Update, "a"),
+            new DmSqliteTrigger("t", DmSqliteTriggerTiming.After, DmSqliteTriggerEvent.Update, "a"),
+            new DmSqliteTrigger("t", DmSqliteTriggerTiming.After, DmSqliteTriggerEvent.Update, "a", "b"),
+            new DmSqliteTrigger("t", DmSqliteTriggerTiming.After, DmSqliteTriggerEvent.Update, "a", updateOf: ["b"]),
+            new DmSqliteTrigger("t", DmSqliteTriggerTiming.After, DmSqliteTriggerEvent.Delete, "a"),
+        ];
+
+    [Fact]
+    public void Every_facet_of_a_provider_element_changes_the_fingerprint()
+    {
+        DmProviderElement[] elements =
+        [
+            new DmPostgreSqlPolicy("p", "a", "b"),
+            new DmPostgreSqlPolicy("p2", "a", "b"),
+            new DmPostgreSqlPolicy("p", "a2", "b"),
+            new DmPostgreSqlPolicy("p", "a", "b2"),
+            new DmPostgreSqlPolicy("p", "a"),
+            new DmPostgreSqlPolicy("p", null, "a"),
+            new DmPostgreSqlPolicy("p", "a", "b", DmPostgreSqlPolicyCommand.Update),
+            new DmPostgreSqlPolicy("p", "a", "b", roles: ["r"]),
+            new DmPostgreSqlPolicy("p", "a", "b", isRestrictive: true),
+            new DmPostgreSqlPolicy("p", "a", "b", previousNames: ["r"]),
+            new DmPostgreSqlRowSecurity(),
+            new DmPostgreSqlRowSecurity(isForced: true),
+            new DmPostgreSqlGrant("r", DmPostgreSqlTablePrivileges.Select),
+            new DmPostgreSqlGrant("r2", DmPostgreSqlTablePrivileges.Select),
+            new DmPostgreSqlGrant("r", DmPostgreSqlTablePrivileges.ReadWrite),
+            new DmPostgreSqlDroppedPolicy("p"),
+            new DmPostgreSqlExclusionConstraint("p", "a"),
+            new DmPostgreSqlExclusionConstraint("p2", "a"),
+            new DmPostgreSqlExclusionConstraint("p", "b"),
+            new DmPostgreSqlExclusionConstraint("p", "a", ["r"]),
+            new DmPostgreSqlDroppedExclusionConstraint("p"),
+            new DmSqlServerNonclusteredPrimaryKey(),
+            new DmDroppedTrigger(DbProviderType.PostgreSql, "p"),
+            new DmDroppedTrigger(DbProviderType.Sqlite, "p"),
+            .. PostgreSqlTriggers(),
+            .. OtherTriggers(),
+        ];
+        var fingerprints = elements.Select(e =>
+        {
+            var table = Model();
+            table.ProviderElements = [e];
+            return DmTableFingerprint.Compute(table);
+        });
+        Assert.Equal(elements.Length, fingerprints.Distinct().Count());
+
+        // The order of roles means nothing
+        var (one, other) = (Model(), Model());
+        one.ProviderElements = [new DmPostgreSqlPolicy("p", "a", roles: ["r", "s"])];
+        other.ProviderElements = [new DmPostgreSqlPolicy("p", "a", roles: ["s", "r"])];
+        Assert.Equal(DmTableFingerprint.Compute(one), DmTableFingerprint.Compute(other));
+
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlPolicy("p"));
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlPolicy("p", "a", "b", DmPostgreSqlPolicyCommand.Select));
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlPolicy("p", "a", "b", DmPostgreSqlPolicyCommand.Insert));
+        Assert.Throws<ArgumentException>(() => new DmPostgreSqlPolicy(new string('p', 64), "a"));
     }
 
     [Fact]
@@ -192,6 +366,7 @@ public class DmTableFingerprintTests
         var table = Model();
         table.Columns[1].ReferencedSchemaName = null;
         table.ForeignKeyConstraints[0].ReferencedSchemaName = null;
+        table.ProviderElements = [];
         var actual = DmTableFingerprint.Compute(table);
 
         Assert.Equal(1, DmTableFingerprint.FormatVersion);
@@ -332,6 +507,7 @@ public class DmTableFingerprintTests
                     [new DmOrderedColumn("amount")]
                 ),
             ],
+            ProviderElements = [new DmPostgreSqlPolicy("org", "a = 1"), new DmPostgreSqlRowSecurity()],
         };
     }
 
@@ -379,6 +555,10 @@ public class DmTableFingerprintTests
             {
                 Set(v => v is null ? 7 : (int)v + 1);
             }
+            else if (propertyType == typeof(long?))
+            {
+                Set(v => v is null ? 7L : (long)v + 1);
+            }
             else if (propertyType == typeof(bool?))
             {
                 // Unstated, true and false are three different models.
@@ -424,6 +604,12 @@ public class DmTableFingerprintTests
                             ] = "mutated"
                     )
                 );
+                if (property.Name == nameof(DmColumn.Collations))
+                {
+                    // No column of the sample has one, so that its fingerprint stays what it was before there were collations
+                    continue;
+                }
+
                 into.Add(
                     (
                         $"{name}[changed]",
@@ -448,6 +634,11 @@ public class DmTableFingerprintTests
                 IList List(DmTable table) => (IList)property.GetValue(locate(table))!;
 
                 into.Add(($"{name}[-]", table => List(table).RemoveAt(0)));
+                if (elementType.IsAbstract)
+                {
+                    // Provider elements cannot change: Every_facet_of_a_provider_element_changes_the_fingerprint
+                    continue;
+                }
                 CollectMutations(elementType, table => List(table)[0]!, $"{name}[0]", into, unknown);
             }
             else if (propertyType.Namespace == typeof(DmTable).Namespace && propertyType.IsClass)

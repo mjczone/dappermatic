@@ -31,7 +31,14 @@ public partial class SqliteMethods
             throw new ArgumentException("Column name is required", nameof(column));
         }
 
+        RequireSupportedNames(new DmTable(column.SchemaName, column.TableName, [column]));
+
         var (_, tableName, columnName) = NormalizeNames(column.SchemaName, column.TableName, column.ColumnName);
+
+        column = await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
+        var newIndexes = new List<DmIndex>();
 
         return await AlterTableUsingRecreateTableStrategyAsync(
                 db,
@@ -41,13 +48,23 @@ public partial class SqliteMethods
                 {
                     return table.Columns.All(x => !x.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
                 },
-                table =>
+                (table, definition) =>
                 {
-                    table.Columns.Add(column);
-                    return table;
+                    RequireSupportedAutoIncrement(
+                        new DmTable(null, tableName, [.. table.Columns, column], table.PrimaryKeyConstraint),
+                        column
+                    );
+                    var constraints = new DmTable(null, tableName)
+                    {
+                        PrimaryKeyConstraint = table.PrimaryKeyConstraint,
+                    };
+                    definition.AddColumn(SqlInlineColumnDefinition(table, column, constraints, dbVersion));
+                    newIndexes.AddRange(constraints.Indexes);
                 },
                 tx: tx,
-                cancellationToken: cancellationToken
+                cancellationToken: cancellationToken,
+                newIndexes: newIndexes,
+                autoIncrementStart: column.AutoIncrementStart
             )
             .ConfigureAwait(false);
     }
@@ -71,6 +88,8 @@ public partial class SqliteMethods
         CancellationToken cancellationToken = default
     )
     {
+        // SQLite can take the name of a missing column in an index for a text, and creates the index without complaint
+        var droppedIndexes = new List<string>();
         return await AlterTableUsingRecreateTableStrategyAsync(
                 db,
                 schemaName,
@@ -79,13 +98,14 @@ public partial class SqliteMethods
                 {
                     return table.Columns.Any(x => x.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
                 },
-                table =>
+                (table, definition) =>
                 {
-                    table.Columns.RemoveAll(c => c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
-                    return table;
+                    definition.DropColumn(columnName);
+                    droppedIndexes.AddRange(table.Indexes.Where(i => i.Uses(columnName)).Select(i => i.IndexName));
                 },
                 tx: tx,
-                cancellationToken: cancellationToken
+                cancellationToken: cancellationToken,
+                droppedIndexes: droppedIndexes
             )
             .ConfigureAwait(false);
     }
@@ -124,16 +144,20 @@ public partial class SqliteMethods
                 schemaName,
                 tableName,
                 table => table.Columns.Any(c => c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase)),
-                table =>
+                (table, definition) =>
                 {
                     // The table was read from the database for this call, so its columns are this call's own
                     // and can be changed in place.
                     var column = table.Columns.First(c =>
                         c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase)
                     );
-                    column.SetProviderDataType(DbProviderType.Sqlite, sqlType.Trim());
                     column.IsNullable = isNullable;
-                    return table;
+                    definition.AlterColumn(
+                        columnName,
+                        sqlType.Trim(),
+                        isNullable,
+                        SqlInlineColumnNullable(column, sqlType).Trim()
+                    );
                 },
                 tx: tx,
                 cancellationToken: cancellationToken

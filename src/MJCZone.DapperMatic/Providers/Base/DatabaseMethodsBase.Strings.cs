@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Security;
@@ -32,7 +33,7 @@ public abstract partial class DatabaseMethodsBase
                         SELECT SCHEMA_NAME
                         FROM INFORMATION_SCHEMA.SCHEMATA
                         {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : "WHERE SCHEMA_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : "WHERE SCHEMA_NAME LIKE @where ESCAPE '!'"
             )}
                         ORDER BY SCHEMA_NAME
             """;
@@ -96,7 +97,7 @@ public abstract partial class DatabaseMethodsBase
                                 TABLE_TYPE = 'BASE TABLE'
                                 AND TABLE_SCHEMA = @schemaName
                                 {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                             ORDER BY TABLE_NAME
             """;
@@ -166,14 +167,22 @@ public abstract partial class DatabaseMethodsBase
         // stored on the column: DmColumn instances come from a process-wide DmTableFactory cache.
         var columnType = SqlColumnType(column, dbVersion);
 
-        sql.Append($"{SqlInlineColumnNameAndType(column, dbVersion)}");
+        var isGenerated = column.GetGeneratedExpression(ProviderType) is not null;
+        if (isGenerated)
+        {
+            sql.Append(SqlInlineGeneratedColumn(column, dbVersion));
+        }
+        else
+        {
+            sql.Append($"{SqlInlineColumnNameAndType(column, dbVersion)}");
 
-        sql.Append($" {SqlInlineColumnNullable(column, columnType)}");
+            sql.Append($" {SqlInlineColumnNullable(column, columnType)}");
+        }
 
         // Only add the primary key here if the primary key is a single column key
         // and doesn't already exist in the existing table constraints
         var tpkc = tableConstraints.PrimaryKeyConstraint;
-        if (
+        var hasInlineKey =
             column.IsPrimaryKey
             && (
                 tpkc == null
@@ -181,14 +190,15 @@ public abstract partial class DatabaseMethodsBase
                     tpkc.Columns.Count == 1
                     && tpkc.Columns[0].ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase)
                 )
-            )
-        )
+            );
+        if (hasInlineKey)
         {
             // Honour a constraint name supplied by the model; only generate one when none was given.
             var pkConstraintName = !string.IsNullOrWhiteSpace(tpkc?.ConstraintName)
                 ? tpkc!.ConstraintName
                 : DbProviderUtils.GeneratePrimaryKeyConstraintName(tableName, columnName);
             var pkInlineSql = SqlInlinePrimaryKeyColumnConstraint(
+                existingTable,
                 column,
                 pkConstraintName,
                 columnType,
@@ -221,6 +231,16 @@ public abstract partial class DatabaseMethodsBase
         }
 #endif
 
+        // An inline primary key brings this along
+        if (column.IsAutoIncrement && !hasInlineKey)
+        {
+            var autoIncrementSql = SqlInlineAutoIncrement(column, columnType);
+            if (!string.IsNullOrWhiteSpace(autoIncrementSql))
+            {
+                sql.Append($" {autoIncrementSql}");
+            }
+        }
+
         var defaultExpression = column.GetDefaultExpression(ProviderType);
         if (
             !string.IsNullOrWhiteSpace(defaultExpression)
@@ -243,6 +263,14 @@ public abstract partial class DatabaseMethodsBase
             );
             if (defaultConstraint != null)
             {
+                if (isGenerated)
+                {
+                    throw new ArgumentException(
+                        $"Column '{column.ColumnName}' is generated, so it cannot have a default.",
+                        nameof(column)
+                    );
+                }
+
                 sql.Append(
                     $" {SqlInlineDefaultColumnConstraint(defaultConstraint.ConstraintName, defaultConstraint.Expression)}"
                 );
@@ -492,7 +520,56 @@ public abstract partial class DatabaseMethodsBase
     /// <returns>A string representing the column name and its data type, suitable for use in SQL inline statements.</returns>
     protected virtual string SqlInlineColumnNameAndType(DmColumn column, Version dbVersion)
     {
-        return $"{QuoteName(column.ColumnName)} {SqlColumnType(column, dbVersion)}";
+        ArgumentNullException.ThrowIfNull(column);
+        var collate = column.GetCollation(ProviderType) is { } collation ? $" {SqlCollate(collation)}" : string.Empty;
+        return $"{QuoteName(column.ColumnName)} {SqlColumnType(column, dbVersion)}{collate}";
+    }
+
+    /// <summary>
+    /// Generates the clause that gives a column a collation.
+    /// </summary>
+    /// <param name="collation">The name of the collation.</param>
+    /// <returns>The clause.</returns>
+    /// <remarks>SQL Server and MySQL do not accept a collation in quotes, so the name is checked instead.</remarks>
+    protected virtual string SqlCollate(string collation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(collation);
+        return CollationName().IsMatch(collation)
+            ? $"COLLATE {collation}"
+            : throw new ArgumentException(
+                $"'{collation}' is not the name of a collation. It can have only letters, digits and underscores.",
+                nameof(collation)
+            );
+    }
+
+    /// <summary>
+    /// Generates the name, type, expression and nullability of a generated column.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <param name="dbVersion">The database version.</param>
+    /// <returns>The start of the column definition.</returns>
+    /// <remarks>
+    /// The nullability comes after the expression, and only when the column does not allow nulls, because MySQL does not
+    /// accept it before the expression, and MariaDB does not accept it at all.
+    /// </remarks>
+    protected virtual string SqlInlineGeneratedColumn(DmColumn column, Version dbVersion)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        return $"{SqlInlineColumnNameAndType(column, dbVersion)} {SqlGeneratedClause(column)}"
+            + (column.IsNullable && !column.IsPrimaryKey ? string.Empty : " NOT NULL");
+    }
+
+    /// <summary>
+    /// Generates the clause of a generated column with its expression.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <returns>The clause.</returns>
+    protected virtual string SqlGeneratedClause(DmColumn column)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        var expression = column.GetGeneratedExpression(ProviderType)!;
+        ValidateExpression(expression);
+        return $"GENERATED ALWAYS AS ({expression}) {(column.IsStored ? "STORED" : "VIRTUAL")}";
     }
 
     /// <summary>
@@ -505,13 +582,21 @@ public abstract partial class DatabaseMethodsBase
     {
         // A UNIQUE constraint does not imply NOT NULL. All supported providers permit NULLs in a
         // unique column (PostgreSQL, MySQL and SQLite allow many; SQL Server allows one), so only
-        // primary key membership forces NOT NULL here.
-        return column.IsNullable && !column.IsPrimaryKey ? " NULL" : " NOT NULL";
+        // primary key membership forces NOT NULL here, and so does a number that the database gives.
+        return column.IsNullable && !column.IsPrimaryKey && !column.IsAutoIncrement ? " NULL" : " NOT NULL";
     }
+
+    /// <summary>
+    /// Generates the words that make a constraint a primary key.
+    /// </summary>
+    /// <param name="table">The table, with its indexes.</param>
+    /// <returns>The part of the statement.</returns>
+    protected virtual string SqlPrimaryKey(DmTable table) => "PRIMARY KEY";
 
     /// <summary>
     /// Generates a string representing a PRIMARY KEY constraint clause for a specific column in SQL inline statements.
     /// </summary>
+    /// <param name="table">The table.</param>
     /// <param name="column">The DmColumn object containing the column details.</param>
     /// <param name="constraintName">The desired name for the PRIMARY KEY constraint. If null, a default name will be generated.</param>
     /// <param name="columnType">The already-resolved SQL data type for the column.</param>
@@ -521,6 +606,7 @@ public abstract partial class DatabaseMethodsBase
     /// </param>
     /// <returns>A string representing the PRIMARY KEY constraint clause for use in SQL inline statements.</returns>
     protected virtual string SqlInlinePrimaryKeyColumnConstraint(
+        DmTable table,
         DmColumn column,
         string constraintName,
         string columnType,
@@ -528,7 +614,7 @@ public abstract partial class DatabaseMethodsBase
     )
     {
         useTableConstraint = false;
-        return $"CONSTRAINT {QuoteName(constraintName)} PRIMARY KEY {(column.IsAutoIncrement ? SqlInlinePrimaryKeyAutoIncrementColumnConstraint(column, columnType) : string.Empty)}".Trim();
+        return $"CONSTRAINT {QuoteName(constraintName)} {SqlPrimaryKey(table)} {(column.IsAutoIncrement ? SqlInlinePrimaryKeyAutoIncrementColumnConstraint(column, columnType) : string.Empty)}".Trim();
     }
 
     /// <summary>
@@ -539,8 +625,20 @@ public abstract partial class DatabaseMethodsBase
     /// <returns>A string representing both the PRIMARY KEY and AUTOINCREMENT constraint clauses for use in SQL inline statements. If the column does not support identity or autoincrement, an empty string is returned.</returns>
     protected virtual string SqlInlinePrimaryKeyAutoIncrementColumnConstraint(DmColumn column, string columnType)
     {
-        return "IDENTITY(1,1)";
+        ArgumentNullException.ThrowIfNull(column);
+        return FormattableString.Invariant(
+            $"IDENTITY({column.AutoIncrementStart ?? 1},{column.AutoIncrementStep ?? 1})"
+        );
     }
+
+    /// <summary>
+    /// Generates the clause of an auto-incremented column that is not a primary key on its own.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <param name="columnType">The already-resolved SQL data type for the column.</param>
+    /// <returns>The clause, or an empty string when <see cref="CompleteAutoIncrementAsync"/> takes care of it.</returns>
+    protected virtual string SqlInlineAutoIncrement(DmColumn column, string columnType) =>
+        SqlInlinePrimaryKeyAutoIncrementColumnConstraint(column, columnType);
 
     /// <summary>
     /// Generates a string representing a DEFAULT constraint clause with a specified expression.
@@ -645,7 +743,7 @@ public abstract partial class DatabaseMethodsBase
             ? primaryKeyConstraint.ConstraintName
             : DbProviderUtils.GeneratePrimaryKeyConstraintName(table.TableName, pkColumnNames.ToArray());
         var pkColumnsCsv = string.Join(", ", pkColumnNames.Select(QuoteName));
-        return $"CONSTRAINT {QuoteName(pkConstrainName)} PRIMARY KEY ({pkColumnsCsv})";
+        return $"CONSTRAINT {QuoteName(pkConstrainName)} {SqlPrimaryKey(table)} ({pkColumnsCsv})";
     }
 
     /// <summary>
@@ -731,6 +829,27 @@ public abstract partial class DatabaseMethodsBase
             """.Trim();
     }
 
+    /// <summary>
+    /// Generates an SQL statement to create a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="definitions">The definitions of the columns and constraints, separated by commas.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlCreateTable(string? schemaName, string tableName, string definitions)
+    {
+        return $"CREATE TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} ({definitions}{Environment.NewLine}){SqlCreateTableOptions()};";
+    }
+
+    /// <summary>
+    /// Generates the table options that follow the definitions in a CREATE TABLE statement.
+    /// </summary>
+    /// <returns>The options with a leading space, or an empty string.</returns>
+    protected virtual string SqlCreateTableOptions()
+    {
+        return string.Empty;
+    }
+
     #endregion // Table Strings
 
     #region Column Strings
@@ -746,6 +865,60 @@ public abstract partial class DatabaseMethodsBase
     {
         return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} DROP COLUMN {QuoteName(columnName)}";
     }
+
+    /// <summary>
+    /// Generates an SQL statement that sets or removes the comment of a table or a column.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The name of the table, as the database has it.</param>
+    /// <param name="columnName">The name of the column, as the database has it, or null for the table itself.</param>
+    /// <param name="comment">The comment, or null to remove it.</param>
+    /// <returns>The SQL statement and its parameters, or null if it has none.</returns>
+    protected virtual (string sql, object? parameters) SqlSetComment(
+        string? schemaName,
+        string tableName,
+        string? columnName,
+        string? comment
+    ) => throw new NotSupportedException($"{ProviderType} has no comments.");
+
+    /// <summary>
+    /// Generates an SQL statement to add a column to a table.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnDefinition">The definition of the column, with its name.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlAddColumn(string? schemaName, string tableName, string columnDefinition)
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} ADD {columnDefinition}";
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to add a column to a table, with the keys that the database wants in the same statement.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <param name="columnDefinition">The definition of the column, with its name.</param>
+    /// <param name="tableConstraints">The keys and indexes that are created after the column if they do not exist by then.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlAddColumnWithKeys(DmColumn column, string columnDefinition, DmTable tableConstraints)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        return SqlAddColumn(column.SchemaName, column.TableName!, columnDefinition);
+    }
+
+    /// <summary>
+    /// Generates an SQL statement to rename a column.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="columnName">The current name of the column.</param>
+    /// <param name="newColumnName">The new name of the column.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlRenameColumn(string? schemaName, string tableName, string columnName, string newColumnName)
+    {
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} RENAME COLUMN {GetQuotedIdentifier(columnName)} TO {QuoteName(newColumnName)}";
+    }
+
     #endregion // Column Strings
 
     #region Check Constraint Strings
@@ -850,13 +1023,15 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="supportsOrderedKeysInConstraints">
     ///     A boolean value indicating whether the database system supports ordered keys (column ordering) in constraints. If true, column order will be included in the generated SQL statement.
     /// </param>
+    /// <param name="primaryKey">The words that make the constraint a primary key.</param>
     /// <returns>A SQL statement that adds a new PRIMARY KEY constraint with the given name and columns (including ordering, if supported) to the specified table in its schema.</returns>
     protected virtual string SqlAlterTableAddPrimaryKeyConstraint(
         string? schemaName,
         string tableName,
         string constraintName,
         DmOrderedColumn[] columns,
-        bool supportsOrderedKeysInConstraints
+        bool supportsOrderedKeysInConstraints,
+        string primaryKey
     )
     {
         var primaryKeyColumns = string.Join(
@@ -870,7 +1045,7 @@ public abstract partial class DatabaseMethodsBase
         return $"""
             ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}
                                 ADD CONSTRAINT {QuoteName(constraintName)}
-                                    PRIMARY KEY ({primaryKeyColumns})
+                                    {primaryKey} ({primaryKeyColumns})
             """;
     }
 
@@ -1003,25 +1178,39 @@ public abstract partial class DatabaseMethodsBase
     #region Index Strings
 
     /// <summary>
-    /// Generates a SQL statement to create an index on the specified table with the given name, column list, and uniqueness option.
+    /// Generates a SQL statement to create an index.
     /// </summary>
-    /// <param name="schemaName">The name of the schema containing the table. Can be null if not specified, indicating the default schema.</param>
-    /// <param name="tableName">The name of the table to create an index on.</param>
-    /// <param name="indexName">The desired name for the new index.</param>
-    /// <param name="columns">An array of DmOrderedColumn objects representing the columns to include in the index.</param>
-    /// <param name="isUnique">
-    ///     A boolean value indicating whether the created index should be a UNIQUE index. The default is false.
-    /// </param>
-    /// <returns>A SQL statement that creates an index with the given name, column list, and uniqueness option on the specified table in the provided schema.</returns>
-    protected virtual string SqlCreateIndex(
-        string? schemaName,
-        string tableName,
-        string indexName,
-        DmOrderedColumn[] columns,
-        bool isUnique = false
-    )
+    /// <param name="index">The index, which has only what the database supports.</param>
+    /// <returns>A SQL statement that creates the index.</returns>
+    protected virtual string SqlCreateIndex(DmIndex index)
     {
-        return $"CREATE {(isUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteName(indexName)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)} ({string.Join(", ", columns.Select(QuoteOrderedColumn))})";
+        return $"CREATE {(index.IsUnique ? "UNIQUE " : string.Empty)}INDEX {QuoteName(index.IndexName)}"
+            + $" ON {GetSchemaQualifiedIdentifierName(index.SchemaName, index.TableName)} {SqlIndexDefinition(index)}";
+    }
+
+    /// <summary>
+    /// Refuses an expression of an index or a generated column that could contain more than an expression.
+    /// </summary>
+    /// <param name="expression">The expression.</param>
+    protected virtual void ValidateExpression(string expression) =>
+        SqlExpressionValidator.ValidateCondition(expression, nameof(expression));
+
+    /// <summary>
+    /// Generates the part of a SQL statement that defines an index: its keys, included columns and condition.
+    /// </summary>
+    /// <param name="index">The index, which has only what the database supports.</param>
+    /// <returns>The part of the statement.</returns>
+    protected virtual string SqlIndexDefinition(DmIndex index)
+    {
+        ValidateIndexExpressions(index);
+
+        var sql = $"({string.Join(", ", index.Columns.Select(QuoteOrderedColumn))})";
+        if (index.IncludedColumns.Count > 0)
+        {
+            sql += $" INCLUDE ({string.Join(", ", index.IncludedColumns.Select(QuoteName))})";
+        }
+
+        return index.Condition is null ? sql : $"{sql} WHERE {index.Condition}";
     }
 
     /// <summary>
@@ -1044,13 +1233,53 @@ public abstract partial class DatabaseMethodsBase
     /// </summary>
     /// <param name="schemaName">The name of the schema to contain the new view. Can be null if not specified, indicating the default schema.</param>
     /// <param name="viewName">The desired name for the new view.</param>
-    /// <param name="definition">The SQL statement or expression defining the structure and data of the view.</param>
+    /// <param name="definition">The SELECT statement of the view, where <c>{schema}</c> stands for the schema of the view.</param>
     /// <returns>A SQL statement that creates a new view with the given name and definition in the specified schema.</returns>
     protected virtual string SqlCreateView(string? schemaName, string viewName, string definition)
     {
         SqlExpressionValidator.ValidateViewDefinition(definition, nameof(definition));
-        return $"CREATE VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} AS {definition}";
+        return $"CREATE VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} AS {ReplaceSchemaPlaceholder(schemaName, definition)}";
     }
+
+    /// <summary>
+    /// Generates the SQL statements that replace the definition of a view.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="definition">The new definition.</param>
+    /// <returns>The SQL statements, which run together.</returns>
+    protected virtual IReadOnlyList<string> SqlUpdateView(string? schemaName, string viewName, string definition) =>
+        [SqlDropView(schemaName, viewName), SqlCreateView(schemaName, viewName, definition)];
+
+    /// <summary>
+    /// Generates the SQL statements that rename a view.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="newViewName">The new name.</param>
+    /// <param name="definition">The definition of the view, for a database that has to create it again.</param>
+    /// <returns>The SQL statements, which run together.</returns>
+    protected virtual IReadOnlyList<string> SqlRenameView(
+        string? schemaName,
+        string viewName,
+        string newViewName,
+        string definition
+    ) => [SqlDropView(schemaName, viewName), SqlCreateView(schemaName, newViewName, definition)];
+
+    /// <summary>
+    /// Replaces <c>{schema}</c> in SQL that an application wrote. A database without schemas gets the name without it.
+    /// </summary>
+    /// <param name="schemaName">The schema, or null for the default schema.</param>
+    /// <param name="sql">The SQL.</param>
+    /// <returns>The SQL to run.</returns>
+    protected string ReplaceSchemaPlaceholder(string? schemaName, string sql) =>
+        SupportsSchemas
+            ? sql.Replace(
+                "{schema}",
+                GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema),
+                StringComparison.Ordinal
+            )
+            : sql.Replace("{schema}.", string.Empty, StringComparison.Ordinal);
 
     /// <summary>
     /// Generates a SQL statement and any required parameters to retrieve a list of view names from the specified schema that match the given filter.
@@ -1078,7 +1307,7 @@ public abstract partial class DatabaseMethodsBase
                 string.IsNullOrWhiteSpace(schemaName) ? string.Empty : " AND TABLE_SCHEMA = @schemaName"
             )}
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 TABLE_NAME
@@ -1115,7 +1344,7 @@ public abstract partial class DatabaseMethodsBase
                 string.IsNullOrWhiteSpace(schemaName) ? string.Empty : " AND TABLE_SCHEMA = @schemaName"
             )}
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 TABLE_NAME
@@ -1167,6 +1396,175 @@ public abstract partial class DatabaseMethodsBase
         return !string.IsNullOrEmpty(functionPart) && functionPart.All(c => char.IsLetterOrDigit(c) || c == '_');
     }
     #endregion // View Strings
+
+    #region Sequence Strings
+
+    /// <summary>
+    /// Ends the last line of a part of a statement when it can have a comment, which would hide what comes after it.
+    /// </summary>
+    /// <param name="sql">The part of the statement.</param>
+    /// <returns>The same part, which more can follow.</returns>
+    protected static string EndComment(string sql)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        return sql.Contains("--", StringComparison.Ordinal) || sql.Contains('#', StringComparison.Ordinal) ? $"{sql}\n" : sql;
+    }
+
+    /// <summary>
+    /// Creates SQL that reads the sequences of a schema.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="sequenceNameFilter">Optional filter for sequence names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetSequences(string? schemaName, string? sequenceNameFilter = null) =>
+        throw new NotSupportedException($"{ProviderType} has no sequences.");
+
+    /// <summary>
+    /// Creates SQL for a sequence. It states every number, because the databases have different defaults.
+    /// </summary>
+    /// <param name="sequence">The sequence.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateSequence(DmSequence sequence)
+    {
+        var type = SqlSequenceType(sequence.DotnetType);
+        return $"CREATE SEQUENCE {GetSchemaQualifiedIdentifierName(sequence.SchemaName, sequence.SequenceName)}"
+            + (type is null ? string.Empty : $" AS {type}")
+            + string.Create(CultureInfo.InvariantCulture, $" START WITH {ResolveSequence(sequence).Start}")
+            + SqlSequenceOptions(sequence);
+    }
+
+    /// <summary>
+    /// Creates SQL that changes a sequence. It goes on from the number it has reached.
+    /// </summary>
+    /// <param name="stored">The sequence as it exists in the database.</param>
+    /// <param name="sequence">The sequence as it must become.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlAlterSequence(DmSequence stored, DmSequence sequence) =>
+        $"ALTER SEQUENCE {GetSchemaQualifiedIdentifierName(sequence.SchemaName, stored.SequenceName)}"
+        + $"{SqlSequenceStart(sequence)}{SqlSequenceOptions(sequence)}";
+
+    /// <summary>
+    /// Creates the clause that gives an existing sequence another first number. The databases refuse a new lowest number that is
+    /// above the first one.
+    /// </summary>
+    /// <param name="sequence">The sequence as it must become.</param>
+    /// <returns>The clause with a space before it, or nothing when the database cannot do this.</returns>
+    protected string SqlSequenceStart(DmSequence sequence) =>
+        CanAlterSequenceStart
+            ? string.Create(CultureInfo.InvariantCulture, $" START WITH {ResolveSequence(sequence).Start}")
+            : string.Empty;
+
+    /// <summary>
+    /// Creates SQL that renames a sequence.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="sequenceName">Sequence name.</param>
+    /// <param name="newSequenceName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameSequence(string? schemaName, string sequenceName, string newSequenceName) =>
+        $"ALTER SEQUENCE {GetSchemaQualifiedIdentifierName(schemaName, sequenceName)} RENAME TO {QuoteName(newSequenceName)}";
+
+    /// <summary>
+    /// Creates SQL that drops a sequence.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="sequenceName">Sequence name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropSequence(string? schemaName, string sequenceName) =>
+        $"DROP SEQUENCE {GetSchemaQualifiedIdentifierName(schemaName, sequenceName)}";
+
+    /// <summary>
+    /// Creates the part of a statement that sets the step, the limits, the cycle and the cache of a sequence.
+    /// </summary>
+    /// <param name="sequence">The sequence.</param>
+    /// <returns>The clauses, with a space before each.</returns>
+    protected virtual string SqlSequenceOptions(DmSequence sequence)
+    {
+        var (_, min, max) = ResolveSequence(sequence);
+        return string.Create(
+                CultureInfo.InvariantCulture,
+                $" INCREMENT BY {sequence.IncrementBy} MINVALUE {min} MAXVALUE {max}"
+            )
+            + $" {SqlSequenceCycle(sequence.IsCycling)}"
+            + (sequence.CacheSize is { } size ? $" {SqlSequenceCache(size)}" : string.Empty);
+    }
+
+    /// <summary>
+    /// Creates the clause that says whether a sequence starts again after its last number.
+    /// </summary>
+    /// <param name="isCycling">Whether it starts again.</param>
+    /// <returns>SQL clause.</returns>
+    protected virtual string SqlSequenceCycle(bool isCycling) => isCycling ? "CYCLE" : "NO CYCLE";
+
+    /// <summary>
+    /// Creates the clause that sets how many numbers of a sequence the server prepares.
+    /// </summary>
+    /// <param name="cacheSize">How many, where 0 is none.</param>
+    /// <returns>SQL clause.</returns>
+    protected virtual string SqlSequenceCache(int cacheSize) =>
+        cacheSize <= 0 ? "NO CACHE" : string.Create(CultureInfo.InvariantCulture, $"CACHE {cacheSize}");
+
+    /// <summary>
+    /// Gets the SQL type of the numbers of a sequence, or null when a sequence has no type in this database.
+    /// </summary>
+    /// <param name="type">The .NET type.</param>
+    /// <returns>The SQL type, or null.</returns>
+    /// <exception cref="NotSupportedException">A sequence cannot have this type.</exception>
+    protected virtual string? SqlSequenceType(Type type) =>
+        type == typeof(short) ? "smallint"
+        : type == typeof(int) ? "int"
+        : type == typeof(long) ? "bigint"
+        : throw new NotSupportedException(
+            $"A sequence of {ProviderType} cannot have numbers of type '{type?.Name}'. Use short, int or long."
+        );
+
+    #endregion // Sequence Strings
+
+    #region Function Strings
+
+    /// <summary>
+    /// Creates SQL that creates a function.
+    /// </summary>
+    /// <param name="function">The function.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateFunction(DmProviderFunction function) =>
+        throw new NotSupportedException($"{ProviderType} has no functions.");
+
+    /// <summary>
+    /// Creates the SQL statements that rename a function.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <param name="newFunctionName">The new name.</param>
+    /// <returns>SQL statements.</returns>
+    protected virtual IReadOnlyList<string> SqlRenameFunction(DmProviderFunction stored, string newFunctionName) =>
+        throw new NotSupportedException($"{ProviderType} has no functions.");
+
+    /// <summary>
+    /// Creates SQL that drops a function.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropFunction(DmProviderFunction stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        return $"DROP FUNCTION {QualifyFunction(stored)}";
+    }
+
+    /// <summary>
+    /// Writes the name of a function that exists.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <returns>The name, with its schema and in quotes.</returns>
+    protected string QualifyFunction(DmProviderFunction stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        var name = QuoteStoredName(stored.FunctionName);
+        return SupportsSchemas && (stored.SchemaName ?? DefaultSchema) is { Length: > 0 } schemaName
+            ? $"{QuoteStoredName(schemaName)}.{name}"
+            : name;
+    }
+
+    #endregion // Function Strings
 
     /// <summary>
     /// Determines whether an unprefixed ("any provider") data type can safely be used by this provider.

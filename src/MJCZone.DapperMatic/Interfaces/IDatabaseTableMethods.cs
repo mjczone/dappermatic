@@ -68,6 +68,7 @@ public interface IDatabaseTableMethods
     /// <param name="uniqueConstraints">The unique constraints.</param>
     /// <param name="foreignKeyConstraints">The foreign key constraints.</param>
     /// <param name="indexes">The indexes.</param>
+    /// <param name="comment">A text that the database keeps with the table. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task that represents the asynchronous operation. The task result contains a boolean indicating whether the table was created.</returns>
@@ -82,6 +83,7 @@ public interface IDatabaseTableMethods
         DmUniqueConstraint[]? uniqueConstraints = null,
         DmForeignKeyConstraint[]? foreignKeyConstraints = null,
         DmIndex[]? indexes = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
@@ -186,6 +188,25 @@ public interface IDatabaseTableMethods
         IDbConnection db,
         string? schemaName,
         string tableName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Changes the comment of a table if the table exists.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="comment">The new comment, or null or an empty text to remove it.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the table exists and now has the comment, otherwise false. Always false on SQLite, which has no comments.</returns>
+    Task<bool> AlterTableCommentIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string? comment,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );

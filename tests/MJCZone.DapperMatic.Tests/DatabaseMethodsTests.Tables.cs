@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Dapper;
 using MJCZone.DapperMatic.Models;
 
@@ -364,6 +365,45 @@ public abstract partial class DatabaseMethodsTests
         Assert.Contains(userTable.CheckConstraints, c => c.ConstraintName == "CK_User_Status_Valid");
 
         Output.WriteLine("✅ Configuration with all options applied successfully");
+    }
+
+    // SQL Server refuses to drop a table while it keeps the history of the table.
+    [Fact]
+    protected virtual async Task A_temporal_table_is_dropped_and_its_history_stays_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        if (db.GetDbProviderType() != DbProviderType.SqlServer)
+        {
+            return;
+        }
+
+        await db.ExecuteAsync(
+            """
+            CREATE TABLE dm_temporal (
+                id int CONSTRAINT pk_dm_temporal PRIMARY KEY,
+                name nvarchar(20) INDEX ix_dm_temporal,
+                valid_from datetime2 GENERATED ALWAYS AS ROW START NOT NULL,
+                valid_to datetime2 GENERATED ALWAYS AS ROW END NOT NULL,
+                PERIOD FOR SYSTEM_TIME (valid_from, valid_to)
+            ) WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.dm_temporal_history))
+            """
+        );
+        await db.ExecuteAsync("INSERT INTO dm_temporal (id, name) VALUES (1, 'old')");
+        await db.ExecuteAsync("UPDATE dm_temporal SET name = 'new'");
+
+        // A drop that fails leaves the versioning on
+        await db.ExecuteAsync("CREATE TABLE dm_temporal_user (id int REFERENCES dm_temporal (id))");
+        await Assert.ThrowsAnyAsync<DbException>(() => db.DropTableIfExistsAsync(null, "dm_temporal"));
+        Assert.Equal(
+            2,
+            await db.ExecuteScalarAsync<int>("SELECT OBJECTPROPERTY(OBJECT_ID('dm_temporal'), 'TableTemporalType')")
+        );
+        await db.DropTableIfExistsAsync(null, "dm_temporal_user");
+
+        Assert.True(await db.DropTableIfExistsAsync(null, "dm_temporal"));
+        Assert.False(await db.DoesTableExistAsync(null, "dm_temporal"));
+        Assert.Equal("old", await db.ExecuteScalarAsync<string>("SELECT name FROM dm_temporal_history"));
+        Assert.True(await db.DropTableIfExistsAsync(null, "dm_temporal_history"));
     }
 }
 

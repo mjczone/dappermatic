@@ -44,6 +44,7 @@ export default defineConfig({
             { text: "Configuration", link: "/guide/configuration" },
             { text: "Migrations", link: "/guide/migrations" },
             { text: "Errors and Sessions", link: "/guide/errors-and-sessions" },
+            { text: "Triggers", link: "/guide/triggers" },
             { text: "Row-Level Security", link: "/guide/row-level-security" },
             { text: "Dapper Type Mapping", link: "/guide/dml-query-support" },
             {
@@ -60,7 +61,12 @@ export default defineConfig({
                     { text: "Table Methods", link: "/guide/extension-methods/table-methods" },
                     { text: "Column Methods", link: "/guide/extension-methods/column-methods" },
                     { text: "View Methods", link: "/guide/extension-methods/view-methods" },
+                    { text: "Sequence Methods", link: "/guide/extension-methods/sequence-methods" },
                     { text: "Reconciliation Methods", link: "/guide/extension-methods/reconciliation-methods" },
+                    { text: "PostgreSQL Methods", link: "/guide/extension-methods/postgresql-methods" },
+                    { text: "SQL Server Methods", link: "/guide/extension-methods/sql-server-methods" },
+                    { text: "MySQL Methods", link: "/guide/extension-methods/mysql-methods" },
+                    { text: "SQLite Methods", link: "/guide/extension-methods/sqlite-methods" },
                   ],
                 },
                 {

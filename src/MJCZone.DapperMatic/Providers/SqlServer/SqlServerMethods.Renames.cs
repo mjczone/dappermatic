@@ -83,18 +83,7 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken
     )
     {
-        await ExecuteAsync(
-                db,
-                "sp_rename @objname, @newname, @objtype",
-                new
-                {
-                    objname = objectName,
-                    newname = NormalizeName(newName),
-                    objtype = objectType,
-                },
-                tx: tx,
-                cancellationToken: cancellationToken
-            )
-            .ConfigureAwait(false);
+        var (sql, parameters) = SqlRename(objectName, NormalizeName(newName), objectType);
+        await ExecuteAsync(db, sql, parameters, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 }

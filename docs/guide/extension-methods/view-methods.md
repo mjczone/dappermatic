@@ -11,6 +11,7 @@ View methods provide comprehensive functionality for managing database views acr
   - [CreateViewIfNotExistsAsync (Parameters)](#createviewifnotexistsasync-parameters) - Create with individual parameters
 - [View Modification](#view-modification)
   - [UpdateViewIfExistsAsync](#updateviewifexistsasync) - Update existing view definition
+  - [RenameViewIfExistsAsync](#renameviewifexistsasync) - Rename a view
 - [View Discovery](#view-discovery)
   - [GetViewNamesAsync](#getviewnamesasync-names-only) - Get list of view names with filtering
   - [GetViewsAsync](#getviewsasync-full-models) - Get complete view models with definitions
@@ -77,6 +78,19 @@ else
     Console.WriteLine("View 'vw_active_employees' already existed");
 }
 ```
+
+You can also pass a class that has the [`[DmView]`](../data-annotations#dmviewattribute) attribute:
+
+```csharp
+[DmView("SELECT id, email FROM {schema}.employees WHERE is_active = 1", schemaName: "app", viewName: "active_employees")]
+public class ActiveEmployee { }
+
+await connection.CreateViewIfNotExistsAsync<ActiveEmployee>();
+```
+
+The other methods accept the class too, such as `DoesViewExistAsync<ActiveEmployee>()` and `DropViewIfExistsAsync<ActiveEmployee>()`.
+
+The definition cannot contain SQL comments. DapperMatic refuses them.
 
 **Parameters:**
 
@@ -163,9 +177,9 @@ bool updated = await connection.UpdateViewIfExistsAsync(
         e.last_name,
         e.email,
         e.hire_date,
-        e.termination_date, -- Added termination date
+        e.termination_date,
         d.department_name,
-        d.department_code    -- Added department code
+        d.department_code
     FROM app.employees e
     INNER JOIN app.departments d ON e.department_id = d.department_id
     WHERE e.is_active = 1
@@ -201,6 +215,34 @@ bool updated = await connection.UpdateViewIfExistsAsync(
 - `cancellationToken` (optional) - Cancellation token
 
 **Returns:** `bool` - `true` if view was updated, `false` if it didn't exist
+
+You can also pass a `DmView`, or a class with `[DmView]`: `UpdateViewIfExistsAsync<ActiveEmployee>()`.
+
+If the database refuses the new definition, the old view stays. The permissions on the view stay too.
+
+PostgreSQL changes the view itself if you only add columns at the end. For any other change, DapperMatic drops the view and creates it again, with its owner, comments, permissions, triggers and rules. PostgreSQL refuses this while another view uses this one.
+
+To update your views together with your tables, [register them with the migrator](../migrations#views-functions-and-sequences). The migrator also handles views that use each other.
+
+### RenameViewIfExistsAsync
+
+Rename a view.
+
+```csharp
+bool renamed = await connection.RenameViewIfExistsAsync("app", "active_users", "current_users");
+```
+
+**Parameters:**
+
+- `schemaName` - Schema containing the view
+- `viewName` - Current name of the view
+- `newViewName` - New name of the view
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if the view was renamed, `false` if it did not exist
+
+On PostgreSQL, the permissions on the view stay. On SQL Server, MySQL and MariaDB, give them again for the new name.
 
 ## View Discovery
 
@@ -391,8 +433,7 @@ public async Task CreateSecurityViewsAsync(IDbConnection connection)
                 department_name,
                 hire_date,
                 job_title
-              FROM hr.vw_employee_details
-              -- Salary information excluded for security",
+              FROM hr.vw_employee_details",
             tx: transaction
         );
 

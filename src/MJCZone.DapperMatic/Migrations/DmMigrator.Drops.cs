@@ -15,6 +15,11 @@ public sealed partial class DmMigrator
     /// </summary>
     private const string DroppedMark = "dropped";
 
+    /// <summary>
+    /// What the ledger has instead of a fingerprint for a table whose first model is not complete yet.
+    /// </summary>
+    private const string PendingMark = "pending";
+
     private readonly List<(string? SchemaName, string TableName)> _drops = [];
 
     /// <summary>
@@ -27,7 +32,8 @@ public sealed partial class DmMigrator
     /// <para>
     /// The table is dropped once. The ledger records it, so a table created under the same name later is left alone,
     /// even by a forced run. An
-    /// older version of the application that still has the table's model does not create it again.
+    /// older version of the application that still has the table's model does not create it again, unless this version was
+    /// the first to migrate the schema: its ledger then knows no model of the table.
     /// </para>
     /// <para>
     /// A table that something else still uses, such as another table's foreign key, is not dropped, and the next run
@@ -78,6 +84,7 @@ public sealed partial class DmMigrator
             .Concat(model.CheckConstraints.Select(c => c.ConstraintName))
             .Concat(model.DefaultConstraints.Select(c => c.ConstraintName))
             .Concat(model.ForeignKeyConstraints.Select(c => c.ConstraintName))
+            .Concat(model.ProviderElements.Where(e => !e.IsDrop).Select(e => e.Name))
             .Any(name => name is not null && names.Contains(name, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -114,7 +121,8 @@ public sealed partial class DmMigrator
                 );
             }
 
-            if (Options.ApplyDrops && (!rows.TryGetValue(key, out var row) || row.ModelHash != DroppedMark))
+            // Dropped once, it can have been created again since, by a newer version of the application
+            if (Options.ApplyDrops && !(rows.TryGetValue(key, out var row) && WasDropped(row, "Table")))
             {
                 pending[key] = new TableDrop(schemaName, tableName, key);
             }
@@ -133,6 +141,7 @@ public sealed partial class DmMigrator
         TableStateLedger ledger,
         List<TableDrop> drops,
         List<DmTableState> changing,
+        List<DmTable> withElements,
         Dictionary<string, DmTableReconciliationResult> reconciliations,
         Dictionary<string, LedgerRow> rows,
         CancellationToken cancellationToken
@@ -181,8 +190,10 @@ public sealed partial class DmMigrator
                         DmReconcileElements.None,
                         applySafeAlterations: false,
                         applyDrops: true,
+                        providerElementsFollow: true,
                         tx,
-                        cancellationToken
+                        cancellationToken,
+                        withElements
                     )
                     .ConfigureAwait(false);
                 await RecordReplacedAsync(db, tx, ledger, state, [], again.Dropped, rows, cancellationToken).ConfigureAwait(false);
@@ -196,12 +207,20 @@ public sealed partial class DmMigrator
                     Altered = before.Altered,
                     Renamed = before.Renamed,
                     Dropped = [.. before.Dropped, .. again.Dropped],
+                    ReplacedIndexes = before.ReplacedIndexes,
+                    UpdatedGeneratedColumns = before.UpdatedGeneratedColumns,
+                    UpdatedCollations = before.UpdatedCollations,
+                    UpdatedComments = before.UpdatedComments,
+                    ReducedIndexes = before.ReducedIndexes,
+                    IgnoredIndexes = before.IgnoredIndexes,
                     Drift = before.Drift,
                     Blocked =
                     [
                         .. before.Blocked.Where(b => !IsDeclaredDrop(state.Model, b)),
                         .. again.Blocked.Where(b => IsDeclaredDrop(state.Model, b)),
                     ],
+                    ReleasedProviderElements = [.. before.ReleasedProviderElements, .. again.ReleasedProviderElements],
+                    ReleasedElsewhere = [.. before.ReleasedElsewhere, .. again.ReleasedElsewhere],
                 };
             }
         }
@@ -224,12 +243,12 @@ public sealed partial class DmMigrator
         var tables = new List<(TableDrop Drop, DmTable Table, List<string> ReferencedBy)>();
         foreach (var drop in drops)
         {
-            if (await db.GetTableAsync(drop.SchemaName, drop.TableName, tx, cancellationToken).ConfigureAwait(false) is not { } table)
+            if (await methods.GetTableAsync(db, drop.SchemaName, drop.TableName, tx, cancellationToken).ConfigureAwait(false) is not { } table)
             {
                 continue;
             }
 
-            var refusals = await methods.GetChangeRefusalsAsync(db, table, tx, cancellationToken).ConfigureAwait(false);
+            var refusals = await methods.GetChangeRefusalsAsync(db, table, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (refusals.ForTableDrop() is null)
             {
                 var references = await DbConnectionExtensions
@@ -284,7 +303,8 @@ public sealed partial class DmMigrator
     {
         DmTableDropResult Blocked(string reason) => new() { TableKey = drop.TableKey, Blocked = reason };
 
-        var table = await db.GetTableAsync(drop.SchemaName, drop.TableName, tx, cancellationToken).ConfigureAwait(false);
+        var methods = DatabaseMethodsProvider.GetMethods(db);
+        var table = await methods.GetTableAsync(db, drop.SchemaName, drop.TableName, tx, cancellationToken).ConfigureAwait(false);
         if (table is null)
         {
             return new DmTableDropResult { TableKey = drop.TableKey };
@@ -299,8 +319,7 @@ public sealed partial class DmMigrator
             return Blocked($"{reference} references it");
         }
 
-        var methods = DatabaseMethodsProvider.GetMethods(db);
-        var refusals = await methods.GetChangeRefusalsAsync(db, table, tx, cancellationToken).ConfigureAwait(false);
+        var refusals = await methods.GetChangeRefusalsAsync(db, table, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (refusals.ForTableDrop() is { } reason)
         {
             return Blocked(reason);
@@ -332,9 +351,9 @@ public sealed partial class DmMigrator
     {
         rows.TryGetValue(drop.TableKey, out var row);
         var history = RenameHistory.Parse(row?.RenameHistory);
-        if (row is not null && row.ModelHash != DroppedMark)
+        if (row?.ModelHash != DroppedMark)
         {
-            history.Add(new RenameHistoryEntry(row.ModelHash, DateTime.UtcNow, [$"dropped Table '{drop.TableName}'"]));
+            history.Add(new RenameHistoryEntry(RecordedModel(row), DateTime.UtcNow, [$"dropped Table '{drop.TableName}'"]));
         }
 
         var serialized = RenameHistory.Serialize(history);

@@ -42,6 +42,11 @@ public enum DmMigrationEventKind
     TablePending,
 
     /// <summary>
+    /// The model declares an index that this database can have only without a part of it, or not at all.
+    /// </summary>
+    IndexNotSupported,
+
+    /// <summary>
     /// A table declared as dropped was dropped.
     /// </summary>
     TableDropped,
@@ -56,6 +61,41 @@ public enum DmMigrationEventKind
     /// <see cref="DmMigrationOptions.DeadlockRetries"/> allows.
     /// </summary>
     Retrying,
+
+    /// <summary>
+    /// The declaration of a sequence, function or view did not change.
+    /// </summary>
+    ObjectUnchanged,
+
+    /// <summary>
+    /// A newer declaration of a sequence, function or view replaced this one.
+    /// </summary>
+    ObjectSuperseded,
+
+    /// <summary>
+    /// A sequence, function or view was created or changed.
+    /// </summary>
+    ObjectApplied,
+
+    /// <summary>
+    /// The database refused a sequence, function or view. The next run tries again.
+    /// </summary>
+    ObjectPending,
+
+    /// <summary>
+    /// The database cannot have a registered sequence, function or view.
+    /// </summary>
+    ObjectNotSupported,
+
+    /// <summary>
+    /// A sequence, function or view declared as dropped was dropped.
+    /// </summary>
+    ObjectDropped,
+
+    /// <summary>
+    /// A sequence, function or view declared as dropped could not be dropped. The next run tries again.
+    /// </summary>
+    ObjectDropPending,
 
     /// <summary>
     /// The run finished.

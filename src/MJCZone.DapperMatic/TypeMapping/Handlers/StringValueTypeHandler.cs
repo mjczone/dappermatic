@@ -28,7 +28,7 @@ internal sealed class StringValueTypeHandler<T> : SqlMapper.TypeHandler<T>
     /// <inheritdoc />
     public override void SetValue(IDbDataParameter parameter, T? value)
     {
-        parameter.Value = value is null ? DBNull.Value : _format(value);
+        ProviderParameter.SetText(parameter, value is null ? null : _format(value));
     }
 
     /// <inheritdoc />

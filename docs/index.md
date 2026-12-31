@@ -25,6 +25,11 @@ features:
   - icon: 🗄️
     title: Multi-Provider Support
     details: Works seamlessly with SQL Server, MySQL/MariaDB, PostgreSQL, and SQLite
+  - icon: 🔄
+    title: Migrations from Your Models
+    details: Update your tables to match your models when your application starts, with declared renames and drops
+    link: /guide/migrations
+    linkText: Read about migrations
   - icon: 🛡️
     title: Type-Safe Operations
     details: Strongly-typed C# API prevents runtime errors and improves developer experience

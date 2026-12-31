@@ -58,3 +58,27 @@ public abstract class MySqlDapperMaticDmlTests<TDatabaseFixture>(TDatabaseFixtur
         return db;
     }
 }
+
+// The other classes use the older driver, wrapped in a logging connection. This one uses the driver most applications
+// use today, unwrapped, as an application would: type handlers decide what to do from the driver's own parameter type,
+// and drivers differ in what they accept and return.
+
+/// <summary>
+/// DapperMatic DML type mapping tests for MySQL 8.4 through MySqlConnector.
+/// </summary>
+public class MySql_84_MySqlConnector_DapperMaticDmlTests(MySql_84_DatabaseFixture fixture, ITestOutputHelper output)
+    : DapperMaticDmlTypeMappingTests(output),
+        IClassFixture<MySql_84_DatabaseFixture>
+{
+    public override async Task<IDbConnection> OpenConnectionAsync()
+    {
+        var builder = new MySqlConnector.MySqlConnectionStringBuilder(fixture.ConnectionString)
+        {
+            SslMode = MySqlConnector.MySqlSslMode.None,
+            AllowPublicKeyRetrieval = true,
+        };
+        var db = new MySqlConnector.MySqlConnection(builder.ConnectionString);
+        await db.OpenAsync();
+        return db;
+    }
+}

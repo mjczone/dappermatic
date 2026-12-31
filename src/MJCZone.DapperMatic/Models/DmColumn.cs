@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 
 namespace MJCZone.DapperMatic.Models;
 
@@ -13,7 +14,10 @@ public class DmColumn
     private Func<DbProviderType, string>? _defaultExpressionFunc;
     private string? _checkExpression;
     private Func<DbProviderType, string>? _checkExpressionFunc;
+    private string? _generatedExpression;
+    private Func<DbProviderType, string>? _generatedExpressionFunc;
     private Dictionary<DbProviderType, string> _providerDataTypes = new();
+    private Dictionary<DbProviderType, string> _collations = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DmColumn"/> class.
@@ -45,6 +49,10 @@ public class DmColumn
     /// <param name="checkExpression">The check expression.</param>
     /// <param name="checkExpressionFunc">The check expression function for provider-specific checks.</param>
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
+    /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
+    /// <param name="generatedExpressionFunc">A function that returns that expression for each database.</param>
+    /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collations">The name of the collation in each database. See <see cref="Collations"/>.</param>
     [SetsRequiredMembers]
     public DmColumn(
         string columnName,
@@ -68,7 +76,11 @@ public class DmColumn
         Func<DbProviderType, string>? defaultExpressionFunc = null,
         string? checkExpression = null,
         Func<DbProviderType, string>? checkExpressionFunc = null,
-        string? referencedSchemaName = null
+        string? referencedSchemaName = null,
+        string? generatedExpression = null,
+        Func<DbProviderType, string>? generatedExpressionFunc = null,
+        bool isStored = false,
+        Dictionary<DbProviderType, string>? collations = null
     )
         : this(
             null,
@@ -94,7 +106,11 @@ public class DmColumn
             defaultExpressionFunc,
             checkExpression,
             checkExpressionFunc,
-            referencedSchemaName
+            referencedSchemaName,
+            generatedExpression,
+            generatedExpressionFunc,
+            isStored,
+            collations
         ) { }
 
     /// <summary>
@@ -124,6 +140,10 @@ public class DmColumn
     /// <param name="checkExpression">The check expression.</param>
     /// <param name="checkExpressionFunc">The check expression function for provider-specific checks.</param>
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
+    /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
+    /// <param name="generatedExpressionFunc">A function that returns that expression for each database.</param>
+    /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collations">The name of the collation in each database. See <see cref="Collations"/>.</param>
     [SetsRequiredMembers]
     public DmColumn(
         string? schemaName,
@@ -149,7 +169,11 @@ public class DmColumn
         Func<DbProviderType, string>? defaultExpressionFunc = null,
         string? checkExpression = null,
         Func<DbProviderType, string>? checkExpressionFunc = null,
-        string? referencedSchemaName = null
+        string? referencedSchemaName = null,
+        string? generatedExpression = null,
+        Func<DbProviderType, string>? generatedExpressionFunc = null,
+        bool isStored = false,
+        Dictionary<DbProviderType, string>? collations = null
     )
     {
         SchemaName = schemaName;
@@ -176,6 +200,10 @@ public class DmColumn
         CheckExpressionFunc = checkExpressionFunc;
         DefaultExpression = defaultExpression;
         DefaultExpressionFunc = defaultExpressionFunc;
+        GeneratedExpression = generatedExpression;
+        GeneratedExpressionFunc = generatedExpressionFunc;
+        IsStored = isStored;
+        _collations = collations ?? [];
     }
 
     /// <summary>
@@ -205,7 +233,19 @@ public class DmColumn
     /// <remarks>
     /// The provider data type should include the length, precision, and scale if applicable.
     /// </remarks>
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<DbProviderType, string> ProviderDataTypes => _providerDataTypes;
+
+    /// <summary>
+    /// Gets the name of the collation in each database. A collation decides how the database compares and sorts text.
+    /// </summary>
+    /// <remarks>
+    /// Without a name for a database, that database decides, and reconciliation does not compare the collation. A name for
+    /// <see cref="DbProviderType.Other"/> counts in every database without a name of its own. A column that DapperMatic reads
+    /// has a name only when it would get another collation without one.
+    /// </remarks>
+    [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
+    public Dictionary<DbProviderType, string> Collations => _collations;
 
     /// <summary>
     /// Gets or sets the length of the column.
@@ -316,6 +356,66 @@ public class DmColumn
     }
 
     /// <summary>
+    /// Gets or sets the expression that the database calculates the column from, or null for an ordinary column.
+    /// </summary>
+    /// <remarks>
+    /// Applications can read such a column, but not write it. It cannot have a default or be auto-incremented. SQL Server
+    /// takes its type from the expression. Setting this property clears <see cref="GeneratedExpressionFunc"/>.
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Microsoft.Design",
+        "CA1721:PropertyNamesShouldNotMatchGetMethods",
+        Justification = "GeneratedExpression property and GetGeneratedExpression method serve different purposes - property for static values, method for provider-specific evaluation"
+    )]
+    public string? GeneratedExpression
+    {
+        get => _generatedExpression;
+        set
+        {
+            _generatedExpression = value;
+            if (_generatedExpression == null)
+            {
+                // It could be user was just trying to make sure this was null, so
+                // don't clear the func in that case.
+                return;
+            }
+
+            _generatedExpressionFunc = null;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the function that returns the expression of a generated column for each database.
+    /// Setting this property will clear the GeneratedExpression property.
+    /// </summary>
+    public Func<DbProviderType, string>? GeneratedExpressionFunc
+    {
+        get => _generatedExpressionFunc;
+        set
+        {
+            _generatedExpressionFunc = value;
+            if (_generatedExpressionFunc == null)
+            {
+                // It could be user was just trying to make sure this was null, so
+                // don't clear the generated expression in that case.
+                return;
+            }
+
+            _generatedExpression = null;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the database stores the values of a generated column, rather than calculate
+    /// them when they are read.
+    /// </summary>
+    /// <remarks>
+    /// Ignored for an ordinary column. When false, the database's default applies: PostgreSQL before version 18 stores the
+    /// values, and the other databases do not. SQL Server calls a stored column persisted.
+    /// </remarks>
+    public bool IsStored { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the column is nullable.
     /// </summary>
     public bool IsNullable { get; set; }
@@ -329,6 +429,30 @@ public class DmColumn
     /// Gets or sets a value indicating whether the column is auto-incremented.
     /// </summary>
     public bool IsAutoIncrement { get; set; }
+
+    /// <summary>
+    /// Gets or sets the first number of an auto-incremented column. Null is 1.
+    /// </summary>
+    /// <remarks>
+    /// MySQL, MariaDB and SQLite cannot start below 1. They keep only the next number, so for a table with rows, this is the
+    /// next number when DapperMatic reads the column.
+    /// </remarks>
+    public long? AutoIncrementStart { get; set; }
+
+    /// <summary>
+    /// Gets or sets the difference between two numbers of an auto-incremented column. Null is 1.
+    /// </summary>
+    /// <remarks>MySQL, MariaDB and SQLite ignore it, because their columns have none.</remarks>
+    public long? AutoIncrementStep { get; set; }
+
+    /// <summary>
+    /// Gets or sets the text that the database keeps with the column. SQLite ignores it.
+    /// </summary>
+    /// <remarks>
+    /// Null is no comment in a new column, and reconciliation does not compare it. An empty text removes the comment of an
+    /// existing column.
+    /// </remarks>
+    public string? Comment { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the column is unique.
@@ -394,6 +518,18 @@ public class DmColumn
     /// The names cost nothing to keep: they are only consulted when the current name is missing.
     /// </remarks>
     public List<string> PreviousNames { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the collation that the column has in the database it was read from, also when that is the default one.
+    /// Null for a column that was not read, and for one whose type has no collation.
+    /// </summary>
+    internal string? StoredCollation { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether <see cref="StoredCollation"/> is the default one of that database, although
+    /// <see cref="Collations"/> has a name for it.
+    /// </summary>
+    internal bool HasDatabaseCollation { get; set; }
 
     /// <summary>
     /// Determines whether the column is numeric.
@@ -556,11 +692,15 @@ public class DmColumn
     public override string ToString()
     {
         return $"{ColumnName} ({string.Join(", ", ProviderDataTypes.Select(pdt => $"{pdt.Key}={pdt.Value}"))}) {(IsNullable ? "NULL" : "NOT NULL")}"
+            + $"{(Collations.Count > 0 ? $" COLLATE ({string.Join(", ", Collations.Select(c => $"{c.Key}={c.Value}"))})" : string.Empty)}"
             + $"{(IsPrimaryKey ? " PRIMARY KEY" : string.Empty)}"
             + $"{(IsUnique ? " UNIQUE" : string.Empty)}"
             + $"{(IsIndexed ? " INDEXED" : string.Empty)}"
             + $"{(IsForeignKey ? $" FOREIGN KEY({(string.IsNullOrEmpty(ReferencedSchemaName) ? string.Empty : $"{ReferencedSchemaName}.")}{ReferencedTableName ?? string.Empty}) REFERENCES({ReferencedColumnName ?? string.Empty})" : string.Empty)}"
             + $"{(IsAutoIncrement ? " AUTOINCREMENT" : string.Empty)}"
+            + $"{(AutoIncrementStart is { } start ? $" START {start}" : string.Empty)}"
+            + $"{(AutoIncrementStep is { } step ? $" STEP {step}" : string.Empty)}"
+            + $"{(!string.IsNullOrWhiteSpace(GeneratedExpression) ? $" GENERATED ({GeneratedExpression}){(IsStored ? " STORED" : string.Empty)}" : string.Empty)}"
             + $"{(!string.IsNullOrWhiteSpace(CheckExpression) ? $" CHECK ({CheckExpression})" : string.Empty)}"
             + $"{(!string.IsNullOrWhiteSpace(DefaultExpression) ? $" DEFAULT {(DefaultExpression.Contains(' ', StringComparison.OrdinalIgnoreCase) ? $"({DefaultExpression})" : DefaultExpression)}" : string.Empty)}";
     }
@@ -588,6 +728,29 @@ public class DmColumn
     }
 
     /// <summary>
+    /// Gets the name of the collation in a database.
+    /// </summary>
+    /// <param name="providerType">The database provider type.</param>
+    /// <returns>The name, or null to leave the collation to the database.</returns>
+    public string? GetCollation(DbProviderType providerType)
+    {
+        var name = _collations.GetValueOrDefault(providerType) ?? _collations.GetValueOrDefault(DbProviderType.Other);
+        return string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+    }
+
+    /// <summary>
+    /// Sets the name of the collation in a database.
+    /// </summary>
+    /// <param name="providerType">The database provider type.</param>
+    /// <param name="collation">The name.</param>
+    /// <returns>The current <see cref="DmColumn"/> instance.</returns>
+    public DmColumn SetCollation(DbProviderType providerType, string collation)
+    {
+        _collations[providerType] = collation;
+        return this;
+    }
+
+    /// <summary>
     /// Gets the effective default expression for the specified provider type.
     /// Returns the result of DefaultExpressionFunc if set, otherwise returns DefaultExpression.
     /// </summary>
@@ -596,6 +759,19 @@ public class DmColumn
     public string? GetDefaultExpression(DbProviderType providerType)
     {
         return _defaultExpressionFunc != null ? _defaultExpressionFunc(providerType) : _defaultExpression;
+    }
+
+    /// <summary>
+    /// Gets the expression that a database calculates the column from.
+    /// Returns the result of GeneratedExpressionFunc if set, otherwise returns GeneratedExpression.
+    /// </summary>
+    /// <param name="providerType">The database provider type.</param>
+    /// <returns>The expression, or null if the column is an ordinary one in that database.</returns>
+    public string? GetGeneratedExpression(DbProviderType providerType)
+    {
+        var expression =
+            _generatedExpressionFunc != null ? _generatedExpressionFunc(providerType) : _generatedExpression;
+        return string.IsNullOrWhiteSpace(expression) ? null : expression;
     }
 
     /// <summary>
@@ -610,19 +786,27 @@ public class DmColumn
     }
 
     /// <summary>
+    /// Determines whether a generated column must allow NULL. It is null when the model leaves that to the database, because only a
+    /// stored one can refuse NULL everywhere.
+    /// </summary>
+    /// <returns>Whether it must, or null.</returns>
+    internal bool? GetGeneratedNullability() => IsNullable || IsStored ? IsNullable : null;
+
+    /// <summary>
     /// Creates a copy of this column, for callers that need to vary a column they do not own.
     /// </summary>
     /// <remarks>
     /// <see cref="DmTableFactory"/> caches one model per .NET type and shares its columns process-wide, so a
     /// column taken from a model must be copied, never modified. The copy has its own
-    /// <see cref="ProviderDataTypes"/> and <see cref="PreviousNames"/>, so changing those leaves the original
-    /// alone too.
+    /// <see cref="ProviderDataTypes"/>, <see cref="Collations"/> and <see cref="PreviousNames"/>, so changing those leaves
+    /// the original alone too.
     /// </remarks>
     /// <returns>A copy of this column.</returns>
     internal DmColumn Copy()
     {
         var copy = (DmColumn)MemberwiseClone();
         copy._providerDataTypes = new(_providerDataTypes);
+        copy._collations = new(_collations);
         copy.PreviousNames = [.. PreviousNames];
         return copy;
     }

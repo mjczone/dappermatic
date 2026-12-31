@@ -58,8 +58,8 @@ dotnet add package MJCZone.DapperMatic
 
 | Provider | Versions Tested | Connection Types |
 |----------|----------|------------------|
-| **SQL Server** | 2017, 2019, 2022 | `Microsoft.Data.SqlClient`, `System.Data.SqlClient` |
-| **PostgreSQL** | 15, 16, 17 | `Npgsql` |
+| **SQL Server** | 2017, 2019, 2022, 2025 | `Microsoft.Data.SqlClient`, `System.Data.SqlClient` |
+| **PostgreSQL** | 15, 16, 17, 18 | `Npgsql` |
 | **MySQL** | 5.7, 8.4, 9.0+ | `MySqlConnector`, `MySQL.Data` |
 | **MariaDB** | 10.11, 11.4, 11.8, 12.0 | `MySqlConnector`, `MySQL.Data` |
 | **SQLite** | 3.x | `Microsoft.Data.Sqlite`, `System.Data.SQLite` |
@@ -165,7 +165,7 @@ await connection.CreateTableIfNotExistsAsync(
         new DmColumn("product_name", typeof(string), length: 200, isNullable: false),
         new DmColumn("price", typeof(decimal), precision: 18, scale: 2, isNullable: false),
         // Additional columns...
-    },
+    }
     /* Optional indexes, constraints, etc. */
     // , primaryKey:  new DmPrimaryKeyConstraint(...) { ...},
     // , checkConstraints:  [ new DmCheckConstraint(...) { ... }, ... ],
@@ -185,7 +185,7 @@ await connection.CreateColumnIfNotExistsAsync<Product>(
 );
 // Or using expressions
 await connection.CreateColumnIfNotExistsAsync<Product>(
-    p => p.LastUpdated, 
+    p => p.ShippingTime,
     // Optional additional configuration
     col => 
     {
@@ -302,6 +302,28 @@ await sqlite.CreateTableIfNotExistsAsync<Product>();    // Arrays stored as JSON
 | Foreign Keys | Modern C# (Records) |
 | Reconciliation & Migrations | Same Types on Every Provider |
 
+### Migrations - Keep Tables Up to Date
+
+```csharp
+using MJCZone.DapperMatic.Migrations;
+
+// Creates missing tables, columns, indexes and constraints, and makes the renames and drops that you declare
+var result = await new DmMigrator()
+    .AddTable<Product>()
+    .AddTable<ProductDetails>()
+    .MigrateAsync(connection);
+```
+
+Models can also declare generated columns, collations, comments, row-level security policies and PostgreSQL enums. See the [migrations guide](https://dappermatic.mjczone.com/guide/migrations.html).
+
+### Copy a Table to Another Kind of Database
+
+```csharp
+var table = await sqlServer.GetTableAsync("dbo", "products");
+var copy = table!.TranslateTo(DbProviderType.PostgreSql);
+await postgres.CreateTableIfNotExistsAsync(copy.Table); // copy.NotTranslated lists what it could not translate
+```
+
 ### DDL Operations - Complete Schema Management
 
 ```csharp
@@ -333,7 +355,7 @@ DapperMatic provides smart type handlers for seamless Dapper query compatibility
 - **Arrays**: `string[]`, `int[]`, `DateTime[]`, etc. - Native PostgreSQL arrays, JSON fallback
 - **Network**: `IPAddress`, `PhysicalAddress`, `NpgsqlCidr` - PostgreSQL native, string elsewhere
 - **Spatial**: NetTopologySuite types, PostgreSQL geometric types, MySQL geometry
-- **Enums**: String-based storage with custom handlers
+- **Enums**: Stored as their numbers, or as an enum type on PostgreSQL
 
 **Example with complex types**:
 ```csharp
@@ -362,6 +384,7 @@ var articles = await connection.QueryAsync<Article>("SELECT * FROM articles");
 
 - 📚 **[Full Documentation](https://dappermatic.mjczone.com/)** - Comprehensive guides and API reference
 - 📖 **[DML Query Support Guide](https://dappermatic.mjczone.com/guide/dml-query-support.html)** - Complete guide to Dapper integration
+- 🔄 **[Migrations](https://dappermatic.mjczone.com/guide/migrations.html)** - Keep your tables up to date with your models
 - 🗄️ **[Database Providers](https://dappermatic.mjczone.com/guide/providers.html)** - Supported databases and type mappings
 - 💡 **[Getting Started](https://dappermatic.mjczone.com/guide/getting-started.html)** - Step-by-step tutorial
 - 🧪 **[Test Examples](tests/)** - Extensive usage examples in the test suite

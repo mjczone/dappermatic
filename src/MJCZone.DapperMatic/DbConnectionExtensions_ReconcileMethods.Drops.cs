@@ -1,5 +1,4 @@
 using System.Data;
-using System.Text.RegularExpressions;
 using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic;
@@ -110,6 +109,7 @@ public static partial class DbConnectionExtensions
         DmTable table,
         DmTable actual,
         bool applyDrops,
+        bool updateGeneratedColumns,
         bool tableIsReachable,
         DmChangeRefusals refusals,
         List<DmSchemaDrift> drift,
@@ -213,27 +213,46 @@ public static partial class DbConnectionExtensions
             }
         }
 
+        // A generated column goes before the columns that it uses
+        columns = [.. columns.Where(c => c.GeneratedExpression is not null).Reverse(), .. columns.Where(c => c.GeneratedExpression is null)];
+        var dropped = new List<string>();
         foreach (var column in columns)
         {
             var name = column.ColumnName;
             bool Uses(IEnumerable<DmOrderedColumn> ordered) => ordered.Any(c => Same(c.ColumnName, name));
 
             var usingForeignKeys = actual.ForeignKeyConstraints.Where(fk => Uses(fk.SourceColumns)).ToList();
-            var usingIndexes = actual.Indexes.Where(ix => Uses(ix.Columns) && !IsUniqueConstraint(ix)).ToList();
+            var usingIndexes = actual.Indexes.Where(ix => ix.Uses(name) && !IsUniqueConstraint(ix)).ToList();
             var usingUniques = actual.UniqueConstraints.Where(uc => Uses(uc.Columns)).ToList();
             // SQLite does not say which column a check is on, so the expression decides. A check that also uses a column that
             // stays says something about that one too, so dropping it is left to the model.
-            var usingChecks = actual.CheckConstraints.Where(cc => Same(cc.ColumnName, name) || Mentions(cc.Expression, name)).ToList();
+            var usingChecks = actual
+                .CheckConstraints.Where(cc =>
+                    Same(cc.ColumnName, name) || SqlExpressionText.Mentions(cc.Expression, name)
+                )
+                .ToList();
             var sharedCheck = usingChecks.FirstOrDefault(cc =>
-                actual.Columns.Any(c => !columns.Contains(c) && Mentions(cc.Expression, c.ColumnName))
+                actual.Columns.Any(c => !columns.Contains(c) && SqlExpressionText.Mentions(cc.Expression, c.ColumnName))
             );
+
+            var generatedUsers = actual.Columns.FindAll(c =>
+                c != column && SqlExpressionText.Mentions(c.GeneratedExpression, name)
+            );
+            bool IsUpdated(DmColumn user) =>
+                updateGeneratedColumns
+                && table
+                    .Columns.Find(c => Same(c.ColumnName, user.ColumnName) || In(c.PreviousNames, user.ColumnName))
+                    ?.GetGeneratedExpression(Database(db).ProviderType)
+                    is { } expression
+                && !SqlExpressionText.Mentions(expression, name);
 
             var reason =
                 primaryKey is not null && Uses(primaryKey.Columns) ? "it is part of the primary key"
                 : references.FirstOrDefault(r => Uses(r.ForeignKey.ReferencedColumns)) is { } reference ? $"{reference} references it"
                 : sharedCheck is not null
                     ? $"the check constraint '{sharedCheck.ConstraintName}' uses it; declare that constraint as dropped too"
-                : refusals.ForColumnDrop(name);
+                : generatedUsers.Find(c => !IsUpdated(c)) is { } user ? $"the generated column '{user.ColumnName}' uses it"
+                : refusals.ForColumnDrop(name, [.. dropped, .. generatedUsers.Select(c => c.ColumnName)]);
 
             actual.Columns.Remove(column);
             if (reason is not null)
@@ -243,7 +262,7 @@ public static partial class DbConnectionExtensions
             }
 
             actual.ForeignKeyConstraints.RemoveAll(usingForeignKeys.Contains);
-            actual.Indexes.RemoveAll(ix => Uses(ix.Columns));
+            actual.Indexes.RemoveAll(ix => ix.Uses(name));
             actual.UniqueConstraints.RemoveAll(usingUniques.Contains);
             actual.CheckConstraints.RemoveAll(usingChecks.Contains);
             actual.DefaultConstraints.RemoveAll(dc => Same(dc.ColumnName, name));
@@ -253,18 +272,11 @@ public static partial class DbConnectionExtensions
             drops.AddRange(usingUniques.Select(x => new DmSchemaDrop(DmSchemaElementType.UniqueConstraint, x.ConstraintName, name)));
             drops.AddRange(usingChecks.Select(x => new DmSchemaDrop(DmSchemaElementType.CheckConstraint, x.ConstraintName, name)));
             drops.Add(new DmSchemaDrop(DmSchemaElementType.Column, name));
+            dropped.Add(name);
         }
 
         return drops;
     }
-
-    // Text in quotes is a value, and a name after a colon is the type in a cast, such as ::text.
-    private static bool Mentions(string expression, string columnName) =>
-        Regex.IsMatch(
-            Regex.Replace(expression, "'(?:[^']|'')*'", "''"),
-            $@"(?<![\w:]){Regex.Escape(columnName)}(?!\w)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
-        );
 
     /// <summary>
     /// Makes the planned drops. In a transaction, a column is dropped together with what uses it, or not at all. Without

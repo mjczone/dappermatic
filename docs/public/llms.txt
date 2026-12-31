@@ -28,7 +28,7 @@ using MJCZone.DapperMatic.TypeMapping;
 using Dapper;
 
 // Define model with attributes
-[DmTable("products")]
+[DmTable(tableName: "products")]
 public class Product
 {
     [DmColumn("product_id", isPrimaryKey: true, isAutoIncrement: true)]
@@ -66,7 +66,7 @@ var products = await connection.QueryAsync<Product>(
    - Create/modify database schemas at runtime
    - Model-first approach using C# classes with attributes
    - No initialization required - just use the extension methods
-   - Methods: CreateTableIfNotExistsAsync<T>, AddColumnAsync, CreateIndexAsync, etc.
+   - Methods: CreateTableIfNotExistsAsync<T>, CreateColumnIfNotExistsAsync, CreateIndexIfNotExistsAsync, etc.
 
 2. **DML (Query Compatibility)** - Attribute-based column mapping for Dapper
    - Requires `DapperMaticTypeMapping.Initialize()` once at startup
@@ -75,16 +75,16 @@ var products = await connection.QueryAsync<Product>(
 
 ### Supported Database Providers
 
-- **SQL Server** 2017, 2019, 2022 (`Microsoft.Data.SqlClient`, `System.Data.SqlClient`)
-- **PostgreSQL** 15, 16, 17 (`Npgsql`)
+- **SQL Server** 2017, 2019, 2022, 2025 (`Microsoft.Data.SqlClient`, `System.Data.SqlClient`)
+- **PostgreSQL** 15, 16, 17, 18 (`Npgsql`)
 - **MySQL** 5.7, 8.4, 9.0+ (`MySqlConnector`, `MySQL.Data`)
 - **MariaDB** 10.11, 11.4, 11.8, 12.0 (`MySqlConnector`, `MySQL.Data`)
 - **SQLite** 3.x (`Microsoft.Data.Sqlite`, `System.Data.SQLite`)
 
 ## Available Attributes
 
-- `[DmTable(schemaName?, tableName?)]` - Define table name and schema
-- `[DmColumn(columnName?, providerDataType?, ...)]` - Define column mapping
+- `[DmTable(schemaName?, tableName?, comment?)]` - Define table name and schema. The schema comes first: write `[DmTable(tableName: "x")]` for a name only
+- `[DmColumn(columnName?, providerDataType?, ...)]` - Define column mapping. Also `generatedExpression`, `isStored`, `collation`, `autoIncrementStart`, `autoIncrementStep`, `comment`
 - `[DmIgnore]` - Exclude property from mapping
 - `[DmIndex(isUnique, columnNames?, indexName?)]` - Define indexes
 - `[DmPrimaryKeyConstraint(columnNames)]` - Define primary key
@@ -92,13 +92,17 @@ var products = await connection.QueryAsync<Product>(
 - `[DmUniqueConstraint(...)]` - Define unique constraint
 - `[DmCheckConstraint(...)]` - Define check constraint
 - `[DmDefaultConstraint(...)]` - Define default value
+- `IncludedColumns`, `Condition` on `[DmIndex]` - Covering and partial indexes. A key in parentheses is an expression: `"(lower(email))"`
+- `PreviousNames` on the attributes for tables, columns, indexes and constraints - Rename and keep the data
+- `[DmDroppedColumns]`, `[DmDroppedConstraints]`, `[DmDroppedIndexes]` - Declare what a table no longer has
+- `[DmPostgreSql...]`, `[DmSqlServer...]`, `[DmMySql...]`, `[DmSqlite...]` - Policies, grants, special indexes, PostgreSQL enums, domains and extensions. Other databases ignore them
 
 ## Common Patterns
 
 ### Pattern 1: Create Table from Attributes
 
 ```csharp
-[DmTable("users")]
+[DmTable(tableName: "users")]
 [DmIndex(isUnique: true, columnNames: new[] { "email" })]
 public class User
 {
@@ -187,14 +191,43 @@ await connection.CreateTablesIfNotExistsAsync(new[] {
 });
 ```
 
+### Pattern 6: Migrate All Tables at Startup
+
+```csharp
+using MJCZone.DapperMatic.Migrations;
+
+var result = await new DmMigrator()
+    .AddTable<User>()
+    .AddTable<Product>()
+    .MigrateAsync(connection);
+// result.Pending has the tables with changes that the database refused
+```
+
+It creates and updates tables to match the models, and skips models that did not change. It does not change data, and drops only what you declare as dropped.
+
+### Pattern 7: Copy a Table to Another Kind of Database
+
+```csharp
+var table = await connection.GetTableAsync<Product>();
+var copy = table!.TranslateTo(DbProviderType.PostgreSql);
+// Create copy.Table on the other connection. copy.NotTranslated lists what was left out or changed.
+```
+
 ## Key Extension Methods (IDbConnection)
+
+### Reconciliation and Database-Specific Methods
+- `ReconcileTableAsync<T>(applySafeAlterations: true)` - Update one table to match its model
+- `GetTableReconciliationPlanAsync<T>()` - Show the changes without making them
+- `connection.PostgreSql()`, `connection.SqlServer()`, `connection.MySql()` - Policies, grants, roles, users, and PostgreSQL enums, domains and extensions
+- `DmSession.SetAsync(connection, values)` - Set values that row-level security policies read
+- `DmDatabaseErrors.Classify(exception)` - Unique violation, deadlock, timeout, and so on
 
 ### Table Methods
 - `DoesTableExistAsync<T>()` - Check if table exists
 - `CreateTableIfNotExistsAsync<T>()` - Create table from model
 - `CreateTablesIfNotExistsAsync(Type[])` - Create multiple tables
 - `GetTableAsync<T>()` - Get table metadata
-- `GetTableNamesAsync()` - List all tables
+- `GetTableNamesAsync(schemaName)` - List all tables
 - `DropTableIfExistsAsync<T>()` - Drop table
 - `TruncateTableIfExistsAsync<T>()` - Truncate table
 - `RenameTableIfExistsAsync<T>(newName)` - Rename table
@@ -206,9 +239,10 @@ await connection.CreateTablesIfNotExistsAsync(new[] {
 - `DmTableFactory.Configure<T>(table => { ... })` - Customize table mapping
 
 ### Column Methods
-- `DoesColumnExistAsync<T>(propertyName)` - Check if column exists
-- `CreateColumnIfNotExistsAsync<T>(propertyName)` - Add column
-- `DropColumnIfExistsAsync<T>(propertyName)` - Drop column
+- `DoesColumnExistAsync<T>(columnName)` - Check if column exists
+- `CreateColumnIfNotExistsAsync<T>(x => x.Property)` - Add column
+- `AlterColumnIfExistsAsync<T>(x => x.Property)` - Change the type, length or nullability
+- `DropColumnIfExistsAsync<T>(columnName)` - Drop column
 - `RenameColumnIfExistsAsync<T>(oldName, newName)` - Rename column
 - `GetColumnsAsync<T>()` - Get column metadata
 
@@ -329,6 +363,8 @@ In class-level attributes (`[DmIndex]`, `[DmPrimaryKeyConstraint]`, `[DmUniqueCo
 
 - Full Documentation: https://dappermatic.mjczone.com/
 - Getting Started: https://dappermatic.mjczone.com/guide/getting-started
+- Migrations: https://dappermatic.mjczone.com/guide/migrations
+- Row-Level Security: https://dappermatic.mjczone.com/guide/row-level-security
 - Data Annotations: https://dappermatic.mjczone.com/guide/data-annotations
 - DML Query Support: https://dappermatic.mjczone.com/guide/dml-query-support
 - Extension Methods: https://dappermatic.mjczone.com/guide/extension-methods/

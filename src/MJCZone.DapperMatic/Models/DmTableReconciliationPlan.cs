@@ -92,6 +92,55 @@ public sealed class DmTableReconciliationPlan
     public IReadOnlyList<DmSchemaDrop> Drops { get; init; } = [];
 
     /// <summary>
+    /// Gets the indexes to replace, because the model declares another one with the same name. Planned only when the plan was
+    /// asked to replace indexes; otherwise the differences appear in <see cref="Drift"/>.
+    /// </summary>
+    public IReadOnlyList<DmIndexReplacement> IndexReplacements { get; init; } = [];
+
+    /// <summary>
+    /// Gets the generated columns to calculate in another way, because the model declares another expression. Planned only when
+    /// the plan was asked to update generated columns; otherwise the differences appear in <see cref="Drift"/>.
+    /// </summary>
+    public IReadOnlyList<DmGeneratedColumnUpdate> GeneratedColumnUpdates { get; init; } = [];
+
+    /// <summary>
+    /// Gets the columns to give another collation, because the model declares another one. Planned only when the plan was asked
+    /// to update collations; otherwise the differences appear in <see cref="Drift"/>.
+    /// </summary>
+    public IReadOnlyList<DmCollationUpdate> CollationUpdates { get; init; } = [];
+
+    /// <summary>
+    /// Gets the comments to change, because the model declares other ones. Planned only when the plan was asked to update
+    /// comments; otherwise the differences appear in <see cref="Drift"/>.
+    /// </summary>
+    public IReadOnlyList<DmCommentUpdate> CommentUpdates { get; init; } = [];
+
+    /// <summary>
+    /// Gets the indexes that this database has without a part that the model declares, each with a note that says which part.
+    /// </summary>
+    /// <remarks>
+    /// MySQL, for example, does not support conditions on indexes. An index that is left out altogether, such as a unique
+    /// index with a condition, is in <see cref="Blocked"/> as <see cref="DmSchemaAddition.Unsupported"/>.
+    /// </remarks>
+    public IReadOnlyList<DmSchemaAddition> ReducedIndexes { get; init; } = [];
+
+    /// <summary>
+    /// Gets the planned changes to what only one database has, such as PostgreSQL policies, in the order they are made.
+    /// </summary>
+    public IReadOnlyList<DmProviderElementChange> ProviderElementChanges { get; init; } = [];
+
+    /// <summary>
+    /// Gets the elements of the model that this database ignores, because they are for another one.
+    /// </summary>
+    /// <remarks>PostgreSQL policies are listed here on the other databases, where nothing enforces them.</remarks>
+    public IReadOnlyList<DmProviderElement> IgnoredProviderElements { get; init; } = [];
+
+    /// <summary>
+    /// Gets the indexes of the model that this database ignores, because they are only for another one.
+    /// </summary>
+    public IReadOnlyList<DmIndex> IgnoredIndexes { get; init; } = [];
+
+    /// <summary>
     /// Gets the elements that the model describes but that cannot be created yet, because a column
     /// they depend on is absent from the database and is not being added by this plan.
     /// </summary>
@@ -125,7 +174,12 @@ public sealed class DmTableReconciliationPlan
         || MissingForeignKeyConstraints.Count > 0
         || Alterations.Count > 0
         || Renames.Count > 0
-        || Drops.Count > 0;
+        || Drops.Count > 0
+        || IndexReplacements.Count > 0
+        || GeneratedColumnUpdates.Count > 0
+        || CollationUpdates.Count > 0
+        || CommentUpdates.Count > 0
+        || ProviderElementChanges.Count > 0;
 
     /// <summary>
     /// Gets a value indicating whether any drift was detected between the model and the database.

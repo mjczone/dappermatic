@@ -42,19 +42,45 @@ public partial class PostgreSqlMethods
                             case when columns.attnotnull then 0 else 1 end AS is_nullable,
                             case when (columns.attidentity = '') then 0 else 1 end as is_identity,
                             types.typname as data_type,
-                        	format_type(columns.atttypid, columns.atttypmod) as data_type_ext
+                        	case
+                                when coalesce(elements.typtype, types.typtype) in ('e', 'd')
+                                    then case when coalesce(elements.typnamespace, types.typnamespace) = tables.relnamespace then '' else quote_ident(type_schemas.nspname) || '.' end
+                                        || quote_ident(coalesce(elements.typname, types.typname)) || case when elements.oid is null then '' else '[]' end
+                                else format_type(columns.atttypid, columns.atttypmod)
+                            end as data_type_ext,
+                            columns.attidentity = '' and pg_get_serial_sequence(quote_ident(schemas.nspname) || '.' || quote_ident(tables.relname), columns.attname) is not null as is_serial,
+                            case
+                                when types.typtype = 'e' then 'text'
+                                when types.typtype = 'd' then format_type(types.typbasetype, types.typtypmod)
+                                when elements.typtype = 'e' then 'text[]'
+                                when elements.typtype = 'd' then format_type(elements.typbasetype, elements.typtypmod) || '[]'
+                            end as base_data_type,
+                            columns.attgenerated::text as generated,
+                            obj_description(tables.oid, 'pg_class') as table_comment,
+                            col_description(tables.oid, columns.attnum) as column_comment,
+                            sequences.seqstart as sequence_start,
+                            sequences.seqincrement as sequence_step,
+                            collations.collname::text as collation_name,
+                            '"' || replace(collation_schemas.nspname, '"', '""') || '"."' || replace(collations.collname, '"', '""') || '"' as full_collation_name,
+                            collations.oid = types.typcollation as is_default_collation,
+                            pg_collation_is_visible(collations.oid) as is_visible_collation
                         FROM pg_catalog.pg_attribute AS columns
                             join pg_catalog.pg_type as types on columns.atttypid = types.oid
+                            left outer join pg_catalog.pg_type as elements on types.typcategory = 'A' and types.typelem = elements.oid
+                            join pg_catalog.pg_namespace as type_schemas on type_schemas.oid = coalesce(elements.typnamespace, types.typnamespace)
                             JOIN pg_catalog.pg_class AS tables ON columns.attrelid = tables.oid and tables.relkind IN ('r', 'p') and tables.relpersistence = 'p'
                             JOIN pg_catalog.pg_namespace AS schemas ON tables.relnamespace = schemas.oid
+                            left outer join pg_catalog.pg_sequence as sequences on sequences.seqrelid = pg_get_serial_sequence(quote_ident(schemas.nspname) || '.' || quote_ident(tables.relname), columns.attname)::regclass
+                            left outer join pg_catalog.pg_collation as collations on columns.attcollation = collations.oid
+                            left outer join pg_catalog.pg_namespace as collation_schemas on collations.collnamespace = collation_schemas.oid
                             left outer join pg_catalog.pg_attrdef as column_defs on columns.attrelid = column_defs.adrelid and columns.attnum = column_defs.adnum
                             left outer join pg_catalog.pg_constraint as primarykeys on columns.attnum=ANY(primarykeys.conkey) AND primarykeys.conrelid = tables.oid and primarykeys.contype = 'p'
                         where
-                            schemas.nspname not like 'pg_%' and schemas.nspname != 'information_schema' and columns.attnum > 0 and not columns.attisdropped
+                            schemas.nspname not like 'pg\_%' and schemas.nspname != 'information_schema' and columns.attnum > 0 and not columns.attisdropped
                             AND lower(schemas.nspname) = @schemaName
                             AND tables.relname NOT IN ('spatial_ref_sys', 'geometry_columns', 'geography_columns', 'raster_columns', 'raster_overviews')
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND lower(tables.relname) LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND lower(tables.relname) LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, column_ordinal;
 
@@ -70,7 +96,18 @@ public partial class PostgreSqlMethods
             bool is_nullable,
             bool is_identity,
             string data_type,
-            string data_type_ext
+            string data_type_ext,
+            bool is_serial,
+            string? base_data_type,
+            string generated,
+            string? table_comment,
+            string? column_comment,
+            long? sequence_start,
+            long? sequence_step,
+            string? collation_name,
+            string? full_collation_name,
+            bool? is_default_collation,
+            bool? is_visible_collation
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
@@ -93,7 +130,7 @@ public partial class PostgreSqlMethods
                                 when r.contype = 'u' then 'UNIQUE'
                                 else 'OTHER'
                             end as constraint_type,
-                            pg_catalog.pg_get_constraintdef(r.oid, true) as constraint_definition,
+                            case when r.contype = 'c' then pg_catalog.pg_get_expr(r.conbin, r.conrelid, true) end as check_expression,
                             referenced_schemas.nspname as referenced_schema_name,
                             referenced_tables.relname as referenced_table_name,
                             array_to_string(r.conkey, ',') as column_ordinals_csv,
@@ -113,7 +150,8 @@ public partial class PostgreSqlMethods
                                 when r.confupdtype = 'n' then 'SET NULL'
                                 when r.confupdtype = 'd' then 'SET DEFAULT'
                                 else null
-                            end as update_rule
+                            end as update_rule,
+                            r.contype = 'u' and pg_catalog.pg_get_constraintdef(r.oid) like 'UNIQUE NULLS NOT DISTINCT %' as has_one_null
                         from pg_catalog.pg_constraint r
                             join pg_catalog.pg_namespace AS schemas ON r.connamespace = schemas.oid
                             join pg_class as tables on r.conrelid = tables.oid
@@ -121,12 +159,12 @@ public partial class PostgreSqlMethods
                             left outer join pg_class as referenced_tables on r.confrelid = referenced_tables.oid
                             left outer join pg_catalog.pg_namespace as referenced_schemas on referenced_tables.relnamespace = referenced_schemas.oid
                         where
-                            schemas.nspname not like 'pg_%'
+                            schemas.nspname not like 'pg\_%'
                             and schemas.nspname != 'information_schema'
                             and r.contype in ('c', 'f', 'p', 'u')
                             and lower(schemas.nspname) = @schemaName
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND lower(tables.relname) LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND lower(tables.relname) LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, constraint_type, constraint_name
 
@@ -138,13 +176,14 @@ public partial class PostgreSqlMethods
             string supporting_index_name,
             /* CHECK, UNIQUE, FOREIGN KEY, PRIMARY KEY */
             string constraint_type,
-            string constraint_definition,
+            string? check_expression,
             string referenced_schema_name,
             string referenced_table_name,
-            string column_ordinals_csv,
+            string? column_ordinals_csv,
             string referenced_column_ordinals_csv,
             string delete_rule,
-            string update_rule
+            string update_rule,
+            bool has_one_null
         )>(db, constraintsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var referencedTableNames = constraintResults
@@ -169,7 +208,7 @@ public partial class PostgreSqlMethods
                             JOIN pg_catalog.pg_class AS tables ON columns.attrelid = tables.oid and tables.relkind IN ('r', 'p') and tables.relpersistence = 'p'
                             JOIN pg_catalog.pg_namespace AS schemas ON tables.relnamespace = schemas.oid
                         where
-                            schemas.nspname not like 'pg_%' and schemas.nspname != 'information_schema' and columns.attnum > 0 and not columns.attisdropped
+                            schemas.nspname not like 'pg\_%' and schemas.nspname != 'information_schema' and columns.attnum > 0 and not columns.attisdropped
                             AND lower(schemas.nspname) = ANY (@referencedSchemaNames)
                             AND lower(tables.relname) = ANY (@referencedTableNames)
                         order by schema_name, table_name, column_ordinal;
@@ -205,7 +244,7 @@ public partial class PostgreSqlMethods
                 .Select(row =>
                 {
                     var sourceColumns = row
-                        .column_ordinals_csv.Split(',')
+                        .column_ordinals_csv!.Split(',')
                         .Select(r =>
                         {
                             return new DmOrderedColumn(
@@ -220,7 +259,10 @@ public partial class PostgreSqlMethods
                             return new DmOrderedColumn(
                                 referencedColumnsResults
                                     .First(c =>
-                                        c.schema_name.Equals(row.referenced_schema_name, StringComparison.OrdinalIgnoreCase)
+                                        c.schema_name.Equals(
+                                            row.referenced_schema_name,
+                                            StringComparison.OrdinalIgnoreCase
+                                        )
                                         && c.table_name.Equals(
                                             row.referenced_table_name,
                                             StringComparison.OrdinalIgnoreCase
@@ -246,14 +288,12 @@ public partial class PostgreSqlMethods
                 .ToArray();
 
             var tableCheckConstraints = tableConstraintResults
-                .Where(t =>
-                    t.constraint_type.Equals("CHECK", StringComparison.OrdinalIgnoreCase)
-                    && t.constraint_definition.StartsWith("CHECK (", StringComparison.OrdinalIgnoreCase)
-                )
+                .Where(t => t.constraint_type.Equals("CHECK", StringComparison.OrdinalIgnoreCase))
                 .Select(c =>
                 {
-                    var columns = c
-                        .column_ordinals_csv.Split(',')
+                    // A check does not have to use a column
+                    var columns = (c.column_ordinals_csv ?? string.Empty)
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries)
                         .Select(r =>
                         {
                             return tableColumnResults.First(tcr => tcr.column_ordinal == int.Parse(r)).column_name;
@@ -264,17 +304,15 @@ public partial class PostgreSqlMethods
                         c.table_name,
                         columns.Length == 1 ? columns[0] : null,
                         c.constraint_name,
-                        c.constraint_definition.Substring(7).TrimEnd(')')
+                        c.check_expression!
                     );
                 })
                 .ToArray();
 
             var tableDefaultConstraints = tableColumnResults
-                // ignore default values that are sequences (from SERIAL columns)
-                .Where(t =>
-                    !string.IsNullOrWhiteSpace(t.column_default)
-                    && !t.column_default.StartsWith("nextval()", StringComparison.OrdinalIgnoreCase)
-                )
+                // ignore default values that are sequences (from SERIAL columns), and the expressions of generated columns
+                .Where(t => t.generated.Length == 0)
+                .Where(t => !string.IsNullOrWhiteSpace(t.column_default) && !IsSerial(t.is_serial, t.column_default))
                 .Select(c =>
                 {
                     return new DmDefaultConstraint(
@@ -292,7 +330,7 @@ public partial class PostgreSqlMethods
                 .Select(row =>
                 {
                     var columns = row
-                        .column_ordinals_csv.Split(',')
+                        .column_ordinals_csv!.Split(',')
                         .Select(r =>
                         {
                             return new DmOrderedColumn(
@@ -309,7 +347,7 @@ public partial class PostgreSqlMethods
                 .Select(row =>
                 {
                     var columns = row
-                        .column_ordinals_csv.Split(',')
+                        .column_ordinals_csv!.Split(',')
                         .Select(r =>
                         {
                             return new DmOrderedColumn(
@@ -317,7 +355,10 @@ public partial class PostgreSqlMethods
                             );
                         })
                         .ToArray();
-                    return new DmUniqueConstraint(row.schema_name, row.table_name, row.constraint_name, columns);
+                    return new DmUniqueConstraint(row.schema_name, row.table_name, row.constraint_name, columns)
+                    {
+                        HasOneNull = row.has_one_null,
+                    };
                 })
                 .ToArray();
 
@@ -338,15 +379,14 @@ public partial class PostgreSqlMethods
                             col.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                     )
-                    || indexes.Any(i =>
-                        i.IsUnique
-                        && i.Columns.Count == 1
+                    || tableIndexes.Any(i =>
+                        i is { IsUnique: true, Condition: null, Columns.Count: 1 }
                         && i.Columns.Any(c =>
                             c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                     );
 
-                var columnIsPartOfIndex = indexes.Any(i =>
+                var columnIsPartOfIndex = tableIndexes.Any(i =>
                     i.Columns.Any(c => c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase))
                 );
 
@@ -363,11 +403,15 @@ public partial class PostgreSqlMethods
                     )
                     ?.i;
 
-                var dotnetTypeDescriptor = GetDotnetTypeFromSqlType(
-                    !string.IsNullOrWhiteSpace(tableColumn.data_type_ext)
-                    && tableColumn.data_type.Length < tableColumn.data_type_ext.Length
-                        ? tableColumn.data_type_ext
-                        : tableColumn.data_type
+                // An enum is read as text, and a domain as the type it is based on
+                var dotnetTypeDescriptor = GetDotnetTypeOfStoredColumn(
+                    tableColumn.base_data_type
+                        ?? (
+                            !string.IsNullOrWhiteSpace(tableColumn.data_type_ext)
+                            && tableColumn.data_type.Length < tableColumn.data_type_ext.Length
+                                ? tableColumn.data_type_ext
+                                : tableColumn.data_type
+                        )
                 );
 
                 var isUnicode =
@@ -386,6 +430,18 @@ public partial class PostgreSqlMethods
                     normalizedLength = -1;
                 }
 
+                // PostgreSQL stores a serial column as an integer with a sequence that belongs to it
+                var dataType = tableColumn.data_type_ext ?? tableColumn.data_type;
+                if (IsSerial(tableColumn.is_serial, tableColumn.column_default))
+                {
+                    dataType = tableColumn.data_type switch
+                    {
+                        "int2" => PostgreSqlTypes.sql_smallserial,
+                        "int8" => PostgreSqlTypes.sql_bigserial,
+                        _ => PostgreSqlTypes.sql_serial,
+                    };
+                }
+
                 var column = new DmColumn(
                     tableColumn.schema_name,
                     tableColumn.table_name,
@@ -393,7 +449,7 @@ public partial class PostgreSqlMethods
                     dotnetTypeDescriptor.DotnetType,
                     new Dictionary<DbProviderType, string>
                     {
-                        { ProviderType, tableColumn.data_type_ext ?? tableColumn.data_type },
+                        { ProviderType, dataType },
                     },
                     normalizedLength,
                     dotnetTypeDescriptor.Precision,
@@ -424,15 +480,34 @@ public partial class PostgreSqlMethods
                             && c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                         ?.Expression,
-                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName
+                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName,
+                    generatedExpression: tableColumn.generated.Length > 0
+                        ? SqlExpressionText.StripParentheses(tableColumn.column_default)
+                        : null,
+                    isStored: tableColumn.generated == "s"
                 );
+                column.Comment = tableColumn.column_comment;
+                column.StoredCollation = tableColumn.full_collation_name;
+                if (tableColumn.is_default_collation == false)
+                {
+                    column.SetCollation(
+                        ProviderType,
+                        tableColumn.is_visible_collation == true
+                            ? tableColumn.collation_name!
+                            : tableColumn.full_collation_name!
+                    );
+                }
 
                 // Apply standardized auto-increment detection
                 column.IsAutoIncrement = DetermineIsAutoIncrement(
                     column,
                     tableColumn.is_identity,
-                    tableColumn.data_type_ext ?? tableColumn.data_type
+                    dataType
                 );
+                if (column.IsAutoIncrement)
+                {
+                    SetStoredAutoIncrement(column, tableColumn.sequence_start, tableColumn.sequence_step);
+                }
 
                 columns.Add(column);
             }
@@ -448,6 +523,8 @@ public partial class PostgreSqlMethods
                 tableForeignKeyConstraints,
                 tableIndexes
             );
+            var tableComment = tableColumnResults.First().table_comment;
+            table.Comment = string.IsNullOrEmpty(tableComment) ? null : tableComment;
             tables.Add(table);
         }
 
@@ -477,100 +554,42 @@ public partial class PostgreSqlMethods
         var whereTableLike = string.IsNullOrWhiteSpace(tableNameFilter) ? null : ToLikeString(tableNameFilter);
         var whereIndexLike = string.IsNullOrWhiteSpace(indexNameFilter) ? null : ToLikeString(indexNameFilter);
 
-        var indexesSql = $"""
+        List<string> filters =
+        [
+            "schemas.nspname NOT LIKE 'pg\\_%' AND schemas.nspname != 'information_schema'",
+            // PostgreSQL creates an index for primary key and unique constraints, which are read as constraints
+            "NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype IN ('p', 'u', 'x'))",
+        ];
+        if (whereSchemaLike is not null)
+        {
+            filters.Add("lower(schemas.nspname) LIKE @whereSchemaLike ESCAPE '!'");
+        }
 
-                            select
-                                schemas.nspname AS schema_name,
-                                tables.relname AS table_name,
-                                indexes.relname AS index_name,
-                                case when i.indisunique then 1 else 0 end as is_unique,
-                                array_to_string(array_agg (
-                                    a.attname
-                                    || ' ' || CASE o.option & 1 WHEN 1 THEN 'DESC' ELSE 'ASC' END
-                                    || ' ' || CASE o.option & 2 WHEN 2 THEN 'NULLS FIRST' ELSE 'NULLS LAST' END
-                                    ORDER BY c.ordinality
-                                ),',') AS columns_csv
-                            from
-                                pg_index AS i
-                                JOIN pg_class AS tables ON tables.oid = i.indrelid
-                                JOIN pg_namespace AS schemas ON tables.relnamespace = schemas.oid
-                                JOIN pg_class AS indexes ON indexes.oid = i.indexrelid
-                                CROSS JOIN LATERAL unnest (i.indkey) WITH ORDINALITY AS c (colnum, ordinality)
-                                LEFT JOIN LATERAL unnest (i.indoption) WITH ORDINALITY AS o (option, ordinality)
-                                ON c.ordinality = o.ordinality
-                                JOIN pg_attribute AS a ON tables.oid = a.attrelid AND a.attnum = c.colnum
-                            where
-                                schemas.nspname not like 'pg_%'
-                                and schemas.nspname != 'information_schema'
-                                and i.indislive
-                                and not i.indisprimary
-                                {(
-                string.IsNullOrWhiteSpace(whereSchemaLike)
-                    ? string.Empty
-                    : " AND lower(schemas.nspname) LIKE @whereSchemaLike"
-            )}
-                                {(
-                string.IsNullOrWhiteSpace(whereTableLike)
-                    ? string.Empty
-                    : " AND lower(tables.relname) LIKE @whereTableLike"
-            )}
-                                {(
-                string.IsNullOrWhiteSpace(whereIndexLike)
-                    ? string.Empty
-                    : " AND lower(indexes.relname) LIKE @whereIndexLike"
-            )}
-                                -- postgresql creates an index for primary key and unique constraints, so we don't need to include them in the results
-                                and indexes.relname not in (select x.conname from pg_catalog.pg_constraint x
-                                            join pg_catalog.pg_namespace AS x2 ON x.connamespace = x2.oid
-                                            join pg_class as x3 on x.conrelid = x3.oid
-                                            where x2.nspname = schemas.nspname and x3.relname = tables.relname)
-                            group by schemas.nspname, tables.relname, indexes.relname, i.indisunique
-                            order by schema_name, table_name, index_name
+        if (whereTableLike is not null)
+        {
+            filters.Add("lower(tables.relname) LIKE @whereTableLike ESCAPE '!'");
+        }
 
-            """;
+        if (whereIndexLike is not null)
+        {
+            filters.Add("lower(indexes.relname) LIKE @whereIndexLike ESCAPE '!'");
+        }
 
-        var indexResults = await QueryAsync<(
-            string schema_name,
-            string table_name,
-            string index_name,
-            bool is_unique,
-            string columns_csv
-        )>(
+        return await ReadIndexesAsync(
                 db,
-                indexesSql,
+                SqlGetIndexes(string.Join(" AND ", filters)),
                 new
                 {
                     whereSchemaLike,
                     whereTableLike,
                     whereIndexLike,
                 },
-                tx: tx,
-                cancellationToken: cancellationToken
+                tx,
+                cancellationToken
             )
             .ConfigureAwait(false);
-
-        var indexes = new List<DmIndex>();
-        foreach (var ir in indexResults)
-        {
-            var columns = ir
-                .columns_csv.Split(',')
-                .Select(c =>
-                {
-                    var columnName = c.Trim()
-                        .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                        .First();
-                    var isDescending = c.Contains("desc", StringComparison.OrdinalIgnoreCase);
-                    return new DmOrderedColumn(
-                        columnName,
-                        isDescending ? DmColumnOrder.Descending : DmColumnOrder.Ascending
-                    );
-                })
-                .ToArray();
-
-            var index = new DmIndex(ir.schema_name, ir.table_name, ir.index_name, columns, ir.is_unique);
-            indexes.Add(index);
-        }
-
-        return [.. indexes];
     }
+
+    private static bool IsSerial(bool ownsSequence, string? defaultExpression) =>
+        ownsSequence && defaultExpression?.StartsWith("nextval(", StringComparison.OrdinalIgnoreCase) == true;
 }

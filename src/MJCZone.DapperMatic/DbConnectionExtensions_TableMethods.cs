@@ -1,4 +1,5 @@
 using System.Data;
+using System.Runtime.CompilerServices;
 using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic;
@@ -175,6 +176,7 @@ public static partial class DbConnectionExtensions
     /// <param name="uniqueConstraints">The unique constraints.</param>
     /// <param name="foreignKeyConstraints">The foreign key constraints.</param>
     /// <param name="indexes">The indexes.</param>
+    /// <param name="comment">A text that the database keeps with the table. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The transaction to use.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the table was created, otherwise false.</returns>
@@ -189,6 +191,7 @@ public static partial class DbConnectionExtensions
         DmUniqueConstraint[]? uniqueConstraints = null,
         DmForeignKeyConstraint[]? foreignKeyConstraints = null,
         DmIndex[]? indexes = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -205,6 +208,7 @@ public static partial class DbConnectionExtensions
                 uniqueConstraints,
                 foreignKeyConstraints,
                 indexes,
+                comment,
                 tx,
                 cancellationToken
             )
@@ -246,7 +250,7 @@ public static partial class DbConnectionExtensions
     {
         ArgumentNullException.ThrowIfNull(type);
         var (schemaName, tableName) = DmTableFactory.GetTableName(type);
-        return await Database(db).GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        return await db.GetTableAsync(schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -266,7 +270,16 @@ public static partial class DbConnectionExtensions
         CancellationToken cancellationToken = default
     )
     {
-        return await Database(db).GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        var methods = Database(db);
+        var table = await methods.GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        if (table is not null)
+        {
+            await methods
+                .ReadProviderElementsAsync(db, schemaName, [table], tx, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return table;
     }
 
     /// <summary>
@@ -286,9 +299,12 @@ public static partial class DbConnectionExtensions
         CancellationToken cancellationToken = default
     )
     {
-        return await Database(db)
+        var methods = Database(db);
+        var tables = await methods
             .GetTablesAsync(db, schemaName, tableNameFilter, tx, cancellationToken)
             .ConfigureAwait(false);
+        await methods.ReadProviderElementsAsync(db, schemaName, tables, tx, cancellationToken).ConfigureAwait(false);
+        return tables;
     }
 
     /// <summary>
@@ -505,5 +521,81 @@ public static partial class DbConnectionExtensions
             .TruncateTableIfExistsAsync(db, schemaName, tableName, tx, cancellationToken)
             .ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Changes the comment of a table if the table exists.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="comment">The new comment, or null or an empty text to remove it.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the table exists and now has the comment, otherwise false. Always false on SQLite, which has no comments.</returns>
+    [OverloadResolutionPriority(1)]
+    public static async Task<bool> AlterTableCommentIfExistsAsync(
+        this IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string? comment,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db)
+            .AlterTableCommentIfExistsAsync(db, schemaName, tableName, comment, tx, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Changes the comment of a table if the table exists.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="db">The database connection.</param>
+    /// <param name="comment">The new comment, or null or an empty text to remove it.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the table exists and now has the comment, otherwise false. Always false on SQLite, which has no comments.</returns>
+    public static Task<bool> AlterTableCommentIfExistsAsync<T>(
+        this IDbConnection db,
+        string? comment,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => db.AlterTableCommentIfExistsAsync(typeof(T), comment, tx, cancellationToken);
+
+    /// <summary>
+    /// Changes the comment of a table if the table exists.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="comment">The new comment, or null or an empty text to remove it.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the table exists and now has the comment, otherwise false. Always false on SQLite, which has no comments.</returns>
+    public static async Task<bool> AlterTableCommentIfExistsAsync(
+        this IDbConnection db,
+        Type type,
+        string? comment,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return await Database(db)
+            .AlterTableCommentIfExistsAsync(db, schemaName, tableName, comment, tx, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Determines whether the database keeps comments of tables and columns.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <returns>True if it does; otherwise, false.</returns>
+    public static bool SupportsComments(this IDbConnection db)
+    {
+        return Database(db).SupportsComments;
+    }
+
     #endregion // IDatabaseTableMethods
 }

@@ -31,6 +31,8 @@ public partial class SqliteMethods
             throw new ArgumentException("At least one column must be specified.", nameof(columns));
         }
 
+        RequireSupportedNames(schemaName, tableName, "primary key", constraintName, columns.Select(c => c.ColumnName));
+
         if (
             await DoesPrimaryKeyConstraintExistAsync(db, schemaName, tableName, tx, cancellationToken)
                 .ConfigureAwait(false)
@@ -46,17 +48,13 @@ public partial class SqliteMethods
                 schemaName,
                 tableName,
                 table => table.PrimaryKeyConstraint is null,
-                table =>
-                {
-                    table.PrimaryKeyConstraint = new DmPrimaryKeyConstraint(
-                        schemaName,
-                        tableName,
-                        constraintName,
-                        columns
-                    );
-
-                    return table;
-                },
+                (table, definition) =>
+                    definition.AddConstraint(
+                        SqlInlinePrimaryKeyTableConstraint(
+                            table,
+                            new DmPrimaryKeyConstraint(schemaName, tableName, constraintName, columns)
+                        )
+                    ),
                 tx,
                 cancellationToken
             )
@@ -90,15 +88,7 @@ public partial class SqliteMethods
                 schemaName,
                 tableName,
                 table => table.PrimaryKeyConstraint is not null,
-                table =>
-                {
-                    table.PrimaryKeyConstraint = null;
-                    foreach (var column in table.Columns)
-                    {
-                        column.IsPrimaryKey = false;
-                    }
-                    return table;
-                },
+                (_, definition) => definition.DropPrimaryKey(),
                 tx,
                 cancellationToken
             )

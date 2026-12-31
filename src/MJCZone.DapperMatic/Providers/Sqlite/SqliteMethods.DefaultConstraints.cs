@@ -37,6 +37,8 @@ public partial class SqliteMethods
             throw new ArgumentException("Expression is required.", nameof(expression));
         }
 
+        RequireSupportedNames(schemaName, tableName, "default constraint", constraintName, [columnName]);
+
         (_, tableName, constraintName) = NormalizeNames(schemaName, tableName, constraintName);
 
         return await AlterTableUsingRecreateTableStrategyAsync(
@@ -50,13 +52,8 @@ public partial class SqliteMethods
                         && !x.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase)
                     );
                 },
-                table =>
-                {
-                    table.DefaultConstraints.Add(
-                        new DmDefaultConstraint(schemaName, tableName, columnName, constraintName, expression)
-                    );
-                    return table;
-                },
+                (_, definition) =>
+                    definition.AddToColumn(columnName, SqlInlineDefaultColumnConstraint(constraintName, expression)),
                 tx,
                 cancellationToken
             )
@@ -85,26 +82,7 @@ public partial class SqliteMethods
                         x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
                     );
                 },
-                table =>
-                {
-                    var defaultConstraint = table.DefaultConstraints.SingleOrDefault(x =>
-                        x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
-                    );
-                    if (!string.IsNullOrWhiteSpace(defaultConstraint?.ColumnName))
-                    {
-                        var column = table.Columns.SingleOrDefault(x =>
-                            x.ColumnName.Equals(defaultConstraint.ColumnName, StringComparison.OrdinalIgnoreCase)
-                        );
-                        if (column != null)
-                        {
-                            column.DefaultExpression = null;
-                        }
-                    }
-                    table.DefaultConstraints.RemoveAll(x =>
-                        x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
-                    );
-                    return table;
-                },
+                (_, definition) => definition.DropConstraint(SqliteClauseType.Default, constraintName),
                 tx,
                 cancellationToken
             )

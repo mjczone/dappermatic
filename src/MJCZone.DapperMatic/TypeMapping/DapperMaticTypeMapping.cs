@@ -140,7 +140,13 @@ public static partial class DapperMaticTypeMapping
         RegisterJsonHandler(typeof(JsonNode));
         RegisterJsonHandler(typeof(JsonObject));
         RegisterJsonHandler(typeof(JsonArray));
+        var keepsJsonValueHandler =
+            _options.HandlerPrecedence == TypeHandlerPrecedence.SkipIfExists && SqlMapper.HasTypeHandler(typeof(JsonValue));
         RegisterJsonHandler(typeof(JsonValue));
+        if (!keepsJsonValueHandler)
+        {
+            RegisterJsonValueTypes();
+        }
 
         // Collections and dictionaries of common element types - JSON on ALL providers. Those of the
         // application's own types are registered from its models.
@@ -271,7 +277,9 @@ public static partial class DapperMaticTypeMapping
     private static void RegisterPostgreSqlHandlers()
     {
         // Network types - smart handlers (PostgreSQL native, others as string)
+        // IPAddress.Loopback and the like have a type of their own, which DynamicParameters looks for
         TryAddTypeHandler(new SmartIPAddressTypeHandler());
+        TryAddTypeHandler(new SmartIPAddressTypeHandler(), IPAddress.Loopback.GetType());
         TryAddTypeHandler(new SmartPhysicalAddressTypeHandler());
         TryAddTypeHandler(new SmartIPNetworkTypeHandler());
 

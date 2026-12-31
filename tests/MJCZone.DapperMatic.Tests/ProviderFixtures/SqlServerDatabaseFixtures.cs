@@ -2,13 +2,12 @@ using Testcontainers.MsSql;
 
 namespace MJCZone.DapperMatic.Tests.ProviderFixtures; //mcr.microsoft.com/mssql/server:2025-latest
 
-// // Still waiting for 2025 CU1 image
-// public class SqlServer_2025_Ubuntu_DatabaseFixture : SqlServerDatabaseFixture
-// {
-//     public SqlServer_2025_Ubuntu_DatabaseFixture()
-//         : base("mcr.microsoft.com/mssql/server:2025-CU1-ubuntu-24.04") { }
-//     // : base("mcr.microsoft.com/mssql/server:2025-latest") { }
-// }
+public class SqlServer_2025_DatabaseFixture : SqlServerDatabaseFixture
+{
+    public SqlServer_2025_DatabaseFixture()
+        : base("mcr.microsoft.com/mssql/server:2025-CU11-ubuntu-24.04") { }
+    // : base("mcr.microsoft.com/mssql/server:2025-latest") { }
+}
 
 public class SqlServer_2022_DatabaseFixture : SqlServerDatabaseFixture
 {

@@ -34,10 +34,27 @@ public partial class SqlServerMethods
                 c.CHARACTER_MAXIMUM_LENGTH AS max_length,
                 c.NUMERIC_PRECISION AS numeric_precision,
                 c.DATETIME_PRECISION AS datetime_precision,
-                c.NUMERIC_SCALE AS numeric_scale
+                c.NUMERIC_SCALE AS numeric_scale,
+                computed.definition AS generated_expression,
+                COALESCE(computed.is_persisted, 0) AS is_stored,
+                TRY_CONVERT(bigint, numbers.seed_value) AS identity_start,
+                TRY_CONVERT(bigint, numbers.increment_value) AS identity_step,
+                (SELECT CONVERT(nvarchar(4000), p.value) FROM sys.extended_properties p
+                    WHERE p.class = 1 AND p.minor_id = 0 AND p.name = '{CommentProperty}'
+                        AND p.major_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME))) AS table_comment,
+                (SELECT CONVERT(nvarchar(4000), p.value) FROM sys.extended_properties p
+                    WHERE p.class = 1 AND p.name = '{CommentProperty}'
+                        AND p.major_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME))
+                        AND p.minor_id = COLUMNPROPERTY(p.major_id, c.COLUMN_NAME, 'ColumnId')) AS column_comment,
+                c.COLLATION_NAME AS collation_name,
+                CONVERT(sysname, DATABASEPROPERTYEX(DB_NAME(), 'Collation')) AS database_collation
 
             FROM INFORMATION_SCHEMA.TABLES t
                 LEFT OUTER JOIN INFORMATION_SCHEMA.COLUMNS c ON t.TABLE_SCHEMA = c.TABLE_SCHEMA and t.TABLE_NAME = c.TABLE_NAME
+                LEFT OUTER JOIN sys.computed_columns computed
+                    ON computed.object_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME)) AND computed.name = c.COLUMN_NAME
+                LEFT OUTER JOIN sys.identity_columns numbers
+                    ON numbers.object_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME)) AND numbers.name = c.COLUMN_NAME
                 LEFT OUTER JOIN (
                     SELECT tc.TABLE_SCHEMA, tc.TABLE_NAME, ccu.COLUMN_NAME, ccu.CONSTRAINT_NAME
                     FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS tc
@@ -48,7 +65,7 @@ public partial class SqlServerMethods
 
             WHERE t.TABLE_TYPE = 'BASE TABLE'
                 AND t.TABLE_SCHEMA = @schemaName
-                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.TABLE_NAME LIKE @where")}
+                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.TABLE_NAME LIKE @where ESCAPE '!'")}
             ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME, c.ORDINAL_POSITION
             """;
         var columnResults = await QueryAsync<(
@@ -65,7 +82,15 @@ public partial class SqlServerMethods
             int? max_length,
             int? numeric_precision,
             int? datetime_precision,
-            int? numeric_scale
+            int? numeric_scale,
+            string? generated_expression,
+            bool is_stored,
+            long? identity_start,
+            long? identity_step,
+            string? table_comment,
+            string? column_comment,
+            string? collation_name,
+            string? database_collation
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
@@ -95,7 +120,10 @@ public partial class SqlServerMethods
                     ON sch.schema_name = sh.name
             WHERE
                 sh.name = @schemaName
-                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where")}
+                AND (i.is_primary_key = 1 OR i.is_unique_constraint = 1)
+                -- the partition column is not part of the key
+                AND ic.key_ordinal > 0
+                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where ESCAPE '!'")}
             ORDER BY sh.name, i.name, ic.key_ordinal
             """;
         var constraintResults = await QueryAsync<(
@@ -109,6 +137,9 @@ public partial class SqlServerMethods
             bool is_primary_key,
             bool is_unique_constraint
         )>(db, constraintsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+
+        var allIndexes = await GetIndexesInternalAsync(db, schemaName, tableNameFilter, null, tx, cancellationToken)
             .ConfigureAwait(false);
 
         // By object ids, not names: constraint names repeat across schemas (a schema per tenant), and the columns of
@@ -134,7 +165,7 @@ public partial class SqlServerMethods
                 INNER JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
             WHERE
                 sh.name = @schemaName
-                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where")}
+                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where ESCAPE '!'")}
             ORDER BY sh.name, t.name, fk.name, fkc.constraint_column_id
             """;
         var foreignKeyResults = await QueryAsync<(
@@ -165,7 +196,7 @@ public partial class SqlServerMethods
                             con.[definition] IS NOT NULL
                             and schema_name(t.schema_id) = @schemaName
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND t.[name] LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND t.[name] LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, column_name, constraint_name
 
@@ -193,7 +224,7 @@ public partial class SqlServerMethods
                         where
                             schema_name(t.schema_id) = @schemaName
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND t.[name] LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND t.[name] LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, column_name, constraint_name
 
@@ -317,29 +348,11 @@ public partial class SqlServerMethods
                 ))
                 .ToArray();
 
-            // extract index information from constraints query
-            var indexesInfo = tableConstraints
-                .Where(t => t is { is_primary_key: false, is_unique_constraint: false })
-                .GroupBy(t => new
-                {
-                    t.schema_name,
-                    t.table_name,
-                    t.constraint_name,
-                })
-                .ToArray();
-            var indexes = indexesInfo
-                .Select(t => new DmIndex(
-                    t.Key.schema_name,
-                    t.Key.table_name,
-                    t.Key.constraint_name,
-                    t.OrderBy(c => c.column_key_ordinal)
-                        .Select(c => new DmOrderedColumn(
-                            c.column_name,
-                            c.is_desc ? DmColumnOrder.Descending : DmColumnOrder.Ascending
-                        ))
-                        .ToArray(),
-                    t.First().is_unique
-                ))
+            var indexes = allIndexes
+                .Where(i =>
+                    i.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(i.SchemaName, schemaName, StringComparison.OrdinalIgnoreCase)
+                )
                 .ToArray();
 
             var columns = new List<DmColumn>();
@@ -353,7 +366,7 @@ public partial class SqlServerMethods
                         )
                     )
                     || indexes.Any(i =>
-                        i is { IsUnique: true, Columns.Count: 1 }
+                        i is { IsUnique: true, Condition: null, Columns.Count: 1 }
                         && i.Columns.Any(c =>
                             c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
@@ -376,7 +389,7 @@ public partial class SqlServerMethods
                     )
                     ?.i;
 
-                var dotnetTypeDescriptor = GetDotnetTypeFromSqlType(tableColumn.data_type);
+                var dotnetTypeDescriptor = GetDotnetTypeOfStoredColumn(tableColumn.data_type);
 
                 var isUnicode =
                     dotnetTypeDescriptor.IsUnicode == true
@@ -504,8 +517,26 @@ public partial class SqlServerMethods
                             && c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                         ?.Expression,
-                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName
+                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName,
+                    generatedExpression: tableColumn.generated_expression is { } generated
+                        ? SqlExpressionText.StripParentheses(generated)
+                        : null,
+                    isStored: tableColumn.is_stored
                 );
+
+                SetStoredAutoIncrement(column, tableColumn.identity_start, tableColumn.identity_step);
+                column.Comment = string.IsNullOrEmpty(tableColumn.column_comment) ? null : tableColumn.column_comment;
+
+                // The collation of a computed column comes from its expression
+                column.StoredCollation = tableColumn.collation_name;
+                if (
+                    tableColumn.collation_name is { } collation
+                    && tableColumn.generated_expression is null
+                    && !collation.Equals(tableColumn.database_collation, StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    column.SetCollation(ProviderType, collation);
+                }
 
                 // Apply standardized auto-increment detection
                 column.IsAutoIncrement = DetermineIsAutoIncrement(
@@ -528,10 +559,61 @@ public partial class SqlServerMethods
                 foreignKeyConstraints,
                 indexes
             );
+            var tableComment = tableColumns.First().table_comment;
+            table.Comment = string.IsNullOrEmpty(tableComment) ? null : tableComment;
             tables.Add(table);
         }
 
         return tables;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// SQL Server refuses while a policy protects the table, so the policies that are only for this table go along with it, as
+    /// they do on PostgreSQL. It also refuses to drop a temporal table, so its versioning is turned off first. The table with
+    /// its history stays, as an ordinary table.
+    /// </remarks>
+    public override async Task<bool> DropTableIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var stored = await GetStoredPoliciesAsync(db, schemaName, tableName, null, tx, cancellationToken)
+            .ConfigureAwait(false);
+        var own = stored.Where(p => !p.CoversOtherTables).ToList();
+        var (sql, parameters) = SqlIsTemporalTable(schemaName, tableName);
+        var isTemporal = await ExecuteScalarAsync<bool>(
+                db,
+                sql,
+                parameters,
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (own.Count == 0 && !isTemporal)
+        {
+            return await base.DropTableIfExistsAsync(db, schemaName, tableName, tx, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        // In one transaction, so that a table that cannot be dropped keeps its policies and its versioning
+        async Task<bool> DropAsync(IDbTransaction? transaction)
+        {
+            List<string> statements = [.. own.SelectMany(GetPolicyDropStatements)];
+            if (isTemporal)
+            {
+                statements.Add(SqlTurnOffVersioning(schemaName, tableName));
+            }
+
+            await ExecuteTogetherAsync(db, statements, transaction, cancellationToken).ConfigureAwait(false);
+            return await base.DropTableIfExistsAsync(db, schemaName, tableName, transaction, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return await InTransactionAsync(db, tx, DropAsync, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -548,6 +630,11 @@ public partial class SqlServerMethods
         var whereTableLike = string.IsNullOrWhiteSpace(tableNameFilter) ? null : ToLikeString(tableNameFilter);
         var whereIndexLike = string.IsNullOrWhiteSpace(indexNameFilter) ? null : ToLikeString(indexNameFilter);
 
+        // SQL Server 2019 and 2022 added these
+        var version = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
+        var optimizesForSequentialKey = version >= new Version(15, 0) ? "ind.optimize_for_sequential_key" : "0";
+        var columnstoreOrder = version >= new Version(16, 0) ? "ic.column_store_order_ordinal" : "0";
+
         var sql = $"""
             SELECT
                 SCHEMA_NAME(t.schema_id) as schema_name,
@@ -555,28 +642,51 @@ public partial class SqlServerMethods
                 ind.name as index_name,
                 col.name as column_name,
                 ind.is_unique as is_unique,
-                ic.key_ordinal as key_ordinal,
-                ic.is_descending_key as is_descending_key
+                ic.is_included_column as is_included_column,
+                ic.is_descending_key as is_descending_key,
+                ind.filter_definition as condition,
+                CAST(ind.type AS int) as index_type,
+                CAST({columnstoreOrder} AS int) as columnstore_order,
+                CAST(ind.fill_factor AS int) as fill_factor,
+                COALESCE((
+                    SELECT CAST(MAX(p.data_compression) AS int) FROM sys.partitions p
+                    WHERE p.object_id = ind.object_id AND p.index_id = ind.index_id
+                ), 0) as compression,
+                ind.ignore_dup_key as ignores_duplicate_keys,
+                -- what DmSqlServerIndex cannot describe
+                CASE
+                    WHEN ind.type NOT IN (1, 2, 5, 6) THEN LOWER(ind.type_desc)
+                    WHEN ind.is_disabled = 1 THEN 'disabled'
+                    WHEN ind.is_padded = 1 THEN 'padded'
+                    WHEN ind.type IN (1, 2) AND (ind.allow_row_locks = 0 OR ind.allow_page_locks = 0) THEN 'lock settings'
+                    WHEN {optimizesForSequentialKey} = 1 THEN 'optimized for sequential keys'
+                    WHEN ds.is_default = 0 THEN 'filegroup or partitions'
+                    WHEN ind.type = 6 AND EXISTS (
+                        SELECT 1 FROM sys.index_columns ic
+                        WHERE ic.object_id = ind.object_id AND ic.index_id = ind.index_id AND {columnstoreOrder} > 0
+                    ) THEN 'order of a nonclustered columnstore index'
+                    WHEN 1 < (
+                        SELECT COUNT(DISTINCT p.data_compression) FROM sys.partitions p
+                        WHERE p.object_id = ind.object_id AND p.index_id = ind.index_id
+                    ) THEN 'different compression in each partition'
+                END as other_features
             FROM sys.indexes ind
                 INNER JOIN sys.tables t ON ind.object_id = t.object_id
                 INNER JOIN sys.index_columns ic ON  ind.object_id = ic.object_id and ind.index_id = ic.index_id
                 INNER JOIN sys.columns col ON ic.object_id = col.object_id and ic.column_id = col.column_id
+                LEFT JOIN sys.data_spaces ds ON ds.data_space_id = ind.data_space_id
             WHERE
                 ind.is_primary_key = 0 AND ind.is_unique_constraint = 0 AND t.is_ms_shipped = 0
+                -- the partition column is neither a key nor included; a columnstore index has no key
+                AND (ic.key_ordinal > 0 OR ic.is_included_column = 1 OR ind.type NOT IN (1, 2))
                 {(
                 string.IsNullOrWhiteSpace(whereSchemaLike)
-                    ? string.Empty
-                    : " AND SCHEMA_NAME(t.schema_id) LIKE @whereSchemaLike"
+                    ? null
+                    : " AND SCHEMA_NAME(t.schema_id) LIKE @whereSchemaLike ESCAPE '!'"
             )}
-                {(
-                string.IsNullOrWhiteSpace(whereTableLike) ? string.Empty : " AND t.name LIKE @whereTableLike"
-            )}
-                {(
-                string.IsNullOrWhiteSpace(whereIndexLike)
-                    ? string.Empty
-                    : " AND ind.name LIKE @whereIndexLike"
-            )}
-            ORDER BY schema_name, table_name, index_name, key_ordinal
+                {(string.IsNullOrWhiteSpace(whereTableLike) ? null : " AND t.name LIKE @whereTableLike ESCAPE '!'")}
+                {(string.IsNullOrWhiteSpace(whereIndexLike) ? null : " AND ind.name LIKE @whereIndexLike ESCAPE '!'")}
+            ORDER BY schema_name, table_name, index_name, ic.key_ordinal, columnstore_order, ic.index_column_id
             """;
 
         var results = await QueryAsync<(
@@ -584,9 +694,16 @@ public partial class SqlServerMethods
             string table_name,
             string index_name,
             string column_name,
-            int is_unique,
-            string key_ordinal,
-            int is_descending_key
+            bool is_unique,
+            bool is_included_column,
+            bool is_descending_key,
+            string? condition,
+            int index_type,
+            int columnstore_order,
+            int fill_factor,
+            int compression,
+            bool ignores_duplicate_keys,
+            string? other_features
         )>(
                 db,
                 sql,
@@ -601,30 +718,58 @@ public partial class SqlServerMethods
             )
             .ConfigureAwait(false);
 
-        var grouped = results.GroupBy(
-            r => (r.schema_name, r.table_name, r.index_name),
-            r => (r.is_unique, r.column_name, r.key_ordinal, r.is_descending_key)
-        );
+        return
+        [
+            .. results
+                .GroupBy(r => (r.schema_name, r.table_name, r.index_name))
+                .Select(g =>
+                {
+                    var first = g.First();
+                    var isColumnstore = first.index_type is 5 or 6;
 
-        var indexes = new List<DmIndex>();
-        // ReSharper disable once LoopCanBeConvertedToQuery
-        foreach (var group in grouped)
-        {
-            var index = new DmIndex(
-                group.Key.schema_name,
-                group.Key.table_name,
-                group.Key.index_name,
-                group
-                    .Select(g => new DmOrderedColumn(
-                        g.column_name,
-                        g.is_descending_key == 1 ? DmColumnOrder.Descending : DmColumnOrder.Ascending
-                    ))
-                    .ToArray(),
-                group.First().is_unique == 1
-            );
-            indexes.Add(index);
-        }
+                    // A columnstore index has no key, and reports its columns as included. A clustered one has every column, and
+                    // only those that it is ordered by are in the model.
+                    var hasKey = g.Any(r => !r.is_included_column);
+                    var keys = first.index_type == 5
+                        ? g.Where(r => r.columnstore_order > 0)
+                        : g.Where(r => !hasKey || !r.is_included_column);
+                    var index = new DmSqlServerIndex(
+                        g.Key.schema_name,
+                        g.Key.table_name,
+                        g.Key.index_name,
+                        [
+                            .. keys.Select(r => new DmOrderedColumn(
+                                r.column_name,
+                                r.is_descending_key ? DmColumnOrder.Descending : DmColumnOrder.Ascending
+                            )),
+                        ],
+                        first.is_unique,
+                        isClustered: first.index_type is 1 or 5,
+                        isColumnstore
+                    )
+                    {
+                        IncludedColumns =
+                        [
+                            .. g.Where(r => hasKey && !isColumnstore && r.is_included_column).Select(r => r.column_name),
+                        ],
+                        Condition = first.condition is { } condition
+                            ? SqlExpressionText.StripParentheses(condition)
+                            : null,
+                        FillFactor = first.fill_factor,
+                        Compression = first.compression switch
+                        {
+                            1 => DmSqlServerCompression.Row,
+                            2 => DmSqlServerCompression.Page,
+                            4 => DmSqlServerCompression.ColumnstoreArchive,
+                            _ => DmSqlServerCompression.Default,
+                        },
+                        IgnoreDuplicateKeys = first.ignores_duplicate_keys,
+                        OtherFeatures = first.other_features,
+                    };
 
-        return indexes;
+                    // An index that every database can have is not one for SQL Server only
+                    return index.GetFeatures().Any() ? index : index.ToShared();
+                }),
+        ];
     }
 }

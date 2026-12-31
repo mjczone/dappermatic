@@ -44,4 +44,9 @@ public enum DmSchemaElementType
     /// A foreign key constraint.
     /// </summary>
     ForeignKeyConstraint,
+
+    /// <summary>
+    /// Something only one database has, such as a PostgreSQL policy.
+    /// </summary>
+    ProviderElement,
 }

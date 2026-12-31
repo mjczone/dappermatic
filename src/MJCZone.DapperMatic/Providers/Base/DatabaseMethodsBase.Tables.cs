@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Text;
 using MJCZone.DapperMatic.Models;
 
@@ -46,26 +47,24 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        var afterAllTablesConstraints = new List<DmTable>();
-
-        foreach (var table in tables)
+        if (tables.Any(HasOwnElements))
         {
-            // CreateTableIfNotExistsAsync returns false if table already exists - that's OK, continue to next table
-            await CreateTableIfNotExistsAsync(db, table, afterAllTablesConstraints, tx, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        // Add foreign keys AFTER all tables are created
-        foreach (var foreignKeyConstraint in afterAllTablesConstraints.SelectMany(x => x.ForeignKeyConstraints))
-        {
-            await CreateForeignKeyConstraintIfNotExistsAsync(
+            // No table is left behind without its policies
+            await InTransactionAsync(
                     db,
-                    foreignKeyConstraint,
-                    tx: tx,
+                    tx,
+                    async own =>
+                    {
+                        await CreateTablesAsync(db, tables, own, cancellationToken).ConfigureAwait(false);
+                        return true;
+                    },
                     cancellationToken: cancellationToken
                 )
                 .ConfigureAwait(false);
+            return;
         }
+
+        await CreateTablesAsync(db, tables, tx, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -83,7 +82,58 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        return await CreateTableIfNotExistsAsync(db, table, null, tx, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(table);
+        if (!HasOwnElements(table))
+        {
+            return await CreateTableIfNotExistsAsync(db, table, null, tx, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await InTransactionAsync(
+                db,
+                tx,
+                async own =>
+                {
+                    if (
+                        await DoesTableExistAsync(db, table.SchemaName, table.TableName, own, cancellationToken)
+                            .ConfigureAwait(false)
+                    )
+                    {
+                        return false;
+                    }
+
+                    await ApplyElementsBeforeTableAsync(db, table, applyChanges: false, own, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (!await CreateTableIfNotExistsAsync(db, table, null, own, cancellationToken).ConfigureAwait(false))
+                    {
+                        return false;
+                    }
+
+                    try
+                    {
+                        await ApplyProviderElementsAsync(
+                                db,
+                                table,
+                                applyChanges: true,
+                                applySharedChanges: false,
+                                applyDrops: false,
+                                own,
+                                cancellationToken
+                            )
+                            .ConfigureAwait(false);
+                    }
+                    catch (DbException) when (!HasTransactionalSchemaChanges)
+                    {
+                        // Nothing else undoes it, and the next call would leave a table that exists as it is
+                        await DropOnlyTableIfExistsAsync(db, table.SchemaName, table.TableName, own, cancellationToken)
+                            .ConfigureAwait(false);
+                        throw;
+                    }
+
+                    return true;
+                },
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -111,6 +161,10 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("At least one column is required.", nameof(table));
         }
 
+        table = table.ForProvider(ProviderType);
+
+        RequireSupportedNames(table.SchemaName, table.TableName);
+
         if (
             await DoesTableExistAsync(db, table.SchemaName, table.TableName, tx, cancellationToken)
                 .ConfigureAwait(false)
@@ -118,6 +172,9 @@ public abstract partial class DatabaseMethodsBase
         {
             return false;
         }
+
+        RequireSupportedNames(table);
+        table.Columns.ForEach(c => RequireSupportedAutoIncrement(table, c));
 
         var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
 
@@ -131,7 +188,6 @@ public abstract partial class DatabaseMethodsBase
         var (schemaName, tableName, _) = NormalizeNames(table.SchemaName, table.TableName);
 
         var sql = new StringBuilder();
-        sql.Append($"CREATE TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} (");
 
         var tableConstraints = new DmTable(
             schemaName,
@@ -176,6 +232,8 @@ public abstract partial class DatabaseMethodsBase
             var column = table.Columns[i];
             column.SchemaName = schemaName;
             column.TableName = tableName;
+            column = await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
 
             if (afterAllTablesConstraints != null)
             {
@@ -273,18 +331,7 @@ public abstract partial class DatabaseMethodsBase
             }
         }
 
-        sql.AppendLine();
-        sql.Append(')');
-
-        // TODO: for MySQL, we need to add the ENGINE=InnoDB; at the end of the CREATE TABLE statement
-        if (ProviderType == DbProviderType.MySql)
-        {
-            sql.Append(" DEFAULT CHARACTER SET utf8mb4 COLLATE `utf8mb4_unicode_ci` ENGINE = InnoDB");
-        }
-
-        sql.Append(';');
-
-        var createTableSqlStatement = sql.ToString();
+        var createTableSqlStatement = SqlCreateTable(schemaName, tableName, sql.ToString());
 
         await ExecuteAsync(db, createTableSqlStatement, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
@@ -298,6 +345,23 @@ public abstract partial class DatabaseMethodsBase
             await CreateIndexIfNotExistsAsync(db, index, tx: tx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
+
+        foreach (var column in table.Columns.Where(c => c.IsAutoIncrement))
+        {
+            await CompleteAutoIncrementAsync(
+                    db,
+                    schemaName,
+                    tableName,
+                    await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false),
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        await CreateCommentsAsync(db, schemaName, tableName, table.Comment, table.Columns, tx, cancellationToken)
+            .ConfigureAwait(false);
 
         return true;
     }
@@ -315,6 +379,7 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="uniqueConstraints">The unique constraints.</param>
     /// <param name="foreignKeyConstraints">The foreign key constraints.</param>
     /// <param name="indexes">The indexes.</param>
+    /// <param name="comment">A text that the database keeps with the table. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the table was created, otherwise false.</returns>
@@ -334,6 +399,7 @@ public abstract partial class DatabaseMethodsBase
         DmUniqueConstraint[]? uniqueConstraints = null,
         DmForeignKeyConstraint[]? foreignKeyConstraints = null,
         DmIndex[]? indexes = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -366,7 +432,10 @@ public abstract partial class DatabaseMethodsBase
                     uniqueConstraints,
                     foreignKeyConstraints,
                     indexes
-                ),
+                )
+                {
+                    Comment = comment,
+                },
                 tx,
                 cancellationToken
             )
@@ -395,9 +464,11 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Table name is required.", nameof(tableName));
         }
 
-        return (
-            await GetTablesAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false)
-        ).SingleOrDefault();
+        // The name is a pattern here, in which an underscore stands for any character
+        var tables = await GetTablesAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        return tables.Find(t => t.TableName == tableName)
+            ?? tables.Find(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
+            ?? tables.Find(t => t.TableName.Equals(NormalizeName(tableName), StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -568,6 +639,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("New table name is required.", nameof(newTableName));
         }
 
+        RequireSupportedName("table", newTableName);
+
         if (!await DoesTableExistAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false))
         {
             return false;
@@ -632,4 +705,63 @@ public abstract partial class DatabaseMethodsBase
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
+
+    private async Task CreateTablesAsync(
+        IDbConnection db,
+        DmTable[] tables,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var afterAllTablesConstraints = new List<DmTable>();
+        var createdWithElements = new List<DmTable>();
+
+        foreach (var table in tables)
+        {
+            if (
+                HasOwnElements(table)
+                && !await DoesTableExistAsync(db, table.SchemaName, table.TableName, tx, cancellationToken)
+                    .ConfigureAwait(false)
+            )
+            {
+                await ApplyElementsBeforeTableAsync(db, table, applyChanges: false, tx, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            // CreateTableIfNotExistsAsync returns false if table already exists - that's OK, continue to next table
+            var created = await CreateTableIfNotExistsAsync(db, table, afterAllTablesConstraints, tx, cancellationToken)
+                .ConfigureAwait(false);
+            if (created && HasOwnElements(table))
+            {
+                createdWithElements.Add(table);
+            }
+        }
+
+        // Add foreign keys AFTER all tables are created
+        foreach (var foreignKeyConstraint in afterAllTablesConstraints.SelectMany(x => x.ForeignKeyConstraints))
+        {
+            await CreateForeignKeyConstraintIfNotExistsAsync(
+                    db,
+                    foreignKeyConstraint,
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        // A policy can query any of the tables
+        foreach (var table in createdWithElements)
+        {
+            await ApplyProviderElementsAsync(
+                    db,
+                    table,
+                    applyChanges: true,
+                    applySharedChanges: false,
+                    applyDrops: false,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+    }
 }

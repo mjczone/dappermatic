@@ -31,6 +31,8 @@ public partial class SqliteMethods
             throw new ArgumentException("At least one column must be specified.", nameof(columns));
         }
 
+        RequireSupportedNames(schemaName, tableName, "unique constraint", constraintName, columns.Select(c => c.ColumnName));
+
         if (
             await DoesUniqueConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
                 .ConfigureAwait(false)
@@ -51,12 +53,14 @@ public partial class SqliteMethods
                         !uc.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
                     );
                 },
-                table =>
-                {
-                    table.UniqueConstraints.Add(new DmUniqueConstraint(schemaName, tableName, constraintName, columns));
-
-                    return table;
-                },
+                (table, definition) =>
+                    definition.AddConstraint(
+                        SqlInlineUniqueTableConstraint(
+                            table,
+                            new DmUniqueConstraint(schemaName, tableName, constraintName, columns),
+                            supportsOrderedKeysInConstraints: true
+                        )
+                    ),
                 tx,
                 cancellationToken
             )
@@ -101,30 +105,7 @@ public partial class SqliteMethods
                         uc.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
                     );
                 },
-                table =>
-                {
-                    var uc = table.UniqueConstraints.FirstOrDefault(uc =>
-                        uc.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
-                    );
-                    if (uc is not null)
-                    {
-                        if (uc.Columns.Count == 1)
-                        {
-                            var tableColumn = table.Columns.First(x =>
-                                x.ColumnName.Equals(uc.Columns[0].ColumnName, StringComparison.OrdinalIgnoreCase)
-                            );
-                            if (!tableColumn.IsIndexed)
-                            {
-                                tableColumn.IsUnique = false;
-                            }
-                        }
-                        table.UniqueConstraints.Remove(uc);
-                    }
-                    table.UniqueConstraints.RemoveAll(x =>
-                        x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
-                    );
-                    return table;
-                },
+                (_, definition) => definition.DropConstraint(SqliteClauseType.Unique, constraintName),
                 tx,
                 cancellationToken
             )

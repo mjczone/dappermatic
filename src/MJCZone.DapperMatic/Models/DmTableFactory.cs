@@ -303,12 +303,59 @@ public static class DmTableFactory
         _customMappingAction = null;
     }
 
+    /// <summary>
+    /// Gets the indexes that the attributes of a class describe, for something other than its table.
+    /// </summary>
+    /// <param name="type">The class.</param>
+    /// <param name="schemaName">The schema of what the indexes are on.</param>
+    /// <param name="tableName">The name of what the indexes are on.</param>
+    /// <returns>The indexes.</returns>
+    internal static IEnumerable<DmIndex> GetIndexes(Type type, string? schemaName, string tableName) =>
+        ReadIndexes(type, schemaName, tableName, GetTable(type).Columns.Select(c => c.ColumnName)).Select(i => i.Index);
+
     // Null when both tables are in the same schema, so that the foreign key follows a table that is copied to another one.
     // An empty string is the default schema, which a referenced model without a schema of its own is in.
     private static string? GetReferencedSchemaName(string? schemaName, string? referencedSchemaName) =>
         string.Equals(schemaName ?? string.Empty, referencedSchemaName ?? string.Empty, StringComparison.OrdinalIgnoreCase)
             ? null
             : referencedSchemaName ?? string.Empty;
+
+    /// <summary>
+    /// Reads the index attributes of a class.
+    /// </summary>
+    private static IEnumerable<(DmIndex Index, DmIndexAttribute Attribute)> ReadIndexes(
+        Type type,
+        string? schemaName,
+        string tableName,
+        IEnumerable<string> columnNames
+    )
+    {
+        var cias = type.GetCustomAttributes<DmIndexAttribute>();
+        foreach (var cia in cias)
+        {
+            if (cia.Columns is not { Length: > 0 } && !cia.CanBeWithoutColumns)
+            {
+                // If no columns are specified, skip this index
+                // This is to prevent creating an index with no columns, which is not valid
+                continue;
+            }
+
+            var written = cia.Columns ?? [];
+            var keys = DmOrderedColumn.ToIndexKeys(
+                written.Select(DmOrderedColumn.Parse),
+                columnNames
+            );
+            var indexName = !string.IsNullOrWhiteSpace(cia.IndexName)
+                ? cia.IndexName
+                : DbProviderUtils.GenerateIndexName(
+                    tableName,
+                    [.. keys.Zip(written, (key, text) => key.Expression is null ? text : key.NamePart)]
+                );
+
+            var index = cia.ToIndex(schemaName, tableName, indexName, [.. keys]);
+            yield return (index, cia);
+        }
+    }
 
     /// <summary>
     /// Generates a DmTable instance for the given type, including all column mappings and constraints.
@@ -325,6 +372,7 @@ public static class DmTableFactory
 
         DmPrimaryKeyConstraint? primaryKey = null;
         var columns = new List<DmColumn>();
+        var typeElements = new Dictionary<(Type, DbProviderType), DmProviderElement>();
         var checkConstraints = new List<DmCheckConstraint>();
         var defaultConstraints = new List<DmDefaultConstraint>();
         var uniqueConstraints = new List<DmUniqueConstraint>();
@@ -378,6 +426,21 @@ public static class DmTableFactory
             // Parse using helper that properly handles parameterized types like decimal(10,2)
             var providerDataTypes = TypeMappingHelpers.ParseProviderDataTypes(columnAttribute?.ProviderDataType);
 
+            // An enum can have a type of its own on one database. A type that the property states comes first.
+            foreach (
+                var typeAttribute in property.PropertyType.OrUnderlyingTypeIfNullable().GetCustomAttributes<DmProviderTypeAttribute>()
+            )
+            {
+                if (
+                    !providerDataTypes.ContainsKey(DbProviderType.Other)
+                    && providerDataTypes.TryAdd(typeAttribute.ProviderType, typeAttribute.ColumnType)
+                )
+                {
+                    var enumType = property.PropertyType.OrUnderlyingTypeIfNullable();
+                    typeElements.TryAdd((enumType, typeAttribute.ProviderType), typeAttribute.CreateElement(enumType));
+                }
+            }
+
             // If there is no DmColumnAttribute, the property is nullable by default, IF it's a reference type or a nullable type.
             var isNullable = columnAttribute == null ? property.PropertyType.IsNullable() : columnAttribute.IsNullable;
 
@@ -417,8 +480,18 @@ public static class DmTableFactory
                 defaultExpression: string.IsNullOrWhiteSpace(columnAttribute?.DefaultExpression)
                     ? null
                     : columnAttribute.DefaultExpression,
-                referencedSchemaName: columnAttribute?.IsForeignKey == true ? columnAttribute.ReferencedSchemaName : null
-            );
+                referencedSchemaName: columnAttribute?.IsForeignKey == true ? columnAttribute.ReferencedSchemaName : null,
+                generatedExpression: string.IsNullOrWhiteSpace(columnAttribute?.GeneratedExpression)
+                    ? null
+                    : columnAttribute.GeneratedExpression,
+                isStored: columnAttribute?.IsStored ?? false,
+                collations: TypeMappingHelpers.ParseProviderDataTypes(columnAttribute?.Collation)
+            )
+            {
+                AutoIncrementStart = columnAttribute?.AutoIncrementStart,
+                AutoIncrementStep = columnAttribute?.AutoIncrementStep,
+                Comment = columnAttribute?.Comment,
+            };
             column.PreviousNames = [.. columnAttribute?.PreviousNames ?? []];
             columns.Add(column);
 
@@ -535,28 +608,35 @@ public static class DmTableFactory
             }
 
             // set index if present
-            var columnIndexAttribute = property.GetCustomAttribute<DmIndexAttribute>();
-            if (columnIndexAttribute != null)
+            var columnIndexAttributes = property.GetCustomAttributes<DmIndexAttribute>().ToList();
+            foreach (var columnIndexAttribute in columnIndexAttributes)
             {
-                var index = new DmIndex(
+                var index = columnIndexAttribute.ToIndex(
                     schemaName,
                     tableName,
                     !string.IsNullOrWhiteSpace(columnIndexAttribute.IndexName)
                         ? columnIndexAttribute.IndexName
                         : DbProviderUtils.GenerateIndexName(tableName, columnName),
-                    [new(columnName)],
-                    isUnique: columnIndexAttribute.IsUnique
+                    [new(columnName)]
                 );
-                index.PreviousNames = [.. columnIndexAttribute.PreviousNames ?? []];
                 indexes.Add(index);
 
+                // The marks on a column are for every database
+                if (index.ProviderType is not null)
+                {
+                    continue;
+                }
+
                 column.IsIndexed = true;
-                if (index.IsUnique)
+
+                // With a condition, the column can have the same value twice
+                if (index is { IsUnique: true, Condition: null })
                 {
                     column.IsUnique = true;
                 }
             }
-            else
+
+            if (columnIndexAttributes.Count == 0)
             {
                 var indexAttribute = propertyAttributes.FirstOrDefault(pa =>
                     pa.GetType().FullName == "Microsoft.EntityFrameworkCore.IndexAttribute"
@@ -777,42 +857,22 @@ public static class DmTableFactory
             }
         }
 
-        var cias = type.GetCustomAttributes<DmIndexAttribute>();
-        foreach (var cia in cias)
+        foreach (var (index, cia) in ReadIndexes(type, schemaName, tableName, columns.Select(c => c.ColumnName)))
         {
-            if (cia.Columns == null || cia.Columns.Length == 0)
-            {
-                // If no columns are specified, skip this index
-                // This is to prevent creating an index with no columns, which is not valid
-                continue;
-            }
+            var written = cia.Columns ?? [];
+            indexes.Add(index);
 
-            var indexName = !string.IsNullOrWhiteSpace(cia.IndexName)
-                ? cia.IndexName
-                : DbProviderUtils.GenerateIndexName(tableName, cia.Columns);
-
-            indexes.Add(
-                new DmIndex(
-                    schemaName,
-                    tableName,
-                    indexName,
-                    [.. cia.Columns.Select(DmOrderedColumn.Parse)],
-                    isUnique: cia.IsUnique
-                )
-                {
-                    PreviousNames = [.. cia.PreviousNames ?? []],
-                }
-            );
-
-            if (cia.Columns.Length == 1)
+            if (written.Length == 1 && index.ProviderType is null)
             {
                 var column = columns.FirstOrDefault(c =>
-                    c.ColumnName.Equals(cia.Columns[0], StringComparison.OrdinalIgnoreCase)
+                    c.ColumnName.Equals(written[0], StringComparison.OrdinalIgnoreCase)
                 );
                 if (column != null)
                 {
                     column.IsIndexed = true;
-                    if (cia.IsUnique)
+
+                    // With a condition, the column can have the same value twice
+                    if (cia.IsUnique && string.IsNullOrWhiteSpace(cia.Condition))
                     {
                         column.IsUnique = true;
                     }
@@ -896,10 +956,12 @@ public static class DmTableFactory
             [.. foreignKeyConstraints],
             [.. indexes]
         );
+        table.Comment = type.GetCustomAttribute<DmTableAttribute>()?.Comment;
         table.PreviousNames = [.. type.GetCustomAttribute<DmTableAttribute>()?.PreviousNames ?? []];
         table.DroppedColumns = [.. type.GetCustomAttributes<DmDroppedColumnsAttribute>().SelectMany(a => a.ColumnNames)];
         table.DroppedConstraints = [.. type.GetCustomAttributes<DmDroppedConstraintsAttribute>().SelectMany(a => a.ConstraintNames)];
         table.DroppedIndexes = [.. type.GetCustomAttributes<DmDroppedIndexesAttribute>().SelectMany(a => a.IndexNames)];
+        table.ProviderElements = [.. type.GetCustomAttributes<DmProviderElementAttribute>().SelectMany(a => a.CreateElements(tableName)), .. typeElements.Values];
         return table;
     }
 }

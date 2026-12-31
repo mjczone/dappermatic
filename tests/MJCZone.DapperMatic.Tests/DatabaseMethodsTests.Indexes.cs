@@ -135,4 +135,24 @@ public abstract partial class DatabaseMethodsTests
 
         await db.DropTableIfExistsAsync(schemaName, tableName);
     }
+
+    [Fact]
+    protected virtual async Task An_underscore_in_the_name_of_an_index_stands_only_for_itself_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await db.DropTableIfExistsAsync(null, "us_items");
+        await db.CreateTableIfNotExistsAsync(
+            null,
+            "us_items",
+            [new DmColumn(null, "us_items", "id", typeof(int)), new DmColumn(null, "us_items", "name", typeof(string), length: 20)]
+        );
+        Assert.True(await db.CreateIndexIfNotExistsAsync(null, "us_items", "ixx1", [new DmOrderedColumn("id")]));
+        Assert.False(await db.DoesIndexExistAsync(null, "us_items", "ix_1"));
+        Assert.Null(await db.GetIndexAsync(null, "us_items", "ix_1"));
+        Assert.True(await db.CreateIndexIfNotExistsAsync(null, "us_items", "ix_1", [new DmOrderedColumn("name")]));
+        Assert.Equal("name", (await db.GetIndexAsync(null, "us_items", "ix_1"))!.Columns.Single().ColumnName, ignoreCase: true);
+        Assert.True(await db.DropIndexIfExistsAsync(null, "us_items", "ix_1"));
+        Assert.Equal(["ixx1"], await db.GetIndexNamesAsync(null, "us_items", "ix*"));
+        await db.DropTableIfExistsAsync(null, "us_items");
+    }
 }

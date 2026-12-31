@@ -15,6 +15,10 @@ To reconcile many tables when your application starts, use the [migrator](../mig
 - [Drift](#drift) - Differences that reconciliation reports but does not change
 - [Safe column alterations](#safe-column-alterations) - Change existing columns without losing data
 - [Renames](#renames) - Rename tables, columns, indexes and constraints
+- [Replacing indexes](#replacing-indexes) - Replace indexes that differ from the model
+- [Updating generated columns](#updating-generated-columns) - Change expressions that differ from the model
+- [Updating collations](#updating-collations) - Change collations that differ from the model
+- [Updating comments](#updating-comments) - Change comments that differ from the model
 - [Drops](#drops) - Drop columns, indexes and constraints
 - [Blocked elements](#blocked-elements) - Changes that reconciliation could not make
 - [Choosing what to reconcile](#choosing-what-to-reconcile) - Limit reconciliation to some kinds of element
@@ -52,6 +56,7 @@ If the table exists, reconciliation adds the missing elements in this order:
 5. Default constraints
 6. Indexes
 7. Foreign keys
+8. [Policies, filtered views and permissions](../row-level-security#policies-on-models)
 
 You can run reconciliation as often as you like. If nothing has changed, it does nothing.
 
@@ -89,6 +94,27 @@ await connection.ReconcileTableAsync<User>();
 
 You cannot pass a plan to `ReconcileTableAsync`. It always compares the model with the current table, so it never uses an old plan.
 
+### What a plan and a result contain
+
+| In a plan | In a result | Contents |
+|-----------|-------------|----------|
+| `TableMissing` | `TableCreated` | Whether the table does not exist yet, or was created |
+| `Additions` | `Applied` | Missing elements |
+| `Alterations` | `Altered` | [Safe column alterations](#safe-column-alterations) |
+| `Renames` | `Renamed` | [Renames](#renames) |
+| `Drops` | `Dropped` | [Drops](#drops) |
+| `IndexReplacements` | `ReplacedIndexes` | [Replaced indexes](#replacing-indexes) |
+| `GeneratedColumnUpdates` | `UpdatedGeneratedColumns` | [Generated columns](#updating-generated-columns) with another expression |
+| `CollationUpdates` | `UpdatedCollations` | Columns with another [collation](#updating-collations) |
+| `CommentUpdates` | `UpdatedComments` | Changed [comments](#updating-comments) |
+| `ProviderElementChanges` | `ProviderElementChanges` | Changes to what only one database has, such as policies |
+| `ReducedIndexes` | `ReducedIndexes` | Indexes without a part that the database does not support |
+| `IgnoredProviderElements`, `IgnoredIndexes` | `IgnoredProviderElements`, `IgnoredIndexes` | Elements of the model that are for another database |
+| `Blocked` | `Blocked` | [Blocked elements](#blocked-elements) |
+| `Drift` | `Drift` | [Drift](#drift) |
+| `HasChanges` | `Changed` | Whether there is anything to change, or whether anything changed |
+| `HasDrift` | `HasDrift` | Whether there is drift |
+
 ## Drift
 
 *Drift* is a difference that reconciliation reports but does not change. For example, a column has a different length in the model and in the database.
@@ -120,15 +146,20 @@ Reconciliation also reports a column that exists in the database but not in the 
 
 | Element | Compared | Not compared |
 |---------|----------|--------------|
-| Column | Nullability, length, precision, scale | The SQL type name |
+| Column | Nullability, length, precision, scale, whether it auto-increments, and the collation, start, step and comment if the model names them | The SQL type name |
+| Generated column | The expression, and whether the model asks for stored values | — |
 | Primary key | Columns | The constraint name |
 | Unique constraint | Name and columns | — |
-| Index | Name, columns, column order, uniqueness | — |
+| Index | Everything, including expressions, conditions and included columns | — |
 | Check constraint | Name | The expression |
 | Default constraint | Whether the column has a default | The expression |
 | Foreign key | Name, columns, referenced schema, table and columns, `ON DELETE` and `ON UPDATE` | The difference between `NO ACTION` and `RESTRICT` |
+| Policy or filtered view | Everything, including the conditions | — |
+| Permissions | The roles in the model | Roles that are not in the model |
 
-Reconciliation does not compare expressions and type names because databases rewrite them. For example, PostgreSQL returns `varchar` as `character varying`, and SQL Server returns the default `0` as `((0))`. A text comparison would report differences that do not exist.
+Reconciliation does not compare the other expressions and type names because databases rewrite them. For example, PostgreSQL returns `varchar` as `character varying`, and SQL Server returns the default `0` as `((0))`. A text comparison would report differences that do not exist.
+
+Policies, indexes and generated columns are different. DapperMatic lets the database rewrite the expression from your model too, on an empty temporary table, and compares the two results. Where the database keeps the original text, DapperMatic compares that text.
 
 Reconciliation compares a length, precision or scale only when both the model and the database specify one.
 
@@ -160,6 +191,8 @@ Reconciliation keeps the column's type, collation, default and comment. For exam
 In a plan, `Alterations` lists these changes. If you do not pass `applySafeAlterations: true`, the plan lists them in `Drift` instead.
 
 A database can refuse a change even when it is safe for your data. For example, PostgreSQL does not let you change the type of a column that a view uses. Reconciliation then reports the change as [blocked](#blocked-elements) and continues with the others. See [Views, triggers, functions and procedures](../migrations#views-triggers-functions-and-procedures).
+
+The same parameter lets reconciliation change a policy or filtered view that differs from the model. `ProviderElementChanges` lists these changes, and also the policies that it creates, renames or drops.
 
 ## Renames
 
@@ -219,6 +252,72 @@ Reconciliation renames these elements only where the database can do it without 
 | SQLite | Indexes |
 
 Other elements keep their old generated name.
+
+## Replacing indexes
+
+If an index in the model differs from the one with the same name in the database, reconciliation reports drift. To replace the index, pass `replaceIndexes: true`:
+
+```csharp
+var result = await connection.ReconcileTableAsync<User>(replaceIndexes: true);
+
+foreach (var r in result.ReplacedIndexes)
+{
+    Console.WriteLine($"Replaced {r}");
+    // Replaced Index 'ix_users_email': (email) is now (tenant_id, email)
+}
+```
+
+See [the rules for changing an index](../migrations#changing-an-index). The migrator replaces indexes by default.
+
+`ReducedIndexes` lists the indexes that the database has without a part that it [does not support](./index-methods#what-each-database-supports). `IgnoredIndexes` lists the indexes that are [for another database](../data-annotations#indexes-for-one-database).
+
+## Updating generated columns
+
+If a [generated column](../data-annotations#generated-columns) has another expression in the model than in the database, reconciliation reports drift. To change the expression, pass `updateGeneratedColumns: true`:
+
+```csharp
+var result = await connection.ReconcileTableAsync<OrderLine>(updateGeneratedColumns: true);
+
+foreach (var u in result.UpdatedGeneratedColumns)
+{
+    Console.WriteLine($"Updated {u}");
+    // Updated Column 'total': (price * quantity) STORED is now (price * quantity - discount) STORED
+}
+```
+
+See [the rules for changing a generated column](../migrations#changing-a-generated-column). The migrator updates generated columns by default.
+
+## Updating collations
+
+If a column has another [collation](../data-annotations#collations) than the model names, reconciliation reports drift. To change the collation, pass `updateCollations: true`:
+
+```csharp
+var result = await connection.ReconcileTableAsync<User>(updateCollations: true);
+
+foreach (var u in result.UpdatedCollations)
+{
+    Console.WriteLine($"Updated {u}");
+    // Updated Column 'code': collation SQL_Latin1_General_CP1_CI_AS is now Latin1_General_BIN2
+}
+```
+
+If the model does not name a collation, reconciliation does not compare it. See [the rules for changing a collation](../migrations#changing-a-collation).
+
+## Updating comments
+
+If the [comment](../data-annotations#comments) of the table or a column differs from the model, reconciliation reports drift. To change the comments, pass `updateComments: true`:
+
+```csharp
+var result = await connection.ReconcileTableAsync<Order>(updateComments: true);
+
+foreach (var u in result.UpdatedComments)
+{
+    Console.WriteLine($"Updated {u}");
+    // Updated Column 'total': comment (none) is now 'Total in euros, with tax'
+}
+```
+
+If the model has no comment, reconciliation does not compare it. An empty text in the model removes the comment.
 
 ## Drops
 
@@ -306,6 +405,7 @@ var plan = await connection.GetTableReconciliationPlanAsync<User>(DmReconcileEle
 | `DefaultConstraints` | Missing default constraints |
 | `Indexes` | Missing indexes |
 | `ForeignKeyConstraints` | Missing foreign keys |
+| `ProviderElements` | What only one database has, such as missing policies |
 | `All` | Everything (the default) |
 
 The flags also decide which elements reconciliation renames. They have these exceptions:
@@ -338,7 +438,7 @@ if (fingerprint != storedFingerprint)
 
 Most applications do not need this code, because the [migrator](../migrations) does it for you.
 
-The fingerprint includes the table's names, every column and its settings, every index and constraint, and the names that you declare as dropped. The order of the columns matters, but the order in which you declare indexes and constraints does not. The same model always gives the same fingerprint, on every machine.
+The fingerprint includes the table's names, every column and its settings, every index and constraint, attributes for one database such as policies, and the names that you declare as dropped. The order of the columns matters, but the order in which you declare indexes and constraints does not. The same model always gives the same fingerprint, on every machine.
 
 Note the following:
 
@@ -358,5 +458,7 @@ To find out why a fingerprint changed, compare the output of `DmTableFingerprint
 ### Transactions
 
 To undo all changes after a failure, pass a transaction. This works on PostgreSQL, SQL Server and SQLite. MySQL and MariaDB commit each schema change immediately, so earlier changes remain after a failure.
+
+If the model has policies or permissions for PostgreSQL or SQL Server and you do not pass a transaction, reconciliation uses its own. A failure then undoes every change.
 
 On SQLite, most changes rebuild the table. DapperMatic refuses to rebuild a table inside a transaction if foreign keys are on and another table references it. See [SQLite](../providers#sqlite).

@@ -28,9 +28,9 @@ Key testing dependencies (from `MJCZone.DapperMatic.Tests.csproj`):
 <PackageReference Include="Testcontainers.MySql" Version="3.10.0" />
 <PackageReference Include="Testcontainers.PostgreSql" Version="3.10.0" />
 <PackageReference Include="Testcontainers.MariaDb" Version="3.10.0" />
-<PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.1" />
+<PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
 <PackageReference Include="Microsoft.Data.SQLite" Version="8.0.7" />
-<PackageReference Include="MySqlConnector" Version="2.3.7" />
+<PackageReference Include="MySqlConnector" Version="2.6.2" />
 <PackageReference Include="Npgsql" Version="8.0.3" />
 ```
 

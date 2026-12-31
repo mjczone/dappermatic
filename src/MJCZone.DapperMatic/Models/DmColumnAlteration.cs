@@ -46,6 +46,11 @@ public sealed class DmColumnAlteration
     public IReadOnlyList<string> Changes { get; }
 
     /// <summary>
+    /// Gets a value indicating whether the type changes, and not only whether the column takes nulls.
+    /// </summary>
+    internal bool ChangesType { get; init; }
+
+    /// <summary>
     /// Returns a description of the alteration.
     /// </summary>
     /// <returns>A description of the alteration.</returns>

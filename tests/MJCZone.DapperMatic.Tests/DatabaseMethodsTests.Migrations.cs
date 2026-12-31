@@ -294,6 +294,59 @@ public abstract partial class DatabaseMethodsTests
     }
 
     /// <summary>
+    /// A rename supersedes every model the table had before it, not only the last one. An instance that is two changes
+    /// behind has to be recognised as well, or it adds the old column back.
+    /// </summary>
+    [Fact]
+    protected virtual async Task Migrator_leaves_alone_every_model_from_before_a_rename_Async()
+    {
+        const string ledger = "mg_ledger_versions";
+        using var db = await OpenConnectionAsync();
+        await ResetMigrationTablesAsync(db, ledger, "mg_version");
+
+        DmColumn Renamed()
+        {
+            var column = MgText("mg_version", "email_address");
+            column.PreviousNames = ["email"];
+            return column;
+        }
+
+        var v1 = MgTable("mg_version", MgId("mg_version"), MgText("mg_version", "email"));
+        var v2 = MgTable("mg_version", MgId("mg_version"), MgText("mg_version", "email"), MgText("mg_version", "city"));
+        var v3 = MgTable("mg_version", MgId("mg_version"), Renamed(), MgText("mg_version", "city"));
+        var v4 = MgTable("mg_version", MgId("mg_version"), Renamed(), MgText("mg_version", "city"), MgText("mg_version", "zip"));
+
+        async Task<DmTableMigrationOutcome> RunAsync(DmTable model, bool force = false) =>
+            Assert.Single((await Migrator(ledger, null, model).MigrateAsync(db, force)).Tables).Outcome;
+
+        Assert.Equal(DmTableMigrationOutcome.Reconciled, await RunAsync(v1));
+        Assert.Equal(DmTableMigrationOutcome.Reconciled, await RunAsync(v2));
+
+        // Adding a column replaces nothing, so an older instance may still run.
+        Assert.Equal(DmTableMigrationOutcome.Reconciled, await RunAsync(v1));
+        Assert.Equal(DmTableMigrationOutcome.Reconciled, await RunAsync(v2));
+
+        Assert.Equal(DmTableMigrationOutcome.Reconciled, await RunAsync(v3));
+        Assert.Equal(DmTableMigrationOutcome.Superseded, await RunAsync(v2));
+        Assert.Equal(DmTableMigrationOutcome.Superseded, await RunAsync(v1));
+        Assert.Equal(DmTableMigrationOutcome.Unchanged, await RunAsync(v3));
+
+        // Still so after a change that replaces nothing, which itself does not supersede the model before it.
+        Assert.Equal(DmTableMigrationOutcome.Reconciled, await RunAsync(v4));
+        Assert.Equal(DmTableMigrationOutcome.Superseded, await RunAsync(v1));
+        Assert.Equal(DmTableMigrationOutcome.Superseded, await RunAsync(v2));
+        Assert.Equal(DmTableMigrationOutcome.Reconciled, await RunAsync(v3));
+        Assert.False(await db.DoesColumnExistAsync(null, "mg_version", "email"));
+
+        // Going back on purpose makes the old model the current one.
+        Assert.Equal(DmTableMigrationOutcome.Reconciled, await RunAsync(v1, force: true));
+        Assert.Equal(DmTableMigrationOutcome.Unchanged, await RunAsync(v1));
+        Assert.Equal(DmTableMigrationOutcome.Superseded, await RunAsync(v2));
+
+        await ResetMigrationTablesAsync(db, ledger, "mg_version");
+    }
+
+    /// <summary>
     /// The same for a renamed table: the old model's ledger row stays, so the old version does not create the
     /// table again under its old name.
     /// </summary>

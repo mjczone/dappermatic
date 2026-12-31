@@ -5,6 +5,8 @@ using System.Collections.ObjectModel;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dapper;
 using MJCZone.DapperMatic.DataAnnotations;
 using MJCZone.DapperMatic.Models;
@@ -72,6 +74,15 @@ public static partial class DapperMaticTypeMapping
         typeof(DateOnly),
         typeof(TimeOnly),
         typeof(TimeSpan),
+    ];
+
+    // The numbers whose Dapper mapping is replaced, and that an enum can have
+    private static readonly Type[] ConvertedEnumNumberTypes =
+    [
+        typeof(sbyte),
+        typeof(ushort),
+        typeof(uint),
+        typeof(ulong),
     ];
 
     private static readonly Type[] CollectionShapes =
@@ -147,7 +158,7 @@ public static partial class DapperMaticTypeMapping
     /// Registers handlers for the property types of the given models, such as <c>List&lt;OrderLine&gt;</c>, for
     /// models <see cref="Initialize"/> could not find.
     /// </summary>
-    /// <param name="modelTypes">The model classes.</param>
+    /// <param name="modelTypes">The model classes. An enum with <c>sbyte</c> or unsigned numbers can be one too.</param>
     /// <remarks>
     /// Has no effect before <see cref="Initialize"/>. Models in the entry assembly and the application assemblies
     /// it references, models built by <see cref="DmTableFactory"/>, and models Dapper has read are registered
@@ -172,7 +183,7 @@ public static partial class DapperMaticTypeMapping
         ArgumentNullException.ThrowIfNull(assembly);
         foreach (var type in LoadableTypes(assembly))
         {
-            if (IsModelCandidate(type))
+            if (type.IsEnum || IsModelCandidate(type))
             {
                 RegisterModel(type);
             }
@@ -218,6 +229,12 @@ public static partial class DapperMaticTypeMapping
     /// <param name="modelType">The model class.</param>
     internal static void RegisterModel(Type modelType)
     {
+        if (IsInitialized && modelType.IsEnum)
+        {
+            RegisterEnumHandler(modelType);
+            return;
+        }
+
         if (!IsInitialized || !IsModelCandidate(modelType) || !RegisteredModels.TryAdd(modelType, 0))
         {
             return;
@@ -268,6 +285,79 @@ public static partial class DapperMaticTypeMapping
         {
             TryAddTypeHandler(handler, typeof(Nullable<>).MakeGenericType(type));
         }
+    }
+
+    /// <summary>
+    /// Registers the handler of <see cref="JsonValue"/> for the types that its values really have, which are internal.
+    /// <c>DynamicParameters</c> looks for those.
+    /// </summary>
+    private static void RegisterJsonValueTypes()
+    {
+        List<JsonNode?> values =
+        [
+            JsonValue.Create(true),
+            JsonValue.Create((byte)0),
+            JsonValue.Create((sbyte)0),
+            JsonValue.Create((short)0),
+            JsonValue.Create((ushort)0),
+            JsonValue.Create(0),
+            JsonValue.Create(0u),
+            JsonValue.Create(0L),
+            JsonValue.Create(0ul),
+            JsonValue.Create(0f),
+            JsonValue.Create(0d),
+            JsonValue.Create(0m),
+            JsonValue.Create('a'),
+            JsonValue.Create("a"),
+            JsonValue.Create(DateTime.UnixEpoch),
+            JsonValue.Create(DateTimeOffset.UnixEpoch),
+            JsonValue.Create(Guid.Empty),
+            JsonNode.Parse("true"),
+            JsonNode.Parse("1"),
+            JsonNode.Parse("\"a\""),
+            .. JsonNode.Parse("[true, 1, \"a\"]")!.AsArray(),
+            JsonValue.Create(JsonElement.Parse("1")),
+        ];
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+        {
+            // These need reflection, which a trimmed application can turn off
+            values.AddRange(
+                [
+                    JsonValue.Create(DateOnly.MinValue),
+                    JsonValue.Create(TimeOnly.MinValue),
+                    JsonValue.Create(TimeSpan.Zero),
+                    JsonValue.Create(Half.Zero),
+                    JsonValue.Create(Int128.Zero),
+                    JsonValue.Create(UInt128.Zero),
+                    JsonValue.Create(new Uri("https://localhost")),
+                    JsonValue.Create(new Version(1, 0)),
+                ]
+            );
+        }
+
+        var handler = new JsonTypeHandler<JsonValue>();
+        foreach (var type in values.Select(v => v!.GetType()).Distinct())
+        {
+            TryAddTypeHandler(handler, type);
+        }
+    }
+
+    /// <summary>
+    /// Registers a handler for an enum, and for its nullable form, if Dapper cannot write its numbers. A handler of the
+    /// application's own stays.
+    /// </summary>
+    private static void RegisterEnumHandler(Type type)
+    {
+        var numberType = Enum.GetUnderlyingType(type);
+        if (type.ContainsGenericParameters || !ConvertedEnumNumberTypes.Contains(numberType) || SqlMapper.HasTypeHandler(type))
+        {
+            return;
+        }
+
+        var handlerType = typeof(NumericEnumTypeHandler<,>).MakeGenericType(type, numberType);
+        var handler = (SqlMapper.ITypeHandler)Activator.CreateInstance(handlerType)!;
+        TryAddTypeHandler(handler, type);
+        TryAddTypeHandler(handler, typeof(Nullable<>).MakeGenericType(type));
     }
 
     /// <summary>
@@ -326,6 +416,12 @@ public static partial class DapperMaticTypeMapping
     private static void RegisterPropertyType(Type type, bool isColumn)
     {
         var valueType = Nullable.GetUnderlyingType(type) ?? type;
+        if (valueType.IsEnum)
+        {
+            RegisterEnumHandler(valueType);
+            return;
+        }
+
         if (
             valueType.ContainsGenericParameters
             || IsMappedByDapper(valueType)

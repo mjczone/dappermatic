@@ -25,7 +25,7 @@ public class SmartIPNetworkTypeHandler : SqlMapper.TypeHandler<IPNetwork>
         else
         {
             // Other providers: String serialization (CIDR notation)
-            parameter.Value = value.ToString();
+            ProviderParameter.SetText(parameter, value.ToString());
         }
     }
 

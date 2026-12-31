@@ -147,6 +147,9 @@ public abstract partial class DatabaseMethodsBase
             );
         }
 
+        RequireSupportedNames(schemaName, tableName, "foreign key", constraintName, sourceColumns.Select(c => c.ColumnName));
+        RequireSupportedNames(referencedSchemaName, referencedTableName, "foreign key", constraintName, referencedColumns.Select(c => c.ColumnName));
+
         if (
             await DoesForeignKeyConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken)
                 .ConfigureAwait(false)
@@ -435,6 +438,8 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("foreign key", newConstraintName, tableName);
+
         if (
             !await DoesForeignKeyConstraintExistAsync(db, schemaName, tableName, constraintName, tx, cancellationToken).ConfigureAwait(false)
             || await DoesForeignKeyConstraintExistAsync(db, schemaName, tableName, newConstraintName, tx, cancellationToken)

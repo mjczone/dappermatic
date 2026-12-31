@@ -17,7 +17,7 @@ public abstract partial class DapperMaticDmlTypeMappingTests
     protected virtual async Task Schemas_share_some_models_and_keep_the_rest_their_own_Async()
     {
         using var db = await OpenConnectionAsync();
-        DmSchemaLayout.Configure(layout => layout.SharedSchema(SharedSchema).Shared<SchPlan>());
+        DmSchemaLayout.Configure(layout => layout.SharedSchema(SharedSchema).Shared<SchPlan>().Shared<SchPlanName>());
         var migrator = new DmMigrator().AddTable<SchPlan>().AddTable<SchProject>().AddTable<SchTask>();
         IDbConnection Connect() => OpenConnectionAsync().GetAwaiter().GetResult();
 
@@ -148,7 +148,7 @@ public abstract partial class DapperMaticDmlTypeMappingTests
             return;
         }
 
-        DmSchemaLayout.Configure(layout => layout.SharedSchema(SharedSchema).Shared<SchPlan>());
+        DmSchemaLayout.Configure(layout => layout.SharedSchema(SharedSchema).Shared<SchPlan>().Shared<SchPlanName>());
         var retries = 0;
         var options = new DmMigrationOptions
         {
@@ -160,7 +160,19 @@ public abstract partial class DapperMaticDmlTypeMappingTests
                 }
             },
         };
-        var migrator = new DmMigrator(options).AddTable<SchPlan>().AddTable<SchProject>().AddTable<SchTask>().AddTable<SchInvoice>();
+        var migrator = new DmMigrator(options)
+            .AddTable<SchPlan>()
+            .AddTable<SchProject>()
+            .AddTable<SchTask>()
+            .AddTable<SchInvoice>()
+            .AddView<SchPlanName>()
+            .AddView<SchTaskTitle>()
+            .AddFunction<SchTwice>();
+        if (await db.SupportsSequencesAsync())
+        {
+            migrator.AddSequence(new DmSequence(null, "sch_numbers"));
+        }
+
         IDbConnection Connect() => OpenConnectionAsync().GetAwaiter().GetResult();
         string[] tenants = [.. Enumerable.Range(1, 6).Select(i => $"sch_p{i}")];
         await DropSchemasAsync(db, [SharedSchema, .. tenants]);
@@ -171,7 +183,20 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         foreach (var tenant in tenants)
         {
             Assert.True(await db.DoesTableExistAsync(tenant, "sch_tasks"));
+            Assert.Equal(["sch_task_titles"], await db.GetViewNamesAsync(tenant));
+            Assert.Equal(await db.SupportsSequencesAsync(), await db.DoesSequenceExistAsync(tenant, "sch_numbers"));
         }
+
+        // The shared view is only in the shared schema, and the declared drops happen in every schema
+        Assert.Contains("sch_plan_names", await db.GetViewNamesAsync(SharedSchema));
+        result = await new DmMigrator(options)
+            .DropView("sch_task_titles")
+            .DropFunction("sch_twice")
+            .DropSequence("sch_numbers")
+            .MigrateSchemasAsync(Connect, [SharedSchema, .. tenants], maxParallelism: tenants.Length);
+        Assert.True(result.Succeeded, Failures(result));
+        Assert.All(tenants, tenant => Assert.Contains(result.Schemas.Single(o => o.SchemaName == tenant).Result!.ObjectDrops, d => d.Dropped));
+        Assert.Empty(await db.GetViewNamesAsync(tenants[0]));
 
         await DropSchemasAsync(db, [SharedSchema, .. tenants]);
     }
@@ -184,7 +209,18 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         // Invoices first, in every schema: they reference the shared plans.
         foreach (var schema in schemas)
         {
+            await db.DropViewIfExistsAsync(schema, "sch_plan_names");
+            await db.DropViewIfExistsAsync(schema, "sch_task_titles");
             await db.DropTableIfExistsAsync(schema, "sch_invoices");
+            if (await db.SupportsSequencesAsync())
+            {
+                await db.DropSequenceIfExistsAsync(schema, "sch_numbers");
+            }
+
+            if (db.GetDbProviderType() == DbProviderType.SqlServer)
+            {
+                await db.SqlServer().DropFunctionIfExistsAsync(schema, "sch_twice");
+            }
         }
 
         foreach (var schema in schemas)
@@ -209,6 +245,17 @@ public class SchPlan
     [DmColumn("name", length: 50)]
     public string Name { get; set; } = string.Empty;
 }
+
+// A shared view, and one in every schema
+[DmView("SELECT name FROM {schema}.sch_plans", viewName: "sch_plan_names")]
+public class SchPlanName { }
+
+[DmView("SELECT title FROM {schema}.sch_tasks", viewName: "sch_task_titles")]
+public class SchTaskTitle { }
+
+[DmPostgreSqlFunction("sch_twice", "integer", "SELECT n * 2", parameters: "n integer")]
+[DmSqlServerFunction("sch_twice", "int", "RETURN @n * 2", parameters: "@n int")]
+public class SchTwice { }
 
 [DmTable(tableName: "sch_projects")]
 public class SchProject

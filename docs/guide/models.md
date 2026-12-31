@@ -5,7 +5,7 @@ DapperMatic uses a model-first approach with `Dm*` prefixed classes to define da
 - [DmCheckConstraint](#dmcheckconstraint) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmCheckConstraint.cs))
 - [DmColumn](#dmcolumn) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmColumn.cs))
 - [DmColumnOrder](#dmcolumnorder) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmColumnOrder.cs))
-- [DmConstraint](#dmconstraint) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmConstraint.cs))
+- [Constraint models](#constraint-models) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmConstraint.cs))
 - [DmConstraintType](#dmconstrainttype) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmConstraintType.cs))
 - [DmDefaultConstraint](#dmdefaultconstraint) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmDefaultConstraint.cs))
 - [DmForeignKeyAction](#dmforeignkeyaction) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmForeignKeyAction.cs))
@@ -16,6 +16,20 @@ DapperMatic uses a model-first approach with `Dm*` prefixed classes to define da
 - [DmTable](#dmtable) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmTable.cs))
 - [DmUniqueConstraint](#dmuniqueconstraint) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmUniqueConstraint.cs))
 - [DmView](#dmview) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmView.cs))
+
+## Names
+
+The names of tables, columns, indexes, constraints, views and schemas can have the letters a to z, in upper or lower case, digits and underscores. On PostgreSQL, DapperMatic makes them lowercase.
+
+You get an `ArgumentException` when you create or rename something with another character, such as a space, a hyphen or a letter with an accent:
+
+```
+DapperMatic does not support the column name 'size (cm)' on table 'products', because it contains ' ', '(', ')'.
+```
+
+Earlier versions removed these characters without an error, so the column got the name `sizecm`. If your database has such a column, use that name in your model.
+
+A model can describe a **column** that exists with such a name, for example `Order Date` in an older database. Reconciliation and migrations then leave the column as it is. DapperMatic cannot rename or drop it, or add an index or a constraint to it.
 
 ## Core Models
 
@@ -57,13 +71,17 @@ var table = new DmTable(null /* or schemaName */, "Users")
 **Properties:**
 
 - `TableName` - Name of the table
+- `Comment` - Text that the database keeps with the table. See [Comments](./data-annotations#comments)
 - `Columns` - Array of column definitions
-- `PrimaryKey` - Primary key constraint (optional)
-- `ForeignKeys` - Foreign key constraints
+- `PrimaryKeyConstraint` - Primary key constraint (optional)
+- `ForeignKeyConstraints` - Foreign key constraints
 - `CheckConstraints` - Check constraints
 - `DefaultConstraints` - Default value constraints
 - `UniqueConstraints` - Unique constraints
 - `Indexes` - Table indexes
+- `PreviousNames` - Earlier names of the table. See [Renaming](./data-annotations#renaming-with-previousnames)
+- `DroppedColumns`, `DroppedConstraints`, `DroppedIndexes` - Names that the table no longer has. See [Dropping](./data-annotations#dropping-with-dmdropped-attributes)
+- `ProviderElements` - What only one database has, such as [policies, exclusion constraints and enum types](./data-annotations#attributes-for-one-database)
 
 ### DmColumn
 
@@ -116,6 +134,20 @@ var usernameColumn = new DmColumn("Username", typeof(string))
     IsNullable = false,
     CheckExpressionFunc = CommonProviderCheckExpressions.LengthGreaterThanCheck("Username", 0)
 };
+
+// Column that the database calculates, with an expression for each database
+var fullNameColumn = new DmColumn("FullName", typeof(string))
+{
+    Length = 101,
+    IsNullable = true,
+    IsStored = true,
+    GeneratedExpressionFunc = provider => provider switch
+    {
+        DbProviderType.SqlServer => "FirstName + ' ' + LastName",
+        DbProviderType.MySql => "concat(FirstName, ' ', LastName)",
+        _ => "FirstName || ' ' || LastName",
+    }
+};
 ```
 
 **Key Properties:**
@@ -128,7 +160,7 @@ var usernameColumn = new DmColumn("Username", typeof(string))
 - `ProviderDataTypes` - Dictionary of provider-specific SQL type names
 
 **Size and Precision:**
-- `Length` - Maximum length for string/binary types (replaces deprecated MaxLength)
+- `Length` - Maximum length for string/binary types
 - `Precision` - Total digits for numeric types
 - `Scale` - Decimal places for numeric types
 
@@ -136,10 +168,14 @@ var usernameColumn = new DmColumn("Username", typeof(string))
 - `IsNullable` - Whether the column allows NULL values
 - `IsPrimaryKey` - Whether the column is a primary key
 - `IsAutoIncrement` - Whether the column auto-increments
+- `AutoIncrementStart` - First number of an auto-incremented column (default: 1). See [Auto-increment columns](./data-annotations#auto-increment-columns)
+- `AutoIncrementStep` - Difference between two numbers of an auto-incremented column (default: 1)
+- `Comment` - Text that the database keeps with the column. See [Comments](./data-annotations#comments)
 - `IsUnique` - Whether the column has a unique constraint
 - `IsUnicode` - Whether the column explicitly supports unicode characters
 - `IsFixedLength` - Whether the column has fixed length (e.g., CHAR vs VARCHAR)
 - `IsIndexed` - Whether the column is indexed
+- `PreviousNames` - Earlier names of the column. See [Renaming](./data-annotations#renaming-with-previousnames)
 
 **Foreign Key Properties:**
 - `IsForeignKey` - Whether the column is a foreign key
@@ -155,9 +191,20 @@ var usernameColumn = new DmColumn("Username", typeof(string))
 - `CheckExpression` - Static check constraint expression
 - `CheckExpressionFunc` - Provider-specific check constraint function
 
+**[Generated Columns](./data-annotations#generated-columns):**
+- `GeneratedExpression` - Expression that the database calculates the column from
+- `GeneratedExpressionFunc` - Function that returns the expression for each database
+- `IsStored` - Whether the database stores the values
+
+**[Collation](./data-annotations#collations):**
+- `Collations` - Name of the collation in each database
+- `SetCollation(DbProviderType, string)` - Sets the collation in one database
+
 **Helper Methods:**
+- `GetCollation(DbProviderType)` - Gets the name of the collation for provider
 - `GetDefaultExpression(DbProviderType)` - Gets appropriate default expression for provider
 - `GetCheckExpression(DbProviderType)` - Gets appropriate check expression for provider
+- `GetGeneratedExpression(DbProviderType)` - Gets the expression of a generated column for provider
 - `IsNumeric()` - Returns true if column is numeric type
 - `IsText()` - Returns true if column is text type
 - `IsDateTime()` - Returns true if column is date/time type
@@ -211,7 +258,23 @@ var view = new DmView()
 **Properties:**
 
 - `ViewName` - Name of the view
-- `Definition` - SQL definition of the view
+- `Definition` - SQL definition of the view. `{schema}` stands for the schema of the view.
+- `DefinitionFunc` - Gives the definition for each kind of database, when one text does not work everywhere
+
+```csharp
+var recent = new DmView(
+    "app",
+    "recent_users",
+    provider => provider == DbProviderType.SqlServer
+        ? "SELECT TOP 10 id, email FROM {schema}.users ORDER BY id DESC"
+        : "SELECT id, email FROM {schema}.users ORDER BY id DESC LIMIT 10");
+```
+
+`GetDefinition(DbProviderType)` returns the text for one kind of database.
+
+### DmSequence
+
+Represents a [sequence](./extension-methods/sequence-methods#properties).
 
 ## Constraint Models
 
@@ -458,20 +521,41 @@ var compositeIndex = new DmIndex("IX_Orders_Date_Status", new[]
     new DmOrderedColumn("Status", DmColumnOrder.Ascending)
 });
 
-// Filtered index (SQL Server)
-var filteredIndex = new DmIndex("IX_Users_Active", new[] { new DmOrderedColumn("Username") })
+// Unique index with an expression, for the active users only
+var activeIndex = new DmIndex("IX_Users_Active", new[] { DmOrderedColumn.FromExpression("lower(Username)") })
 {
     IsUnique = true,
-    Filter = "IsActive = 1"  // Provider-specific feature
+    Condition = "IsActive = 1"
+};
+
+// Index that also stores a column that you do not search by
+var coveringIndex = new DmIndex("IX_Users_Email_Name", new[] { new DmOrderedColumn("Email") })
+{
+    IncludedColumns = ["DisplayName"]
 };
 ```
 
 **Properties:**
 
 - `IndexName` - Name of the index
-- `Columns` - Columns included in the index
+- `Columns` - The keys of the index: columns or expressions
 - `IsUnique` - Whether the index enforces uniqueness
-- `Filter` - Filter expression (provider-specific)
+- `IncludedColumns` - The columns that the index stores besides its keys
+- `Condition` - The condition that a row must meet to be in the index
+- `PreviousNames` - Earlier names of the index
+
+Not every database supports expressions, conditions and included columns. See [what each database supports](./extension-methods/index-methods#what-each-database-supports).
+
+Each database has its own kind of `DmIndex`, with what only that database supports: `DmPostgreSqlIndex`, `DmSqlServerIndex`, `DmMySqlIndex` (also for MariaDB) and `DmSqliteIndex`. Use them wherever you use a `DmIndex`:
+
+```csharp
+var dataIndex = new DmPostgreSqlIndex("ix_documents_data", [new DmOrderedColumn("data")], method: "gin")
+{
+    OperatorClasses = ["jsonb_path_ops"]
+};
+```
+
+The other databases ignore it. See [Indexes for one database](./extension-methods/index-methods#indexes-for-one-database) for the properties.
 
 ### DmOrderedColumn
 
@@ -560,8 +644,10 @@ public class ActiveEmployeeView
 }
 
 // Generate DmView from class
-DmView view = DmViewFactory.GetView(typeof(ActiveEmployeeView));
+DmView view = DmViewFactory.GetView(typeof(ActiveEmployeeView))!;
 ```
+
+`GetView` returns `null` if the class has no `[DmView]` attribute.
 
 ## Complete Example
 

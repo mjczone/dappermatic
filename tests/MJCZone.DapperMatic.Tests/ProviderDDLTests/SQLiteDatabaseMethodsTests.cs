@@ -4,7 +4,14 @@ using Xunit.Abstractions;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
-public class SQLite_3_DatabaseMethodsTests(ITestOutputHelper output) : DatabaseMethodsTests(output), IDisposable
+/// <summary>
+/// Tests of what only SQLite has. The classes of both drivers run them.
+/// </summary>
+public abstract partial class SQLiteDatabaseMethodsTests(ITestOutputHelper output) : DatabaseMethodsTests(output) { }
+
+public class SQLite_3_DatabaseMethodsTests(ITestOutputHelper output)
+    : SQLiteDatabaseMethodsTests(output),
+        IDisposable
 {
     static SQLite_3_DatabaseMethodsTests()
     {

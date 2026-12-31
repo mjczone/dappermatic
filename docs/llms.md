@@ -5,7 +5,6 @@ DapperMatic provides comprehensive documentation optimized for AI assistants and
 ## Available Resources
 
 ### [llms.txt](/llms.txt) - Quick Reference
-**Size:** ~12KB
 **Purpose:** Lightweight, quick-reference guide for LLMs
 
 **Contains:**
@@ -20,13 +19,13 @@ DapperMatic provides comprehensive documentation optimized for AI assistants and
 
 
 ### [llms-full.txt](/llms-full.txt) - Complete Guide
-**Size:** ~58KB
 **Purpose:** Comprehensive reference with all details
 
 **Contains:**
 - Complete DDL guide with all extension methods
 - Complete DML guide with initialization
-- All attribute definitions (verified from source)
+- All attribute definitions
+- Migrations, reconciliation and the features of each database
 - All extension methods with signatures
 - Provider-specific type mappings (SQL Server, PostgreSQL, MySQL, SQLite)
 - Complete `providerDataType` usage guide
@@ -51,21 +50,6 @@ Or for comprehensive context:
 These files follow the emerging `llms.txt` standard for LLM-optimized documentation:
 - Plain text format for easy parsing
 - Hierarchical structure with clear sections
-- Verified examples from actual codebase
-- Zero hallucinations - all information verified
-
-
-## What Makes These Special
-
-✅ **Zero Hallucinations** - Every method, attribute, and example verified from actual source code
-
-✅ **Copy-Paste Ready** - All code examples are complete and runnable
-
-✅ **Provider-Specific** - Detailed type mappings for SQL Server, PostgreSQL, MySQL, SQLite
-
-✅ **Error Prevention** - Common mistakes highlighted and corrected
-
-✅ **Up-to-Date** - Generated from v0.x.x codebase
 
 
 ## Other Resources

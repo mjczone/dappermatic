@@ -308,7 +308,7 @@ public static partial class DbConnectionExtensions
         return combinations;
     }
 
-    private static string[] ColumnsOf(IEnumerable<DmOrderedColumn> columns) => [.. columns.Select(c => c.ColumnName)];
+    private static string[] ColumnsOf(IEnumerable<DmOrderedColumn> columns) => [.. columns.Select(c => c.NamePart)];
 
     /// <summary>
     /// Renames a column in the in-memory copy of a table, along with every reference to it, as the database
@@ -337,6 +337,7 @@ public static partial class DbConnectionExtensions
         foreach (var ix in table.Indexes)
         {
             RenameIn(ix.Columns);
+            ix.IncludedColumns = [.. ix.IncludedColumns.Select(c => IsSameName(c, oldName) ? newName : c)];
         }
 
         foreach (var uc in table.UniqueConstraints)

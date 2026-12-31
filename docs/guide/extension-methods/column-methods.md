@@ -16,6 +16,9 @@ Column methods provide comprehensive functionality for managing table columns ac
 - [Column Modification](#column-modification)
   - [RenameColumnIfExistsAsync](#renamecolumnifexistsasync) - Rename existing column
   - [AlterColumnIfExistsAsync](#altercolumnifexistsasync) - Change a column's type and nullability
+  - [AlterGeneratedColumnIfExistsAsync](#altergeneratedcolumnifexistsasync) - Change the expression of a generated column
+  - [AlterColumnCollationIfExistsAsync](#altercolumncollationifexistsasync) - Change the collation of a column
+  - [AlterColumnCommentIfExistsAsync](#altercolumncommentifexistsasync) - Change the comment of a column
 - [Column Deletion](#column-deletion)
   - [DropColumnIfExistsAsync](#dropcolumnifexistsasync) - Drop column permanently
 
@@ -175,6 +178,12 @@ bool emailCreated = await connection.CreateColumnIfNotExistsAsync(
 - `onDelete` (optional) - Foreign key delete action
 - `onUpdate` (optional) - Foreign key update action
 - `referencedSchemaName` (optional) - Schema of the referenced table (default: the table's own schema)
+- `generatedExpression` (optional) - Expression that the database calculates the column from. See [Generated columns](../data-annotations#generated-columns)
+- `isStored` (optional) - Whether the database stores the values of a generated column (default: false)
+- `collation` (optional) - Name of the collation in this database. See [Collations](../data-annotations#collations)
+- `autoIncrementStart` (optional) - First number of an auto-incremented column (default: 1). See [Auto-increment columns](../data-annotations#auto-increment-columns)
+- `autoIncrementStep` (optional) - Difference between two numbers of an auto-incremented column (default: 1)
+- `comment` (optional) - Text that the database keeps with the column. See [Comments](../data-annotations#comments)
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
@@ -328,6 +337,8 @@ bool renamed = await connection.RenameColumnIfExistsAsync(
 
 **Returns:** `bool` - `true` if column was renamed, `false` if it didn't exist
 
+SQL Server cannot rename a generated column. Drop the column and create it with the new name. No data is lost, because the database calculates the values again.
+
 
 ### AlterColumnIfExistsAsync
 
@@ -373,6 +384,112 @@ How DapperMatic makes the change:
 | PostgreSQL | `ALTER COLUMN ... TYPE`, `SET NOT NULL`, `DROP NOT NULL` | If only the nullability changes, DapperMatic does not restate the type. This works even when a view uses the column. |
 | MySQL / MariaDB | `MODIFY COLUMN` | DapperMatic copies the rest of the definition from `SHOW CREATE TABLE`, including `ON UPDATE` and generated expressions. |
 | SQLite | Table recreation | See [SQLite](../providers#sqlite). |
+
+### AlterColumnCollationIfExistsAsync
+
+Change the [collation](../data-annotations#collations) of a column.
+
+```csharp
+bool altered = await connection.AlterColumnCollationIfExistsAsync(
+    "app", "users", "code", "Latin1_General_BIN2");
+
+// Or name the table by its model class
+bool altered = await connection.AlterColumnCollationIfExistsAsync<User>("code", "Latin1_General_BIN2");
+```
+
+**Parameters:**
+- `schemaName` - Schema containing the table
+- `tableName` - Name of the table containing the column
+- `columnName` - Name of the column
+- `collation` - Name of the new collation
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if the column exists and now has the collation, `false` if the table or column doesn't exist
+
+How DapperMatic makes the change, and when the database refuses it:
+
+| Database | How | Refused for |
+|----------|-----|-------------|
+| PostgreSQL | `ALTER COLUMN ... TYPE` | A column that a view, a policy or a generated column uses |
+| SQL Server | `ALTER COLUMN`. DapperMatic drops the indexes, unique constraints and checks that use the column, and creates them again. | A column in a primary or foreign key, a generated column, and a column that a generated column, a schema-bound view or statistics created by hand use |
+| MySQL, MariaDB | `MODIFY COLUMN` | A column in a foreign key |
+| SQLite | Table recreation | — |
+
+Every database also refuses a collation that makes two rows of a unique index equal. A refused change throws a `DbException`, and the column stays as it was.
+
+### AlterColumnCommentIfExistsAsync
+
+Change the [comment](../data-annotations#comments) of a column. DapperMatic keeps the rest of the column.
+
+```csharp
+await connection.AlterColumnCommentIfExistsAsync("app", "orders", "total", "Total in euros, with tax");
+
+// Or name the table by its model class
+await connection.AlterColumnCommentIfExistsAsync<Order>("total", "Total in euros, with tax");
+
+// Remove the comment
+await connection.AlterColumnCommentIfExistsAsync("app", "orders", "total", null);
+```
+
+**Parameters:**
+- `schemaName` - Schema containing the table
+- `tableName` - Name of the table containing the column
+- `columnName` - Name of the column
+- `comment` - New comment, or `null` to remove it
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if the column exists and now has the comment, `false` if the table or column doesn't exist. On SQLite, always `false`, because SQLite has no comments.
+
+To change the comment of the table itself, use [AlterTableCommentIfExistsAsync](./table-methods#altertablecommentifexistsasync).
+
+### AlterGeneratedColumnIfExistsAsync
+
+Change the expression of a [generated column](../data-annotations#generated-columns).
+
+```csharp
+bool altered = await connection.AlterGeneratedColumnIfExistsAsync(
+    "app", "order_lines", "total", "price * quantity - discount");
+
+// Or store the values from now on
+bool altered = await connection.AlterGeneratedColumnIfExistsAsync(
+    "app", "order_lines", "total", "price * quantity", isStored: true);
+
+// Or change the column to match a model class
+bool altered = await connection.AlterColumnIfExistsAsync<OrderLine>(l => l.Total);
+```
+
+**Parameters:**
+- `schemaName` - Schema containing the table
+- `tableName` - Name of the table containing the column
+- `columnName` - Name of the column
+- `generatedExpression` - The new expression
+- `isStored` (optional) - Whether to store the values (default: false). A column whose values are stored keeps them, also when this is `false`
+- `isNullable` (optional) - Whether the column can be `NULL`. By default, this stays as it is. DapperMatic uses it only when it has to drop the column and add it again: on SQL Server for stored values, and on PostgreSQL before 17
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if the column exists and now has the expression, `false` if the table or column doesn't exist
+
+The method throws an `InvalidOperationException` if the column is an ordinary one.
+
+How DapperMatic makes the change:
+
+| Provider | The expression changes | The values become stored |
+|----------|------------------------|--------------------------|
+| PostgreSQL | From version 17, in place. Before that, and on version 18 for a column that is not stored in a table with check constraints, DapperMatic drops the column and adds it again. | Drops the column and adds it again |
+| SQL Server | Drops the column and adds it again | Drops the column and adds it again |
+| MySQL / MariaDB | In place | Drops the column and adds it again, in the same place |
+| SQLite | Table recreation | Table recreation |
+
+If DapperMatic drops the column and adds it again:
+
+- The indexes and constraints that use the column come back too.
+- On PostgreSQL and SQL Server, the column moves to the end of the table. This affects code that reads columns by position, such as `INSERT` without column names.
+- DapperMatic refuses the change if something would be lost, such as a permission on only this column.
+
+MySQL, MariaDB and SQLite do not check a foreign key when the expression changes. DapperMatic refuses the change if the column is in a foreign key. Drop the foreign key first, and create it again afterwards.
 
 ## Column Deletion
 

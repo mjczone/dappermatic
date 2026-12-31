@@ -17,6 +17,9 @@ It simplifies both database schema management and query operations with a clean,
 - **Model-First Approach**: Define your schema using intuitive C# models
 - **Type-Safe Operations**: Strongly-typed API prevents runtime errors
 - **Comprehensive DDL Support**: Tables, columns, indexes, constraints, views, and more
+- **[Migrations](./migrations)**: Update your tables to match your models when your application starts
+- **[Row-Level Security](./row-level-security)**: Declare policies and permissions on your models
+- **[Copying Tables](./extension-methods/table-methods#copying-a-table-to-another-kind-of-database)**: Read a table from one kind of database and create it in another
 - **SQL Injection Prevention**: Built-in security measures protect against malicious input
 
 ### DML (Query Operations)
@@ -92,6 +95,7 @@ var users = await connection.QueryAsync<User>(
 - [Installation](./installation) - Add DapperMatic to your project
 - [Providers](./providers) - Learn about database provider support
 - [Models](./models) - Understand the model-first approach
+- [Migrations](./migrations) - Keep your tables up to date with your models
 - [Extension Methods](/guide/extension-methods/) - Explore available DDL operations
 
 ### For DML (Query Operations)

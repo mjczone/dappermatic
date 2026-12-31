@@ -39,12 +39,20 @@ public class DmChangeRefusals
     /// Returns why the database refuses to drop a column.
     /// </summary>
     /// <param name="columnName">The column's present name in the database.</param>
+    /// <param name="changedFirst">The generated columns that no longer use the column by then, because they are dropped or get another expression.</param>
     /// <returns>The reason, or null when no reason is known.</returns>
-    public virtual string? ForColumnDrop(string columnName) => null;
+    public virtual string? ForColumnDrop(string columnName, IReadOnlyCollection<string>? changedFirst = null) => null;
 
     /// <summary>
     /// Returns why the database refuses to drop the table.
     /// </summary>
     /// <returns>The reason, or null when no reason is known.</returns>
     public virtual string? ForTableDrop() => null;
+
+    /// <summary>
+    /// Finds why the database would refuse another collation for a column.
+    /// </summary>
+    /// <param name="columnName">The name of the column in the database.</param>
+    /// <returns>The reason, or null if none is known.</returns>
+    public virtual string? ForCollation(string columnName) => null;
 }

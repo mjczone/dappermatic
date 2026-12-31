@@ -27,6 +27,17 @@ public sealed class DmMigrationResult
     public IReadOnlyList<DmTableDropResult> TableDrops { get; init; } = [];
 
     /// <summary>
+    /// Gets what the run did with each registered sequence, function and view, in the order registered. Those for another kind of
+    /// database are left out.
+    /// </summary>
+    public IReadOnlyList<DmObjectMigrationResult> Objects { get; init; } = [];
+
+    /// <summary>
+    /// Gets what the run did with each sequence, function and view declared as dropped. Those that an earlier run dropped are left out.
+    /// </summary>
+    public IReadOnlyList<DmObjectDropResult> ObjectDrops { get; init; } = [];
+
+    /// <summary>
     /// Gets the tables that were reconciled and recorded.
     /// </summary>
     public IReadOnlyList<DmTableMigrationResult> Reconciled =>
@@ -48,5 +59,8 @@ public sealed class DmMigrationResult
     /// Gets a value indicating whether nothing was left pending.
     /// </summary>
     public bool IsComplete =>
-        Tables.All(t => t.Outcome != DmTableMigrationOutcome.Pending) && TableDrops.All(d => d.Blocked is null);
+        Tables.All(t => t.Outcome != DmTableMigrationOutcome.Pending)
+        && TableDrops.All(d => d.Blocked is null)
+        && Objects.All(o => o.Outcome != DmObjectMigrationOutcome.Pending)
+        && ObjectDrops.All(d => d.Blocked is null);
 }

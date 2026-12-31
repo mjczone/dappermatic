@@ -21,6 +21,11 @@ internal sealed class RenameHistoryEntry
     }
 
     /// <summary>
+    /// Gets the fingerprint of a model the table has had, or null when this entry is about renames or drops.
+    /// </summary>
+    public string? Fingerprint { get; private init; }
+
+    /// <summary>
     /// Gets the fingerprint recorded before the renames, or null when none was. A model with this fingerprint
     /// is superseded.
     /// </summary>
@@ -42,4 +47,13 @@ internal sealed class RenameHistoryEntry
     /// from a model later, which leaves the model it had before them.
     /// </summary>
     public IReadOnlyList<string>? DroppedNames { get; }
+
+    /// <summary>
+    /// Creates an entry that only notes a model the table has had. It replaces nothing itself, but a later rename or drop
+    /// supersedes this model too, not only the one just before it.
+    /// </summary>
+    /// <param name="fingerprint">The model's fingerprint.</param>
+    /// <param name="at">When it stopped being the current model, in UTC.</param>
+    /// <returns>The entry.</returns>
+    public static RenameHistoryEntry ForModel(string fingerprint, DateTime at) => new(null, at, []) { Fingerprint = fingerprint };
 }

@@ -18,7 +18,7 @@ public partial class PostgreSqlMethods
         // An index lives in its table's schema, so it is qualified with that schema.
         await ExecuteAsync(
                 db,
-                $"ALTER INDEX {GetSchemaQualifiedIdentifierName(schemaName, indexName)} RENAME TO {QuoteName(newIndexName)}",
+                SqlRenameIndex(schemaName, indexName, newIndexName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -71,7 +71,7 @@ public partial class PostgreSqlMethods
     {
         await ExecuteAsync(
                 db,
-                $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} RENAME CONSTRAINT {QuoteName(constraintName)} TO {QuoteName(newConstraintName)}",
+                SqlRenameConstraint(schemaName, tableName, constraintName, newConstraintName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )

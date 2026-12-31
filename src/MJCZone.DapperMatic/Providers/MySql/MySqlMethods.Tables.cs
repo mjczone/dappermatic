@@ -50,13 +50,18 @@ public partial class MySqlMethods
                             c.CHARACTER_MAXIMUM_LENGTH AS max_length,
                             c.NUMERIC_PRECISION AS numeric_precision,
                             c.NUMERIC_SCALE AS numeric_scale,
-                            c.EXTRA as extra
+                            -- MariaDB fills the period columns of a versioned table itself, and they have no expression
+                            CASE WHEN c.GENERATION_EXPRESSION IN ('ROW START', 'ROW END') THEN '' ELSE c.EXTRA END AS extra,
+                            t.TABLE_COMMENT AS table_comment,
+                            c.COLUMN_COMMENT AS column_comment,
+                            c.COLLATION_NAME AS collation_name,
+                            @@collation_database AS database_collation
                         FROM INFORMATION_SCHEMA.TABLES t
                             LEFT OUTER JOIN INFORMATION_SCHEMA.COLUMNS c ON t.TABLE_SCHEMA = c.TABLE_SCHEMA and t.TABLE_NAME = c.TABLE_NAME
                         WHERE t.TABLE_TYPE = 'BASE TABLE'
                             AND t.TABLE_SCHEMA = DATABASE()
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND t.TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND t.TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                         ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME, c.ORDINAL_POSITION
 
@@ -68,7 +73,7 @@ public partial class MySqlMethods
             string column_name,
             string table_collation,
             int column_ordinal,
-            string column_default,
+            string? column_default,
             bool is_primary_key,
             bool is_unique,
             bool is_indexed,
@@ -78,9 +83,15 @@ public partial class MySqlMethods
             long? max_length,
             int? numeric_precision,
             int? numeric_scale,
-            string? extra
+            string? extra,
+            string? table_comment,
+            string? column_comment,
+            string? collation_name,
+            string? database_collation
         )>(db, columnsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+
+        var (isMariaDb, _, _) = await GetServerAsync(db, tx, cancellationToken).ConfigureAwait(false);
 
         // get primary key, unique key in a single query
         var constraintsSql = $"""
@@ -112,7 +123,7 @@ public partial class MySqlMethods
                                 tc.table_schema = DATABASE()
                                 and tc.constraint_type in ('UNIQUE', 'PRIMARY KEY')
                                 {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND tc.table_name LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND tc.table_name LIKE @where ESCAPE '!'"
             )}
                             GROUP BY
                                 tc.table_name,
@@ -136,10 +147,10 @@ public partial class MySqlMethods
 
         var allDefaultConstraints = columnResults
             .Where(t =>
-                !string.IsNullOrWhiteSpace(t.column_default)
+                t.column_default is not null
                 &&
                 // MariaDB adds NULL as a default constraint, let's ignore it
-                !t.column_default.Equals("NULL", StringComparison.OrdinalIgnoreCase)
+                !(isMariaDb && t.column_default.Equals("NULL", StringComparison.OrdinalIgnoreCase))
             )
             .Select(c =>
             {
@@ -148,7 +159,7 @@ public partial class MySqlMethods
                     c.table_name,
                     c.column_name,
                     DbProviderUtils.GenerateDefaultConstraintName(c.table_name, c.column_name),
-                    c.column_default.Trim('(', ')')
+                    isMariaDb ? c.column_default! : ReadDefault(c.column_default!, c.data_type, c.extra)
                 );
             })
             .ToArray();
@@ -225,7 +236,7 @@ public partial class MySqlMethods
                             and tc.CONSTRAINT_SCHEMA = DATABASE()
                             and tc.CONSTRAINT_TYPE = 'FOREIGN KEY'
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND kcu.TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND kcu.TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, key_ordinal
 
@@ -273,13 +284,11 @@ public partial class MySqlMethods
         // the table CHECK_CONSTRAINTS only exists starting MySQL 8.0.16 and MariaDB 10.2.1
         // resolve issue for MySQL 5.0.12+
         DmCheckConstraint[] allCheckConstraints = [];
+        var jsonColumns = new HashSet<(string TableName, string ColumnName)>();
         if (await SupportsCheckConstraintsAsync(db, tx, cancellationToken).ConfigureAwait(false))
         {
             // MariaDB names a check per table, and only its CHECK_CONSTRAINTS has TABLE_NAME: two tables' checks of one
             // name are told apart by it. MySQL names them per database.
-            var isMariaDb = (
-                await ExecuteScalarAsync<string>(db, "SELECT VERSION()", tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false) ?? string.Empty
-            ).Contains("MariaDB", StringComparison.OrdinalIgnoreCase);
             var checkConstraintsSql = $"""
 
                             SELECT
@@ -301,7 +310,7 @@ public partial class MySqlMethods
                                 tc.TABLE_SCHEMA = DATABASE()
                                 and tc.CONSTRAINT_TYPE = 'CHECK'
                                 {(
-                    string.IsNullOrWhiteSpace(where) ? null : " AND tc.TABLE_NAME LIKE @where"
+                    string.IsNullOrWhiteSpace(where) ? null : " AND tc.TABLE_NAME LIKE @where ESCAPE '!'"
                 )}
                             order by schema_name, table_name, column_name, constraint_name
 
@@ -316,8 +325,14 @@ public partial class MySqlMethods
             )>(db, checkConstraintsSql, new { schemaName, where }, tx: tx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             allCheckConstraints = checkConstraintResults
+                .Where(t => !(isMariaDb && IsJsonCheck(t.table_name, t.constraint_name, t.check_expression)))
                 .Select(t =>
                 {
+                    if (!isMariaDb)
+                    {
+                        t.check_expression = ReadExpression(t.check_expression);
+                    }
+
                     if (string.IsNullOrWhiteSpace(t.column_name))
                     {
                         // try to associate the check constraint with a column
@@ -349,6 +364,18 @@ public partial class MySqlMethods
                     );
                 })
                 .ToArray();
+
+            // MariaDB has no type of its own for JSON: it is a longtext with this check, which it adds itself
+            bool IsJsonCheck(string tableName, string constraintName, string expression)
+            {
+                var isJson = expression == $"json_valid({QuoteStoredName(constraintName)})";
+                if (isJson)
+                {
+                    jsonColumns.Add((tableName, constraintName));
+                }
+
+                return isJson;
+            }
         }
 
         var allIndexes = await GetIndexesInternalAsync(
@@ -375,15 +402,20 @@ public partial class MySqlMethods
             var defaultConstraints = allDefaultConstraints
                 .Where(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
+            var indexes = allIndexes
+                .Where(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
             var uniqueConstraints = allUniqueConstraints
                 .Where(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
+                // MySQL has a constraint for every unique index. That of a special one, such as an index on the first characters
+                // of a column or on an expression, says too much.
+                .Where(t =>
+                    !indexes.Any(x => (x is DmMySqlIndex || x.HasExpressions) && x.IndexName == t.ConstraintName)
+                )
                 .ToArray();
             var primaryKeyConstraint = allPrimaryKeyConstraints.SingleOrDefault(t =>
                 t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase)
             );
-            var indexes = allIndexes
-                .Where(t => t.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
 
             var columns = new List<DmColumn>();
             foreach (var tableColumn in tableColumns)
@@ -396,7 +428,7 @@ public partial class MySqlMethods
                         )
                     )
                     || indexes.Any(i =>
-                        i is { IsUnique: true, Columns.Count: 1 }
+                        i is { IsUnique: true, Condition: null, Columns.Count: 1 } and not DmMySqlIndex { PrefixLengths.Count: > 0 }
                         && i.Columns.Any(c =>
                             c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
@@ -419,16 +451,24 @@ public partial class MySqlMethods
                     )
                     ?.i;
 
-                var dotnetTypeDescriptor = GetDotnetTypeFromSqlType(tableColumn.data_type_complete);
+                var dataType =
+                    tableColumn.data_type.Equals("longtext", StringComparison.OrdinalIgnoreCase)
+                    && jsonColumns.Contains((tableName, tableColumn.column_name))
+                        ? "json"
+                        : tableColumn.data_type_complete;
+                var dotnetTypeDescriptor = GetDotnetTypeOfStoredColumn(dataType);
 
                 // Parse the complete type to get display width for integer types
-                var sqlTypeDescriptor = new SqlTypeDescriptor(tableColumn.data_type_complete);
+                var sqlTypeDescriptor = new SqlTypeDescriptor(dataType);
 
                 var isUnicode =
                     dotnetTypeDescriptor.IsUnicode == true
                     || tableColumn.data_type.StartsWith("varchar", StringComparison.OrdinalIgnoreCase)
                     || tableColumn.data_type.StartsWith("char", StringComparison.OrdinalIgnoreCase)
                     || tableColumn.data_type.StartsWith("text", StringComparison.OrdinalIgnoreCase);
+
+                // MariaDB stores json as a text, with a collation that json itself does not have
+                var collation = dataType == "json" ? null : tableColumn.collation_name;
 
                 // Normalize large/unlimited length values to -1
                 int? normalizedLength = null;
@@ -461,12 +501,15 @@ public partial class MySqlMethods
                     ? sqlTypeDescriptor.Precision ?? tableColumn.numeric_precision
                     : tableColumn.numeric_precision;
 
+                // DEFAULT_GENERATED is about a default with an expression
+                var extra = tableColumn.extra ?? string.Empty;
+                var isGenerated = GeneratedColumn().IsMatch(extra);
                 var column = new DmColumn(
                     tableColumn.schema_name,
                     tableColumn.table_name,
                     tableColumn.column_name,
                     dotnetTypeDescriptor.DotnetType,
-                    new Dictionary<DbProviderType, string> { { ProviderType, tableColumn.data_type_complete } },
+                    new Dictionary<DbProviderType, string> { { ProviderType, dataType } },
                     normalizedLength,
                     usePrecision,
                     tableColumn.numeric_scale,
@@ -476,7 +519,7 @@ public partial class MySqlMethods
                     ) == true,
                     false, // Set to false initially, will be determined by DetermineIsAutoIncrement
                     columnIsUniqueViaUniqueConstraintOrIndex,
-                    isUnicode,
+                    isUnicode && (collation is null || IsUnicodeCollation(collation)),
                     columnIsPartOfIndex,
                     foreignKeyConstraint != null,
                     foreignKeyConstraint?.ReferencedTableName,
@@ -495,11 +538,42 @@ public partial class MySqlMethods
                             && c.ColumnName.Equals(tableColumn.column_name, StringComparison.OrdinalIgnoreCase)
                         )
                         ?.Expression,
-                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName
+                    referencedSchemaName: foreignKeyConstraint?.ReferencedSchemaName,
+                    generatedExpression: isGenerated
+                        ? ReadGeneratedExpression(
+                            await GetCompleteColumnDefinitionAsync(
+                                    db,
+                                    tableColumn.table_name,
+                                    tableColumn.column_name,
+                                    tx,
+                                    cancellationToken
+                                )
+                                .ConfigureAwait(false)
+                        )
+                        : null,
+                    // MariaDB before 10.2 wrote PERSISTENT
+                    isStored: isGenerated && !extra.Contains("VIRTUAL", StringComparison.OrdinalIgnoreCase)
                 );
+                column.StoredCollation = collation;
+                column.HasDatabaseCollation = tableColumn.database_collation?.Equals(
+                    collation,
+                    StringComparison.OrdinalIgnoreCase
+                ) == true;
+                if (collation is not null && !collation.Equals(DefaultCollation, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Also when the database has it by default, because DapperMatic would create the column with another one
+                    column.SetCollation(ProviderType, collation);
+                }
 
                 // Apply standardized auto-increment detection
                 column.IsAutoIncrement = DetermineIsAutoIncrement(column, tableColumn.extra, tableColumn.data_type);
+                column.Comment = string.IsNullOrEmpty(tableColumn.column_comment) ? null : tableColumn.column_comment;
+                if (column.IsAutoIncrement)
+                {
+                    var next = await GetNextAutoIncrementAsync(db, tableColumn.table_name, tx, cancellationToken)
+                        .ConfigureAwait(false);
+                    SetStoredAutoIncrement(column, next, null);
+                }
 
                 columns.Add(column);
             }
@@ -515,6 +589,8 @@ public partial class MySqlMethods
                 foreignKeyConstraints,
                 indexes
             );
+            var tableComment = tableColumns.First().table_comment;
+            table.Comment = string.IsNullOrEmpty(tableComment) ? null : tableComment;
             tables.Add(table);
         }
 
@@ -544,19 +620,32 @@ public partial class MySqlMethods
 
         var whereIndexLike = string.IsNullOrWhiteSpace(indexNameFilter) ? null : ToLikeString(indexNameFilter);
 
+        // Not every server has these columns
+        var expression = await SupportsIndexExpressionsAsync(db, tx, cancellationToken).ConfigureAwait(false)
+            ? "EXPRESSION"
+            : "NULL";
+        var (isMariaDb, _, version) = await GetServerAsync(db, tx, cancellationToken).ConfigureAwait(false);
+        var isIgnored =
+            isMariaDb && version >= new Version(10, 6) ? "IGNORED = 'YES'"
+            : !isMariaDb && version >= new Version(8, 0) ? "IS_VISIBLE = 'NO'"
+            : "FALSE";
+
         var sql = $"""
 
                         SELECT
-                            TABLE_SCHEMA as schema_name,
                             TABLE_NAME as table_name,
                             INDEX_NAME as index_name,
-                            IF(NON_UNIQUE = 1, 0, 1) AS is_unique,
-                            GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX ASC) AS columns_csv,
-                            GROUP_CONCAT(CASE
-                                WHEN COLLATION = 'A' THEN 'ASC'
-                                WHEN COLLATION = 'D' THEN 'DESC'
-                                ELSE 'N/A'
-                            END ORDER BY SEQ_IN_INDEX ASC) AS columns_desc_csv
+                            NON_UNIQUE = 0 AS is_unique,
+                            COLUMN_NAME AS column_name,
+                            {expression} AS expression,
+                            COALESCE(COLLATION, 'A') = 'D' AS is_descending,
+                            INDEX_TYPE AS index_type,
+                            CASE WHEN INDEX_TYPE = 'SPATIAL' THEN NULL ELSE CAST(SUB_PART AS SIGNED) END AS prefix_length,
+                            {isIgnored} AS is_invisible,
+                            -- what DmMySqlIndex cannot describe
+                            CASE
+                                WHEN INDEX_TYPE NOT IN ('BTREE', 'HASH', 'FULLTEXT', 'SPATIAL', 'VECTOR') THEN LOWER(INDEX_TYPE)
+                            END AS other_features
                         FROM
                             INFORMATION_SCHEMA.STATISTICS stats
                         WHERE
@@ -566,68 +655,105 @@ public partial class MySqlMethods
                                                 where TABLE_SCHEMA = DATABASE() and
                                                         TABLE_NAME = stats.TABLE_NAME and
                                                         CONSTRAINT_TYPE in ('PRIMARY KEY', 'FOREIGN KEY', 'CHECK'))
-                            {(
-                !string.IsNullOrWhiteSpace(whereTableLike)
-                    ? "and TABLE_NAME LIKE @whereTableLike"
-                    : string.Empty
-            )}
-                            {(
-                !string.IsNullOrWhiteSpace(whereIndexLike)
-                    ? "and INDEX_NAME LIKE @whereIndexLike"
-                    : string.Empty
-            )}
-                        GROUP BY
-                            TABLE_NAME, INDEX_NAME, NON_UNIQUE
-                        order by schema_name, table_name, index_name
+                            {(string.IsNullOrWhiteSpace(whereTableLike) ? null : "and TABLE_NAME LIKE @whereTableLike ESCAPE '!'")}
+                            {(string.IsNullOrWhiteSpace(whereIndexLike) ? null : "and INDEX_NAME LIKE @whereIndexLike ESCAPE '!'")}
+                        order by table_name, index_name, SEQ_IN_INDEX
 
             """;
 
-        var indexResults = await QueryAsync<(
-            string schema_name,
+        var results = await QueryAsync<(
             string table_name,
             string index_name,
             bool is_unique,
-            string columns_csv,
-            string columns_desc_csv
+            string? column_name,
+            string? expression,
+            bool is_descending,
+            string index_type,
+            long? prefix_length,
+            bool is_invisible,
+            string? other_features
         )>(db, sql, new { whereTableLike, whereIndexLike }, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
-        var indexes = new List<DmIndex>();
-
-        foreach (var indexResult in indexResults)
+        // Only the statement that creates the table has the parser and the options
+        var options = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (
+            var table in results.Where(r => r.index_type is "FULLTEXT" or "VECTOR").Select(r => r.table_name).Distinct()
+        )
         {
-            var columnNames = indexResult.columns_csv.Split(
-                ',',
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-            );
-            var columnDirections = indexResult.columns_desc_csv.Split(
-                ',',
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-            );
-
-            var columns = columnNames
-                .Select(
-                    (c, i) =>
-                        new DmOrderedColumn(
-                            c,
-                            columnDirections[i].Equals("desc", StringComparison.OrdinalIgnoreCase)
-                                ? DmColumnOrder.Descending
-                                : DmColumnOrder.Ascending
-                        )
-                )
-                .ToArray();
-
-            indexes.Add(
-                new DmIndex(
-                    DefaultSchema,
-                    indexResult.table_name,
-                    indexResult.index_name,
-                    columns,
-                    indexResult.is_unique
-                )
-            );
+            options[table] = await GetIndexOptionsAsync(db, table, tx, cancellationToken).ConfigureAwait(false);
         }
 
-        return indexes;
+        return
+        [
+            .. results
+                .GroupBy(r => (r.table_name, r.index_name))
+                .Select(g =>
+                {
+                    var first = g.First();
+                    var text = options.GetValueOrDefault(first.table_name)?.GetValueOrDefault(first.index_name) ?? string.Empty;
+                    var indexType = first.index_type switch
+                    {
+                        "FULLTEXT" => DmMySqlIndexType.FullText,
+                        "SPATIAL" => DmMySqlIndexType.Spatial,
+                        "VECTOR" => DmMySqlIndexType.Vector,
+                        _ => DmMySqlIndexType.Default,
+                    };
+                    var index = new DmMySqlIndex(
+                        DefaultSchema,
+                        g.Key.table_name,
+                        g.Key.index_name,
+                        [
+                            .. g.Select(r =>
+                            {
+                                var order = r.is_descending ? DmColumnOrder.Descending : DmColumnOrder.Ascending;
+                                return r.column_name is null
+                                    ? DmOrderedColumn.FromExpression(ReadExpression(r.expression!), order)
+                                    : new DmOrderedColumn(r.column_name, order);
+                            }),
+                        ],
+                        first.is_unique,
+                        indexType
+                    )
+                    {
+                        PrefixLengths = g.Any(r => r.prefix_length is not null)
+                            ? [.. g.Select(r => (int)(r.prefix_length ?? 0))]
+                            : [],
+                        IsInvisible = first.is_invisible,
+                        Parser = StoredParser().Match(text) is { Success: true } parser ? parser.Groups["parser"].Value : null,
+                        Options =
+                            indexType == DmMySqlIndexType.Vector
+                                ? [.. StoredOption().Matches(text).Select(o => $"{o.Groups["name"]}={o.Groups["value"]}")]
+                                : [],
+                        OtherFeatures = g.Select(r => r.other_features).FirstOrDefault(o => o is not null),
+                    };
+
+                    // An index that every database can have is not one for MySQL only
+                    return index.GetFeatures().Any() ? index : index.ToShared();
+                }),
+        ];
+    }
+
+    /// <summary>
+    /// Reads a default as MySQL has to be given it again. MySQL returns only the value of a literal, without its quotes.
+    /// </summary>
+    private static string ReadDefault(string value, string dataType, string? extra)
+    {
+        var isCurrentTime = value.StartsWith("CURRENT_TIMESTAMP", StringComparison.OrdinalIgnoreCase);
+        if (extra?.Contains("DEFAULT_GENERATED", StringComparison.OrdinalIgnoreCase) == true && !isCurrentTime)
+        {
+            return $"({ReadExpression(value)})";
+        }
+
+        var isLiteral = dataType.ToLowerInvariant() switch
+        {
+            "tinyint" or "smallint" or "mediumint" or "int" or "bigint" or "decimal" or "float" or "double" or "bit" => false,
+            "datetime" or "timestamp" => !isCurrentTime,
+            "binary" or "varbinary" => !value.StartsWith("0x", StringComparison.Ordinal),
+            _ => true,
+        };
+        return isLiteral
+            ? $"'{value.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("'", "''", StringComparison.Ordinal)}'"
+            : value;
     }
 }

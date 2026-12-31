@@ -1,6 +1,6 @@
 # DapperMatic - Complete LLM Context
 
-**Generated:** 2026-02-16
+**Updated:** 2026-12-30
 **Status:** v0.x.x (Pre-release - Breaking changes expected until v1.0.0)
 **NuGet:** https://www.nuget.org/packages/MJCZone.DapperMatic/
 **GitHub:** https://github.com/mjczone/dappermatic
@@ -19,8 +19,9 @@
 7. Provider-Specific Type Mappings
 8. Advanced: providerDataType Usage
 9. Common Patterns and Recipes
-10. Error Prevention
-11. FAQ
+10. Migrations, Reconciliation and Database-Specific Features
+11. Error Prevention
+12. FAQ
 
 ---
 
@@ -45,8 +46,8 @@ DapperMatic is a .NET library that provides TWO distinct features:
 
 | Provider | Versions | Connection Types |
 |----------|----------|------------------|
-| **SQL Server** | 2017, 2019, 2022 | Microsoft.Data.SqlClient, System.Data.SqlClient |
-| **PostgreSQL** | 15, 16, 17 | Npgsql |
+| **SQL Server** | 2017, 2019, 2022, 2025 | Microsoft.Data.SqlClient, System.Data.SqlClient |
+| **PostgreSQL** | 15, 16, 17, 18 | Npgsql |
 | **MySQL** | 5.7, 8.4, 9.0+ | MySqlConnector, MySQL.Data |
 | **MariaDB** | 10.11, 11.4, 11.8, 12.0 | MySqlConnector, MySQL.Data |
 | **SQLite** | 3.x | Microsoft.Data.Sqlite, System.Data.SQLite |
@@ -82,7 +83,7 @@ dotnet add package MJCZone.DapperMatic
 using MJCZone.DapperMatic;
 using MJCZone.DapperMatic.DataAnnotations;
 
-[DmTable("products")]
+[DmTable(tableName: "products")]
 public class Product
 {
     [DmColumn("product_id", isPrimaryKey: true, isAutoIncrement: true)]
@@ -161,7 +162,7 @@ using MJCZone.DapperMatic.Models;
 
 var table = new DmTable("dbo", "Users")
 {
-    Columns = new[]
+    Columns = new List<DmColumn>
     {
         new DmColumn("Id", typeof(int))
         {
@@ -170,12 +171,12 @@ var table = new DmTable("dbo", "Users")
         },
         new DmColumn("Username", typeof(string))
         {
-            MaxLength = 50,
+            Length = 50,
             IsNullable = false
         },
         new DmColumn("Email", typeof(string))
         {
-            MaxLength = 100,
+            Length = 100,
             IsNullable = false
         },
         new DmColumn("CreatedAt", typeof(DateTime))
@@ -183,11 +184,11 @@ var table = new DmTable("dbo", "Users")
             IsNullable = false
         }
     },
-    PrimaryKeyConstraint = new DmPrimaryKeyConstraint("PK_Users", "Id"),
-    Indexes = new[]
+    PrimaryKeyConstraint = new DmPrimaryKeyConstraint("PK_Users", [new DmOrderedColumn("Id")]),
+    Indexes = new List<DmIndex>
     {
-        new DmIndex("IX_Users_Email", isUnique: true, "Email"),
-        new DmIndex("IX_Users_Username", isUnique: false, "Username")
+        new DmIndex("IX_Users_Email", [new DmOrderedColumn("Email")], isUnique: true),
+        new DmIndex("IX_Users_Username", [new DmOrderedColumn("Username")])
     }
 };
 
@@ -201,10 +202,10 @@ await connection.CreateTableIfNotExistsAsync(table);
 DmTable? table = await connection.GetTableAsync<Product>();
 
 // List all tables
-List<DmTable> tables = await connection.GetTablesAsync();
+List<DmTable> tables = await connection.GetTablesAsync("dbo"); // null for the default schema
 
 // List table names only
-List<string> tableNames = await connection.GetTableNamesAsync();
+List<string> tableNames = await connection.GetTableNamesAsync("dbo");
 ```
 
 #### Drop and Truncate
@@ -231,16 +232,16 @@ bool exists = await connection.DoesColumnExistAsync<Product>(nameof(Product.Pric
 #### Add Column
 
 ```csharp
-// Add column using property name
-await connection.CreateColumnIfNotExistsAsync<Product>(nameof(Product.Description));
+// Add the column of a property
+await connection.CreateColumnIfNotExistsAsync<Product>(p => p.Description);
 
 // Add column programmatically
-var column = new DmColumn("description", typeof(string))
+var column = new DmColumn("dbo", "products", "description", typeof(string))
 {
-    MaxLength = 500,
+    Length = 500,
     IsNullable = true
 };
-await connection.CreateColumnIfNotExistsAsync("products", column);
+await connection.CreateColumnIfNotExistsAsync(column);
 ```
 
 #### Drop Column
@@ -274,18 +275,20 @@ List<string> columnNames = await connection.GetColumnNamesAsync<Product>();
 
 ```csharp
 // Simple index
-var index = new DmIndex("IX_Product_Name", isUnique: false, "product_name");
-await connection.CreateIndexIfNotExistsAsync("products", index);
+await connection.CreateIndexIfNotExistsAsync<Product>("IX_Product_Name", [new DmOrderedColumn("product_name")]);
 
 // Composite index
-var compositeIndex = new DmIndex("IX_Product_Category_Price",
-    isUnique: false,
-    "category", "price");
-await connection.CreateIndexIfNotExistsAsync("products", compositeIndex);
+await connection.CreateIndexIfNotExistsAsync<Product>(
+    "IX_Product_Category_Price",
+    [new DmOrderedColumn("category"), new DmOrderedColumn("price", DmColumnOrder.Descending)]);
 
-// Unique index
-var uniqueIndex = new DmIndex("IX_User_Email", isUnique: true, "email");
-await connection.CreateIndexIfNotExistsAsync("users", uniqueIndex);
+// Unique index on an expression, for some of the rows, that also stores another column
+var uniqueIndex = new DmIndex("dbo", "users", "IX_User_Email", [DmOrderedColumn.FromExpression("lower(email)")], isUnique: true)
+{
+    Condition = "deleted_at IS NULL",
+    IncludedColumns = ["display_name"]
+};
+await connection.CreateIndexIfNotExistsAsync(uniqueIndex);
 ```
 
 #### Drop Index
@@ -309,16 +312,18 @@ bool existsOnColumn = await connection.DoesIndexExistOnColumnAsync<Product>(name
 
 ```csharp
 var foreignKey = new DmForeignKeyConstraint(
+    schemaName: null,
+    tableName: "order_items",
     constraintName: "FK_OrderItem_Product",
-    sourceColumns: new[] { "product_id" },
-    referencedSchemaName: null,
+    sourceColumns: [new DmOrderedColumn("product_id")],
     referencedTableName: "products",
-    referencedColumns: new[] { "product_id" },
+    referencedColumns: [new DmOrderedColumn("product_id")],
     onDelete: DmForeignKeyAction.Cascade,
-    onUpdate: DmForeignKeyAction.NoAction
+    onUpdate: DmForeignKeyAction.NoAction,
+    referencedSchemaName: null // null: the schema of order_items
 );
 
-await connection.CreateForeignKeyConstraintIfNotExistsAsync("order_items", foreignKey);
+await connection.CreateForeignKeyConstraintIfNotExistsAsync(foreignKey);
 ```
 
 #### Drop Foreign Key
@@ -330,8 +335,7 @@ await connection.DropForeignKeyConstraintIfExistsAsync<OrderItem>("FK_OrderItem_
 ### Unique Constraints
 
 ```csharp
-var uniqueConstraint = new DmUniqueConstraint("UQ_User_Email", "email");
-await connection.CreateUniqueConstraintIfNotExistsAsync("users", uniqueConstraint);
+await connection.CreateUniqueConstraintIfNotExistsAsync<User>("UQ_User_Email", [new DmOrderedColumn("email")]);
 
 await connection.DropUniqueConstraintIfExistsAsync<User>("UQ_User_Email");
 ```
@@ -339,8 +343,8 @@ await connection.DropUniqueConstraintIfExistsAsync<User>("UQ_User_Email");
 ### Check Constraints
 
 ```csharp
-var checkConstraint = new DmCheckConstraint("CK_Product_Price", "price >= 0");
-await connection.CreateCheckConstraintIfNotExistsAsync("products", checkConstraint);
+// Column name (or null), constraint name, expression
+await connection.CreateCheckConstraintIfNotExistsAsync<Product>("price", "CK_Product_Price", "price >= 0");
 
 await connection.DropCheckConstraintIfExistsAsync<Product>("CK_Product_Price");
 ```
@@ -348,8 +352,8 @@ await connection.DropCheckConstraintIfExistsAsync<Product>("CK_Product_Price");
 ### Default Constraints
 
 ```csharp
-var defaultConstraint = new DmDefaultConstraint("DF_Product_CreatedAt", "created_at", "GETDATE()");
-await connection.CreateDefaultConstraintIfNotExistsAsync("products", defaultConstraint);
+// Column name, constraint name, expression
+await connection.CreateDefaultConstraintIfNotExistsAsync<Product>("created_at", "DF_Product_CreatedAt", "GETDATE()");
 
 await connection.DropDefaultConstraintIfExistsAsync<Product>("DF_Product_CreatedAt");
 ```
@@ -599,9 +603,8 @@ public class Location
     public int Id { get; set; }
 
     // PostgreSQL: native geometry type
-    // SQL Server: geometry type (requires Microsoft.SqlServer.Types)
-    // MySQL: geometry type
-    // SQLite: WKT text
+    // SQL Server and SQLite: WKT text
+    // MySQL: geometry column, but reading and writing NetTopologySuite values is not supported yet
     [DmColumn("coordinates")]
     public Point? Coordinates { get; set; }
 }
@@ -617,17 +620,19 @@ public class Location
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class DmTableAttribute : Attribute
 {
-    public DmTableAttribute(string? schemaName = null, string? tableName = null);
+    public DmTableAttribute(string? schemaName = null, string? tableName = null, string? comment = null);
 
     public string? SchemaName { get; }
     public string? TableName { get; }
+    public string? Comment { get; }
+    public string[]? PreviousNames { get; set; }  // Earlier names, for renames
 }
 ```
 
 **Usage:**
 ```csharp
-// Table name only (schema defaults to dbo/public/none depending on provider)
-[DmTable("products")]
+// Table name only: name the argument, because the first one is the schema
+[DmTable(tableName: "products")]
 public class Product { }
 
 // With schema
@@ -663,8 +668,17 @@ public sealed class DmColumnAttribute : Attribute
         string? referencedTableName = null,
         string? referencedColumnName = null,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
-        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction
+        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
+        string? referencedSchemaName = null,
+        string? generatedExpression = null,
+        bool isStored = false,
+        string? collation = null,
+        long autoIncrementStart = 1,
+        long autoIncrementStep = 1,
+        string? comment = null
     );
+
+    public string[]? PreviousNames { get; set; }
 }
 ```
 
@@ -687,6 +701,12 @@ public sealed class DmColumnAttribute : Attribute
 - `ReferencedColumnName` - Referenced column for foreign key
 - `OnDelete` - Foreign key delete action
 - `OnUpdate` - Foreign key update action
+- `ReferencedSchemaName` - Schema of the referenced table; leave out for the table's own schema
+- `GeneratedExpression`, `IsStored` - The database calculates the column from this expression, and optionally stores it
+- `Collation` - One name, or one for each database: `{sqlserver:Latin1_General_BIN2,postgresql:C}`
+- `AutoIncrementStart`, `AutoIncrementStep` - Default 1; MySQL, MariaDB and SQLite have no step
+- `Comment` - Text that the database keeps with the column (not SQLite)
+- `PreviousNames` - Earlier names, so that the column is renamed and keeps its data
 
 **Usage Examples:**
 ```csharp
@@ -768,7 +788,10 @@ public sealed class DmIndexAttribute : Attribute
 
     public string? IndexName { get; }
     public bool IsUnique { get; }
-    public string[]? Columns { get; }
+    public string[]? Columns { get; }  // Column names, or expressions in parentheses: "(lower(email))"
+    public string[]? IncludedColumns { get; set; }
+    public string? Condition { get; set; }
+    public string[]? PreviousNames { get; set; }
 }
 ```
 
@@ -814,7 +837,7 @@ public class User
 public sealed class DmPrimaryKeyConstraintAttribute : Attribute
 {
     public DmPrimaryKeyConstraintAttribute(
-        string[] columnNames,
+        string[]? columnNames = null,
         string? constraintName = null
     );
 }
@@ -859,7 +882,8 @@ public sealed class DmForeignKeyConstraintAttribute : Attribute
         string[]? referencedColumnNames = null,
         string? constraintName = null,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
-        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction
+        DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
+        string? referencedSchemaName = null
     );
 }
 ```
@@ -932,8 +956,7 @@ public class TenantUser
 public sealed class DmCheckConstraintAttribute : Attribute
 {
     public DmCheckConstraintAttribute(
-        string checkExpression,
-        string[]? columnNames = null,
+        string expression,
         string? constraintName = null
     );
 }
@@ -946,8 +969,7 @@ public sealed class DmCheckConstraintAttribute : Attribute
 public sealed class DmDefaultConstraintAttribute : Attribute
 {
     public DmDefaultConstraintAttribute(
-        string defaultExpression,
-        string[]? columnNames = null,
+        string expression,
         string? constraintName = null
     );
 }
@@ -975,8 +997,8 @@ Task CreateTablesIfNotExistsAsync(IEnumerable<DmTable> tables, ...)
 // Get metadata
 Task<DmTable?> GetTableAsync<T>(IDbTransaction? tx = null, ...)
 Task<DmTable?> GetTableAsync(string? schemaName, string tableName, ...)
-Task<List<DmTable>> GetTablesAsync(IDbTransaction? tx = null, ...)
-Task<List<string>> GetTableNamesAsync(IDbTransaction? tx = null, ...)
+Task<List<DmTable>> GetTablesAsync(string? schemaName, string? tableNameFilter = null, ...)
+Task<List<string>> GetTableNamesAsync(string? schemaName, string? tableNameFilter = null, ...)
 
 // Modify
 Task<bool> DropTableIfExistsAsync<T>(IDbTransaction? tx = null, ...)
@@ -995,8 +1017,9 @@ Task<bool> DoesColumnExistAsync<T>(string propertyName, ...)
 Task<bool> DoesColumnExistAsync(string? schemaName, string tableName, string columnName, ...)
 
 // Create
-Task<bool> CreateColumnIfNotExistsAsync<T>(string propertyName, ...)
-Task<bool> CreateColumnIfNotExistsAsync(string? schemaName, string tableName, DmColumn column, ...)
+Task<bool> CreateColumnIfNotExistsAsync<T>(Expression<Func<T, object>> column, ...)
+Task<bool> CreateColumnIfNotExistsAsync(DmColumn column, ...)  // The DmColumn has the schema and table name
+Task<bool> CreateColumnIfNotExistsAsync(string? schemaName, string tableName, string columnName, Type dotnetType, ...)
 
 // Get metadata
 Task<DmColumn?> GetColumnAsync<T>(string propertyName, ...)
@@ -1009,7 +1032,11 @@ Task<List<string>> GetColumnNamesAsync(string? schemaName, string tableName, ...
 // Modify
 Task<bool> DropColumnIfExistsAsync<T>(string propertyName, ...)
 Task<bool> DropColumnIfExistsAsync(string? schemaName, string tableName, string columnName, ...)
-Task<bool> RenameColumnIfExistsAsync<T>(string oldPropertyName, string newPropertyName, ...)
+Task<bool> RenameColumnIfExistsAsync<T>(string columnName, string newColumnName, ...)
+Task<bool> AlterColumnIfExistsAsync<T>(Expression<Func<T, object>> column, ...)
+Task<bool> AlterGeneratedColumnIfExistsAsync(string? schemaName, string tableName, string columnName, string generatedExpression, ...)
+Task<bool> AlterColumnCollationIfExistsAsync(string? schemaName, string tableName, string columnName, string collation, ...)
+Task<bool> AlterColumnCommentIfExistsAsync(string? schemaName, string tableName, string columnName, string? comment, ...)
 Task<bool> RenameColumnIfExistsAsync(string? schemaName, string tableName, string oldColumnName, string newColumnName, ...)
 ```
 
@@ -1023,7 +1050,8 @@ Task<bool> DoesIndexExistOnColumnAsync<T>(string propertyName, ...)
 Task<bool> DoesIndexExistOnColumnAsync(string? schemaName, string tableName, string columnName, ...)
 
 // Create
-Task<bool> CreateIndexIfNotExistsAsync(string? schemaName, string tableName, DmIndex index, ...)
+Task<bool> CreateIndexIfNotExistsAsync(DmIndex index, ...)  // The DmIndex has the schema and table name
+Task<bool> CreateIndexIfNotExistsAsync<T>(string indexName, DmOrderedColumn[] columns, bool isUnique = false, string[]? includedColumns = null, string? condition = null, ...)
 
 // Get metadata
 Task<DmIndex?> GetIndexAsync<T>(string indexName, ...)
@@ -1046,7 +1074,7 @@ Task<bool> DoesForeignKeyConstraintExistOnColumnAsync<T>(string propertyName, ..
 Task<bool> DoesForeignKeyConstraintExistOnColumnAsync(string? schemaName, string tableName, string columnName, ...)
 
 // Create
-Task<bool> CreateForeignKeyConstraintIfNotExistsAsync(string? schemaName, string tableName, DmForeignKeyConstraint constraint, ...)
+Task<bool> CreateForeignKeyConstraintIfNotExistsAsync(DmForeignKeyConstraint constraint, ...)
 
 // Get metadata
 Task<DmForeignKeyConstraint?> GetForeignKeyConstraintAsync<T>(string constraintName, ...)
@@ -1064,7 +1092,7 @@ Task<bool> DropForeignKeyConstraintIfExistsAsync(string? schemaName, string tabl
 ```csharp
 // Similar pattern to foreign keys
 Task<bool> DoesUniqueConstraintExistAsync<T>(string constraintName, ...)
-Task<bool> CreateUniqueConstraintIfNotExistsAsync(string? schemaName, string tableName, DmUniqueConstraint constraint, ...)
+Task<bool> CreateUniqueConstraintIfNotExistsAsync(DmUniqueConstraint constraint, ...)
 Task<bool> DropUniqueConstraintIfExistsAsync<T>(string constraintName, ...)
 // ... (full list similar to FK methods)
 ```
@@ -1074,7 +1102,7 @@ Task<bool> DropUniqueConstraintIfExistsAsync<T>(string constraintName, ...)
 ```csharp
 // Similar pattern
 Task<bool> DoesCheckConstraintExistAsync<T>(string constraintName, ...)
-Task<bool> CreateCheckConstraintIfNotExistsAsync(string? schemaName, string tableName, DmCheckConstraint constraint, ...)
+Task<bool> CreateCheckConstraintIfNotExistsAsync(DmCheckConstraint constraint, ...)
 Task<bool> DropCheckConstraintIfExistsAsync<T>(string constraintName, ...)
 // ... (full list similar to FK methods)
 ```
@@ -1084,7 +1112,7 @@ Task<bool> DropCheckConstraintIfExistsAsync<T>(string constraintName, ...)
 ```csharp
 // Similar pattern
 Task<bool> DoesDefaultConstraintExistAsync<T>(string constraintName, ...)
-Task<bool> CreateDefaultConstraintIfNotExistsAsync(string? schemaName, string tableName, DmDefaultConstraint constraint, ...)
+Task<bool> CreateDefaultConstraintIfNotExistsAsync(DmDefaultConstraint constraint, ...)
 Task<bool> DropDefaultConstraintIfExistsAsync<T>(string constraintName, ...)
 // ... (full list similar to FK methods)
 ```
@@ -1096,10 +1124,30 @@ Task<bool> DoesViewExistAsync(string? schemaName, string viewName, ...)
 Task<bool> CreateViewIfNotExistsAsync(string? schemaName, string viewName, string selectStatement, ...)
 Task<bool> UpdateViewIfExistsAsync(string? schemaName, string viewName, string selectStatement, ...)
 Task<DmView?> GetViewAsync(string? schemaName, string viewName, ...)
-Task<List<DmView>> GetViewsAsync(IDbTransaction? tx = null, ...)
-Task<List<string>> GetViewNamesAsync(IDbTransaction? tx = null, ...)
+Task<List<DmView>> GetViewsAsync(string? schemaName, string? viewNameFilter = null, ...)
+Task<List<string>> GetViewNamesAsync(string? schemaName, string? viewNameFilter = null, ...)
 Task<bool> DropViewIfExistsAsync(string? schemaName, string viewName, ...)
 Task<bool> RenameViewIfExistsAsync(string? schemaName, string oldViewName, string newViewName, ...)
+Task<bool> CreateViewIfNotExistsAsync(DmView view, ...)
+Task<bool> UpdateViewIfExistsAsync(DmView view, ...)
+// With a class that has [DmView("SELECT id FROM {schema}.users", viewName: "user_ids")]
+Task<bool> CreateViewIfNotExistsAsync<T>(...)
+Task<bool> UpdateViewIfExistsAsync<T>(...)
+```
+
+### Sequence Methods (PostgreSQL, SQL Server, MariaDB)
+
+```csharp
+Task<bool> SupportsSequencesAsync(...)
+Task<bool> DoesSequenceExistAsync(string? schemaName, string sequenceName, ...)
+Task<bool> CreateSequenceIfNotExistsAsync(DmSequence sequence, ...)
+Task<bool> CreateSequenceIfNotExistsAsync<T>(...) // a class with [DmSequence]
+Task<bool> AlterSequenceIfExistsAsync(DmSequence sequence, ...)
+Task<DmSequence?> GetSequenceAsync(string? schemaName, string sequenceName, ...)
+Task<List<DmSequence>> GetSequencesAsync(string? schemaName, string? sequenceNameFilter = null, ...)
+Task<List<string>> GetSequenceNamesAsync(string? schemaName, string? sequenceNameFilter = null, ...)
+Task<bool> RenameSequenceIfExistsAsync(string? schemaName, string sequenceName, string newSequenceName, ...)
+Task<bool> DropSequenceIfExistsAsync(string? schemaName, string sequenceName, ...)
 ```
 
 ### Database Methods
@@ -1625,16 +1673,16 @@ public async Task SetupTenantSchemaAsync(IDbConnection connection, string tenant
     // Create tenant-specific tables
     var userTable = new DmTable(tenantId, "users")
     {
-        Columns = new[]
+        Columns = new List<DmColumn>
         {
             new DmColumn("user_id", typeof(int)) { IsNullable = false, IsAutoIncrement = true },
-            new DmColumn("username", typeof(string)) { MaxLength = 50, IsNullable = false },
-            new DmColumn("email", typeof(string)) { MaxLength = 255, IsNullable = false }
+            new DmColumn("username", typeof(string)) { Length = 50, IsNullable = false },
+            new DmColumn("email", typeof(string)) { Length = 255, IsNullable = false }
         },
-        PrimaryKeyConstraint = new DmPrimaryKeyConstraint($"PK_{tenantId}_Users", "user_id"),
-        Indexes = new[]
+        PrimaryKeyConstraint = new DmPrimaryKeyConstraint($"PK_{tenantId}_Users", [new DmOrderedColumn("user_id")]),
+        Indexes = new List<DmIndex>
         {
-            new DmIndex($"IX_{tenantId}_Users_Email", isUnique: true, "email")
+            new DmIndex($"IX_{tenantId}_Users_Email", [new DmOrderedColumn("email")], isUnique: true)
         }
     };
 
@@ -1660,7 +1708,7 @@ public abstract class AuditableEntity
     public string? ModifiedBy { get; set; }
 }
 
-[DmTable("products")]
+[DmTable(tableName: "products")]
 public class Product : AuditableEntity
 {
     [DmColumn("product_id", isPrimaryKey: true, isAutoIncrement: true)]
@@ -1674,7 +1722,7 @@ public class Product : AuditableEntity
 ### Pattern: Soft Delete
 
 ```csharp
-[DmTable("products")]
+[DmTable(tableName: "products")]
 public class Product
 {
     [DmColumn("product_id", isPrimaryKey: true, isAutoIncrement: true)]
@@ -1699,7 +1747,7 @@ var activeProducts = await connection.QueryAsync<Product>(
 ### Pattern: Composite Primary Key
 
 ```csharp
-[DmTable("user_roles")]
+[DmTable(tableName: "user_roles")]
 [DmPrimaryKeyConstraint(new[] { "user_id", "role_id" }, "PK_UserRoles")]
 public class UserRole
 {
@@ -1717,7 +1765,7 @@ public class UserRole
 ### Pattern: Hierarchical Data (Self-Referencing FK)
 
 ```csharp
-[DmTable("categories")]
+[DmTable(tableName: "categories")]
 public class Category
 {
     [DmColumn("category_id", isPrimaryKey: true, isAutoIncrement: true)]
@@ -1738,39 +1786,7 @@ public class Category
 
 ### Pattern: Database Migration at Startup
 
-```csharp
-public class DatabaseMigration
-{
-    public static async Task MigrateAsync(IDbConnection connection)
-    {
-        // Create all tables
-        await connection.CreateTablesIfNotExistsAsync(new[]
-        {
-            typeof(User),
-            typeof(Product),
-            typeof(Order),
-            typeof(OrderItem)
-        });
-
-        // Add columns that might be missing (for upgrades)
-        if (!await connection.DoesColumnExistAsync<Product>(nameof(Product.Tags)))
-        {
-            await connection.CreateColumnIfNotExistsAsync<Product>(nameof(Product.Tags));
-        }
-
-        // Add indexes
-        if (!await connection.DoesIndexExistAsync<User>("IX_User_Email"))
-        {
-            var index = new DmIndex("IX_User_Email", isUnique: true, "email");
-            await connection.CreateIndexIfNotExistsAsync(null, "users", index);
-        }
-    }
-}
-
-// In Program.cs
-using var connection = new SqlConnection(connectionString);
-await DatabaseMigration.MigrateAsync(connection);
-```
+Use `DmMigrator`. See section 10.
 
 ### Pattern: Working with Transactions
 
@@ -1803,7 +1819,175 @@ catch
 
 ---
 
-## 10. Error Prevention
+## 10. Migrations, Reconciliation and Database-Specific Features
+
+### Migrator: Update All Tables at Startup
+
+```csharp
+using MJCZone.DapperMatic.Migrations;
+
+var migrator = new DmMigrator(new DmMigrationOptions { ThrowOnBlocked = true })
+    .AddTable<User>()
+    .AddTable<Product>()
+    .AddTablesFromAssembly(typeof(Order).Assembly, t => t.Namespace == "Shop.Orders"); // classes with [DmTable]
+
+DmMigrationResult result = await migrator.MigrateAsync(connection);
+foreach (var table in result.Pending)
+{
+    Console.WriteLine($"{table.State.TableKey}: {string.Join("; ", table.Reconciliation!.Blocked)}");
+}
+```
+
+- It creates missing tables, columns, indexes and constraints, makes safe changes to columns, and makes declared renames and drops.
+- It saves a hash of each model in the table `dm_table_state`, and skips tables whose models did not change. `MigrateAsync(connection, force: true)` checks all of them.
+- It takes a lock, so several instances of an application can start at the same time.
+- `GetPlanAsync(connection)` shows the changes without making them.
+- `AddView<T>()`, `AddFunction<T>()`, `AddSequence<T>()` and, on PostgreSQL, `AddMaterializedView<T>()` let it manage those too. On PostgreSQL, it drops and creates a registered view again when a column that the view uses changes. `DropView("app", "old_view")` and the like drop them, once for each name.
+- `BeforeChanges` and `AfterChanges` register hooks for your own SQL.
+- `MigrateSchemasAsync(() => new NpgsqlConnection(connectionString), schemas)` does the same for one schema per tenant.
+- It does not change data, and it does not drop what you only remove from a model.
+
+### Reconcile One Table
+
+```csharp
+var plan = await connection.GetTableReconciliationPlanAsync<User>(); // changes nothing
+var changes = await connection.ReconcileTableAsync<User>(applySafeAlterations: true);
+Console.WriteLine($"{changes.Applied.Count} added, {changes.Drift.Count} differences left");
+```
+
+By default, reconciliation only adds what is missing, makes declared renames, and reports other differences as `Drift`. Turn on more with `applySafeAlterations`, `applyDrops`, `replaceIndexes`, `updateGeneratedColumns`, `updateCollations` and `updateComments`.
+
+### Renames and Drops
+
+```csharp
+[DmTable("app", "customers", PreviousNames = ["users"])]
+[DmDroppedColumns("fax")]
+[DmDroppedConstraints("ck_customers_age")]
+[DmDroppedIndexes("ix_customers_city")]
+public class Customer
+{
+    [DmColumn("id", isPrimaryKey: true, isAutoIncrement: true, autoIncrementStart: 1000)]
+    public int Id { get; set; }
+
+    [DmColumn("email_address", length: 320, PreviousNames = ["email"])]
+    public string EmailAddress { get; set; } = string.Empty;
+}
+```
+
+To drop a whole table, use `migrator.DropTable("app", "old_table")`.
+
+### Generated Columns, Collations, Comments and Indexes
+
+```csharp
+[DmTable("app", "order_lines", comment: "Lines of an order")]
+[DmIndex(columnNames: ["order_id", "(lower(code))"], indexName: "ix_order_lines_code",
+    Condition = "quantity > 0", IncludedColumns = ["price"])]
+public class OrderLine
+{
+    [DmColumn("order_id")]
+    public int OrderId { get; set; }
+
+    [DmColumn("code", length: 20, collation: "{sqlserver:Latin1_General_BIN2,postgresql:C,mysql:utf8mb4_bin,sqlite:NOCASE}")]
+    public string Code { get; set; } = string.Empty;
+
+    [DmColumn("price", precision: 10, scale: 2)]
+    public decimal Price { get; set; }
+
+    [DmColumn("quantity")]
+    public int Quantity { get; set; }
+
+    // Do not write this column in INSERT or UPDATE
+    [DmColumn("total", precision: 12, scale: 2, generatedExpression: "price * quantity", isStored: true, comment: "Without tax")]
+    public decimal Total { get; set; }
+}
+```
+
+### Attributes for One Database
+
+Other databases ignore them.
+
+| Database | Attributes |
+|----------|------------|
+| PostgreSQL | `DmPostgreSqlIndex`, `DmPostgreSqlPolicy`, `DmPostgreSqlRowSecurity`, `DmPostgreSqlGrant`, `DmPostgreSqlExclusionConstraint`, `DmPostgreSqlEnum` (on the .NET enum), `DmPostgreSqlDomain`, `DmPostgreSqlExtension`, `DmPostgreSqlTrigger`, `DmPostgreSqlFunction`, `DmPostgreSqlMaterializedView` |
+| SQL Server | `DmSqlServerIndex`, `DmSqlServerPolicy`, `DmSqlServerGrant`, `DmSqlServerNonclusteredPrimaryKey`, `DmSqlServerTrigger`, `DmSqlServerFunction` |
+| MySQL, MariaDB | `DmMySqlIndex`, `DmMySqlFilteredView`, `DmMySqlGrant`, `DmMySqlTrigger`, `DmMySqlFunction` |
+| SQLite | `DmSqliteIndex`, `DmSqliteTrigger` |
+
+```csharp
+using MJCZone.DapperMatic.Providers.PostgreSql;
+
+[DmPostgreSqlEnum("order_status")]
+public enum OrderStatus { Pending, Shipped }
+
+[DmTable("app", "orders")]
+[DmPostgreSqlPolicy("own_org", Using = "organization_id = current_org_id()", WithCheck = "organization_id = current_org_id()")]
+[DmPostgreSqlGrant("app", DmPostgreSqlTablePrivileges.ReadWrite)]
+[DmPostgreSqlIndex(columnNames: ["data"], indexName: "ix_orders_data", Method = "gin")]
+public class Order
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public Guid Id { get; set; }
+
+    [DmColumn("organization_id")]
+    public Guid OrganizationId { get; set; }
+
+    [DmColumn("status")]
+    public OrderStatus Status { get; set; }
+
+    [DmColumn("data")]
+    public JsonDocument? Data { get; set; }
+}
+```
+
+### Methods for One Database
+
+`connection.PostgreSql()`, `connection.SqlServer()` and `connection.MySql()` have the methods for policies or filtered views, grants, roles, users, triggers and functions. `connection.Sqlite()` has triggers. PostgreSQL also has enums, domains, extensions, exclusion constraints, materialized views and security-invoker views.
+
+There is no shared trigger attribute, because triggers do not work alike: `NEW` and `OLD` are one row, but `inserted` and `deleted` on SQL Server are tables with all rows of the statement. Each kind has methods to check, get, list, create, alter, rename and drop, where the database supports it.
+
+```csharp
+var pg = connection.PostgreSql();
+await pg.CreateRoleIfNotExistsAsync("app", canLogin: true, password: password);
+await pg.CreateSessionValueFunctionIfNotExistsAsync(null, "current_org_id", "app.organization_id", typeof(Guid));
+await pg.CreateExtensionIfNotExistsAsync("citext");
+```
+
+### Session Values and Database Errors
+
+```csharp
+using MJCZone.DapperMatic.Security;
+
+// Values that row-level security policies read. They stay until the connection closes.
+await DmSession.SetAsync(connection, new Dictionary<string, object?> { ["app.organization_id"] = Guid.NewGuid() });
+
+try
+{
+    await connection.ExecuteAsync("INSERT INTO users (email) VALUES (@email)", new { email = "a@example.com" });
+}
+catch (Exception ex) when (DmDatabaseErrors.Classify(ex) == DmDatabaseErrorKind.UniqueViolation)
+{
+    // The email address already exists
+}
+```
+
+### Copy a Table to Another Kind of Database
+
+```csharp
+DmTable source = (await connection.GetTableAsync("app", "projects"))!;
+DmTableTranslation copy = source.TranslateTo(DbProviderType.PostgreSql);
+foreach (var part in copy.NotTranslated)
+{
+    Console.WriteLine(part);
+}
+
+// Then, on the other connection: await postgreSql.CreateTableIfNotExistsAsync(copy.Table);
+```
+
+`TranslateTo` translates types and SQL expressions. It does not copy rows, and it lists what it left out or changed.
+
+---
+
+## 11. Error Prevention
 
 ### Common Mistakes
 
@@ -1923,7 +2107,7 @@ if (table != null)
     Console.WriteLine($"Table: {table.TableName}");
     foreach (var column in table.Columns)
     {
-        Console.WriteLine($"  {column.ColumnName}: {column.ProviderDataType}");
+        Console.WriteLine($"  {column.ColumnName}: {column.DotnetType?.Name}, length {column.Length}");
     }
 }
 ```
@@ -1931,7 +2115,7 @@ if (table != null)
 #### Test Type Mappings
 ```csharp
 // Create a test table and insert/query to verify type mappings work
-[DmTable("type_test")]
+[DmTable(tableName: "type_test")]
 public class TypeTest
 {
     [DmColumn("id", isPrimaryKey: true, isAutoIncrement: true)]
@@ -1967,7 +2151,7 @@ var results = await connection.QueryAsync<TypeTest>("SELECT * FROM type_test");
 
 ---
 
-## 11. FAQ
+## 12. FAQ
 
 ### Q: Do I need to call Initialize() for DDL operations?
 **A:** No! DDL operations (CreateTableIfNotExistsAsync, etc.) work immediately without initialization.
@@ -1982,7 +2166,7 @@ var results = await connection.QueryAsync<TypeTest>("SELECT * FROM type_test");
 **A:** It's safe - subsequent calls are ignored. The initialization is thread-safe and executes only once.
 
 ### Q: Does DapperMatic support migrations like EF Core?
-**A:** Not in the traditional sense. DapperMatic is designed for runtime schema management. For version-controlled migrations, consider FluentMigrator. DapperMatic excels at dynamic/runtime scenarios.
+**A:** Yes, but without migration files. `DmMigrator` compares your models with the database and makes the changes: see section 10. It does not change your data. For handwritten, versioned scripts, consider FluentMigrator.
 
 ### Q: Can I use providerDataType for cross-database compatibility?
 **A:** Yes! Use the format `{sqlserver:type,mysql:type,postgresql:type,sqlite:type}` to specify different types per provider.
@@ -1991,13 +2175,13 @@ var results = await connection.QueryAsync<TypeTest>("SELECT * FROM type_test");
 **A:** PostgreSQL uses native arrays (text[], int4[], etc.) which are 10-50x faster. Other providers store arrays as JSON. This is handled automatically by the smart array type handlers.
 
 ### Q: Are spatial types supported?
-**A:** Yes! NetTopologySuite geometry types are supported. PostgreSQL and MySQL use native geometry types, while SQL Server requires Microsoft.SqlServer.Types, and SQLite uses WKT text.
+**A:** Yes! NetTopologySuite geometry types are supported. PostgreSQL uses its native geometry type, and SQL Server and SQLite store WKT text. On MySQL, reading and writing NetTopologySuite values is not supported yet.
 
 ### Q: Can I use GUID/UUID primary keys?
 **A:** Yes! Use `Guid` type with `isPrimaryKey: true`. SQL Server uses `uniqueidentifier`, PostgreSQL uses `uuid`, MySQL/SQLite use `char(36)`.
 
 ### Q: How do I handle database-specific features?
-**A:** Use `providerDataType` for database-specific types. For functionality, check the connection type and use conditional logic or the Database methods.
+**A:** Use `providerDataType` for types, and the attributes that start with `DmPostgreSql`, `DmSqlServer`, `DmMySql` and `DmSqlite` for the rest. Other databases ignore them. For methods, use `connection.PostgreSql()`, `connection.SqlServer()` and `connection.MySql()`. See section 10.
 
 ### Q: What about performance?
 **A:** DDL operations are fast. DML type handlers add minimal overhead. PostgreSQL native arrays are 10-50x faster than JSON. For high-performance scenarios, DapperMatic works great with Dapper's existing performance.

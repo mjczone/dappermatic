@@ -37,120 +37,15 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
-    public virtual async Task<bool> CreateColumnIfNotExistsAsync(
+    public virtual Task<bool> CreateColumnIfNotExistsAsync(
         IDbConnection db,
         DmColumn column,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
     {
-        if (string.IsNullOrWhiteSpace(column.TableName))
-        {
-            throw new ArgumentException("Table name is required", nameof(column));
-        }
-
-        if (string.IsNullOrWhiteSpace(column.ColumnName))
-        {
-            throw new ArgumentException("Column name is required", nameof(column));
-        }
-
-        var table = await GetTableAsync(db, column.SchemaName, column.TableName, tx, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (string.IsNullOrWhiteSpace(table?.TableName))
-        {
-            return false;
-        }
-
-        if (table.Columns.Any(c => c.ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase)))
-        {
-            return false;
-        }
-
-        var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
-
-        var tableConstraints = new DmTable(table.SchemaName, table.TableName);
-
-        // attach the existing primary key constraint if it exists to ensure that it doesn't get recreated
-        if (table.PrimaryKeyConstraint != null)
-        {
-            tableConstraints.PrimaryKeyConstraint = table.PrimaryKeyConstraint;
-        }
-
-        var columnDefinitionSql = SqlInlineColumnDefinition(table, column, tableConstraints, dbVersion);
-
-        var sql = new StringBuilder();
-        sql.Append(
-            $"ALTER TABLE {GetSchemaQualifiedIdentifierName(column.SchemaName, column.TableName)} ADD {columnDefinitionSql}"
-        );
-
-        await ExecuteAsync(db, sql.ToString(), tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        // ONLY add the primary key constraint if it didn't exist before and if it wasn't
-        // already added as part of the column definition (in which case that tableConstraints.PrimaryKeyConstraint will be null)
-        // will be null.
-        if (tableConstraints.PrimaryKeyConstraint != null)
-        {
-            await CreatePrimaryKeyConstraintIfNotExistsAsync(
-                    db,
-                    tableConstraints.PrimaryKeyConstraint,
-                    tx: tx,
-                    cancellationToken: cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-
-        foreach (var checkConstraint in tableConstraints.CheckConstraints)
-        {
-            await CreateCheckConstraintIfNotExistsAsync(
-                    db,
-                    checkConstraint,
-                    tx: tx,
-                    cancellationToken: cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-
-        foreach (var defaultConstraint in tableConstraints.DefaultConstraints)
-        {
-            await CreateDefaultConstraintIfNotExistsAsync(
-                    db,
-                    defaultConstraint,
-                    tx: tx,
-                    cancellationToken: cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-
-        foreach (var uniqueConstraint in tableConstraints.UniqueConstraints)
-        {
-            await CreateUniqueConstraintIfNotExistsAsync(
-                    db,
-                    uniqueConstraint,
-                    tx: tx,
-                    cancellationToken: cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-
-        foreach (var foreignKeyConstraint in tableConstraints.ForeignKeyConstraints)
-        {
-            await CreateForeignKeyConstraintIfNotExistsAsync(
-                    db,
-                    foreignKeyConstraint,
-                    tx: tx,
-                    cancellationToken: cancellationToken
-                )
-                .ConfigureAwait(false);
-        }
-
-        foreach (var index in tableConstraints.Indexes)
-        {
-            await CreateIndexIfNotExistsAsync(db, index, tx: tx, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        return true;
+        ArgumentNullException.ThrowIfNull(column);
+        return CreateColumnWithKeysAsync(db, column, null, tx, cancellationToken);
     }
 
     /// <summary>
@@ -179,6 +74,12 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="onDelete">The action on delete for foreign key.</param>
     /// <param name="onUpdate">The action on update for foreign key.</param>
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
+    /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
+    /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collation">The name of the collation of the column in this database. A collation decides how text is compared and sorted. Null, the default, leaves it to the database.</param>
+    /// <param name="autoIncrementStart">The first number of an auto-incremented column. Null, the default, is 1. MySQL and SQLite cannot start below 1.</param>
+    /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. Null, the default, is 1. MySQL and SQLite ignore it.</param>
+    /// <param name="comment">A text that the database keeps with the column. Null, the default, for none. SQLite ignores it.</param>
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the column was created, otherwise false.</returns>
@@ -206,6 +107,12 @@ public abstract partial class DatabaseMethodsBase
         DmForeignKeyAction? onDelete = null,
         DmForeignKeyAction? onUpdate = null,
         string? referencedSchemaName = null,
+        string? generatedExpression = null,
+        bool isStored = false,
+        string? collation = null,
+        long? autoIncrementStart = null,
+        long? autoIncrementStep = null,
+        string? comment = null,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     )
@@ -236,8 +143,18 @@ public abstract partial class DatabaseMethodsBase
                     onUpdate,
                     checkExpression: checkExpression,
                     defaultExpression: defaultExpression,
-                    referencedSchemaName: referencedSchemaName
-                ),
+                    referencedSchemaName: referencedSchemaName,
+                    generatedExpression: generatedExpression,
+                    isStored: isStored,
+                    collations: collation == null
+                        ? null
+                        : new Dictionary<DbProviderType, string> { { ProviderType, collation } }
+                )
+                {
+                    AutoIncrementStart = autoIncrementStart,
+                    AutoIncrementStep = autoIncrementStep,
+                    Comment = comment,
+                },
                 tx,
                 cancellationToken
             )
@@ -387,22 +304,28 @@ public abstract partial class DatabaseMethodsBase
                 .ConfigureAwait(false);
         }
 
-        if (column.IsUnique)
+        // Also those with other columns, which would be stricter without this one
+        foreach (
+            var unique in table.UniqueConstraints.Where(uc =>
+                uc.Columns.Exists(c => c.ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase))
+            )
+        )
         {
-            await DropUniqueConstraintOnColumnIfExistsAsync(
+            await DropUniqueConstraintIfExistsAsync(
                     db,
                     schemaName,
                     tableName,
-                    column.ColumnName,
+                    unique.ConstraintName,
                     tx,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
         }
 
-        if (column.IsIndexed)
+        // Also those that have the column only in an expression, in their condition or as an included column
+        foreach (var index in table.Indexes.Where(i => i.Uses(column.ColumnName)))
         {
-            await DropIndexesOnColumnIfExistsAsync(db, schemaName, tableName, column.ColumnName, tx, cancellationToken)
+            await DropIndexIfExistsAsync(db, schemaName, tableName, index.IndexName, tx, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -440,6 +363,8 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("column", newColumnName, tableName);
+
         if (
             !await DoesColumnExistAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
                 .ConfigureAwait(false)
@@ -458,16 +383,10 @@ public abstract partial class DatabaseMethodsBase
 
         (schemaName, tableName, columnName) = NormalizeNames(schemaName, tableName, columnName);
 
-        var schemaQualifiedTableName = GetSchemaQualifiedIdentifierName(schemaName, tableName);
-
         // As of version 3.25.0 released September 2018, SQLite supports renaming columns
         await ExecuteAsync(
                 db,
-                $"""
-                ALTER TABLE {schemaQualifiedTableName}
-                                    RENAME COLUMN {GetQuotedIdentifier(columnName)}
-                                            TO {QuoteName(newColumnName)}
-                """,
+                SqlRenameColumn(schemaName, tableName, columnName, newColumnName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -531,6 +450,29 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Column name is required", nameof(column));
         }
 
+        if (column.GetGeneratedExpression(ProviderType) is { } expression)
+        {
+            var exists = await AlterGeneratedColumnIfExistsAsync(
+                    db,
+                    column.SchemaName,
+                    column.TableName,
+                    column.ColumnName,
+                    expression,
+                    column.IsStored,
+                    column.GetGeneratedNullability(),
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            if (!exists)
+            {
+                return false;
+            }
+
+            column = await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
 
         return await AlterColumnIfExistsAsync(
@@ -544,5 +486,159 @@ public abstract partial class DatabaseMethodsBase
                 cancellationToken
             )
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Creates a column if it does not already exist in the specified table, together with keys that use it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="column">The column definition.</param>
+    /// <param name="keys">A table with only the primary key, unique constraints and indexes to create, or null for those that the
+    /// column itself declares.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the column was created, otherwise false.</returns>
+    protected async Task<bool> CreateColumnWithKeysAsync(
+        IDbConnection db,
+        DmColumn column,
+        DmTable? keys,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        if (string.IsNullOrWhiteSpace(column.TableName))
+        {
+            throw new ArgumentException("Table name is required", nameof(column));
+        }
+
+        if (string.IsNullOrWhiteSpace(column.ColumnName))
+        {
+            throw new ArgumentException("Column name is required", nameof(column));
+        }
+
+        RequireSupportedNames(new DmTable(column.SchemaName, column.TableName, [column]));
+
+        var table = await GetTableAsync(db, column.SchemaName, column.TableName, tx, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(table?.TableName))
+        {
+            return false;
+        }
+
+        if (table.Columns.Any(c => c.ColumnName.Equals(column.ColumnName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        var dbVersion = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
+
+        // attach the existing primary key constraint if it exists to ensure that it doesn't get recreated
+        var tableConstraints = new DmTable(
+            table.SchemaName,
+            table.TableName,
+            primaryKey: table.PrimaryKeyConstraint ?? keys?.PrimaryKeyConstraint,
+            uniqueConstraints: [.. keys?.UniqueConstraints ?? []],
+            indexes: [.. keys?.Indexes ?? []]
+        );
+
+        column = await GetSupportedColumnAsync(db, column, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        RequireSupportedAutoIncrement(
+            new DmTable(
+                table.SchemaName,
+                table.TableName,
+                [.. table.Columns, column],
+                tableConstraints.PrimaryKeyConstraint,
+                uniqueConstraints: [.. tableConstraints.UniqueConstraints],
+                indexes: [.. tableConstraints.Indexes]
+            ),
+            column
+        );
+        var columnDefinitionSql = SqlInlineColumnDefinition(table, column, tableConstraints, dbVersion);
+
+        await ExecuteAsync(
+                db,
+                SqlAddColumnWithKeys(column, columnDefinitionSql, tableConstraints),
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        // ONLY add the primary key constraint if it didn't exist before and if it wasn't
+        // already added as part of the column definition (in which case that tableConstraints.PrimaryKeyConstraint will be null)
+        // will be null.
+        if (tableConstraints.PrimaryKeyConstraint != null)
+        {
+            await CreatePrimaryKeyConstraintIfNotExistsAsync(
+                    db,
+                    tableConstraints.PrimaryKeyConstraint,
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        foreach (var checkConstraint in tableConstraints.CheckConstraints)
+        {
+            await CreateCheckConstraintIfNotExistsAsync(
+                    db,
+                    checkConstraint,
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        foreach (var defaultConstraint in tableConstraints.DefaultConstraints)
+        {
+            await CreateDefaultConstraintIfNotExistsAsync(
+                    db,
+                    defaultConstraint,
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        foreach (var uniqueConstraint in tableConstraints.UniqueConstraints)
+        {
+            await CreateUniqueConstraintIfNotExistsAsync(
+                    db,
+                    uniqueConstraint,
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        foreach (var foreignKeyConstraint in tableConstraints.ForeignKeyConstraints)
+        {
+            await CreateForeignKeyConstraintIfNotExistsAsync(
+                    db,
+                    foreignKeyConstraint,
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        foreach (var index in tableConstraints.Indexes)
+        {
+            await CreateIndexIfNotExistsAsync(db, index, tx: tx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (column.IsAutoIncrement)
+        {
+            await CompleteAutoIncrementAsync(db, table.SchemaName, table.TableName, column, tx, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        await CreateCommentsAsync(db, table.SchemaName, table.TableName, null, [column], tx, cancellationToken)
+            .ConfigureAwait(false);
+
+        return true;
     }
 }

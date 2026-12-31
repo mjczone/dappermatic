@@ -1,11 +1,74 @@
 using System.Data;
 using System.Text;
 using System.Text.RegularExpressions;
+using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Providers.MySql;
 
 public partial class MySqlMethods
 {
+    /// <inheritdoc/>
+    /// <remarks>
+    /// MySQL does not drop the last key of an auto-incremented column while the column is there, so the keys go in the same
+    /// statement. A foreign key on other columns keeps an index, which MySQL demands.
+    /// </remarks>
+    public override async Task<bool> DropColumnIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string columnName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var table = await GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        var column = table?.Columns.Find(c => c.ColumnName.Equals(columnName, StringComparison.OrdinalIgnoreCase));
+        if (column is null)
+        {
+            return false;
+        }
+
+        await KeepIndexesOfForeignKeysAsync(db, table!, column, tx, cancellationToken).ConfigureAwait(false);
+        if (!column.IsAutoIncrement)
+        {
+            return await base.DropColumnIfExistsAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        bool Uses(IEnumerable<DmOrderedColumn> keys) => keys.Any(k => IsSameColumn(k.ColumnName, column));
+
+        foreach (var foreignKey in table!.ForeignKeyConstraints.Where(fk => Uses(fk.SourceColumns)))
+        {
+            await DropForeignKeyConstraintIfExistsAsync(
+                    db,
+                    schemaName,
+                    tableName,
+                    foreignKey.ConstraintName,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
+        await DropCheckConstraintOnColumnIfExistsAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
+            .ConfigureAwait(false);
+
+        var indexNames = table
+            .UniqueConstraints.Where(uc => Uses(uc.Columns))
+            .Select(uc => uc.ConstraintName)
+            .Concat(table.Indexes.Where(ix => ix.Uses(column.ColumnName)).Select(ix => ix.IndexName))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        var hasPrimaryKey = table.PrimaryKeyConstraint is { } primaryKey && Uses(primaryKey.Columns);
+        await ExecuteAsync(
+                db,
+                SqlDropColumnWithKeys(schemaName, tableName, column.ColumnName, indexNames, hasPrimaryKey),
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        return true;
+    }
+
     /// <summary>
     /// Renames a column if it exists in the specified table using version-appropriate MySQL syntax.
     /// MySQL 8.0+ uses RENAME COLUMN, MySQL 5.7 and earlier uses CHANGE syntax.
@@ -28,6 +91,8 @@ public partial class MySqlMethods
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("column", newColumnName, tableName);
+
         // Check if the column exists
         if (
             !await DoesColumnExistAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
@@ -50,15 +115,13 @@ public partial class MySqlMethods
         (schemaName, tableName, columnName) = NormalizeNames(schemaName, tableName, columnName);
         newColumnName = NormalizeName(newColumnName);
 
-        var schemaQualifiedTableName = GetSchemaQualifiedIdentifierName(schemaName, tableName);
-
         // Check MySQL version to determine syntax
         var version = await GetDatabaseVersionAsync(db, tx, cancellationToken).ConfigureAwait(false);
 
         if (version >= new Version(8, 0, 0))
         {
-            // MySQL refuses to rename a column that a check constraint uses (error 3959), so those checks are
-            // dropped and added back over the new name, in the same ALTER TABLE statement as the rename. MySQL
+            // MySQL refuses to rename a column that a check constraint (error 3959) or an expression of an index
+            // (error 3837) uses, so those are dropped and added back over the new name, in the same ALTER TABLE statement as the rename. MySQL
             // stores check expressions with backquoted column names, so the column is found -- and replaced --
             // as `name`. MariaDB renames such a column itself and rewrites the check, so it needs none of this.
             var versionText =
@@ -72,19 +135,21 @@ public partial class MySqlMethods
                         .Where(c => c.Clause.Contains($"`{columnName}`", StringComparison.OrdinalIgnoreCase))
                         .ToList()
                     : [];
-
-            var clauses = new List<string>();
-            clauses.AddRange(checks.Select(c => $"DROP CHECK {GetQuotedIdentifier(c.Name)}"));
-            clauses.Add($"RENAME COLUMN {GetQuotedIdentifier(columnName)} TO {GetQuotedIdentifier(newColumnName)}");
-            clauses.AddRange(
-                checks.Select(c =>
-                    $"ADD CONSTRAINT {GetQuotedIdentifier(c.Name)} CHECK {c.Clause.Replace($"`{columnName}`", $"`{newColumnName}`", StringComparison.OrdinalIgnoreCase)}"
+            var indexes = (
+                await GetIndexesInternalAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false)
+            )
+                .Where(i =>
+                    i.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase)
+                    && i.OtherFeatures is null
+                    && i.Columns.Exists(c =>
+                        c.Expression?.Contains($"`{columnName}`", StringComparison.OrdinalIgnoreCase) == true
+                    )
                 )
-            );
+                .ToList();
 
             await ExecuteAsync(
                     db,
-                    $"ALTER TABLE {schemaQualifiedTableName} {string.Join(", ", clauses)}",
+                    SqlRenameColumn(schemaName, tableName, columnName, newColumnName, checks, indexes),
                     tx: tx,
                     cancellationToken: cancellationToken
                 )
@@ -104,12 +169,7 @@ public partial class MySqlMethods
 
             await ExecuteAsync(
                     db,
-                    $"""
-                    ALTER TABLE {schemaQualifiedTableName}
-                                        CHANGE {GetQuotedIdentifier(
-                        columnName
-                    )} {GetQuotedIdentifier(newColumnName)} {columnDefinition}
-                    """,
+                    SqlChangeColumn(schemaName, tableName, columnName, newColumnName, columnDefinition),
                     tx: tx,
                     cancellationToken: cancellationToken
                 )
@@ -173,10 +233,12 @@ public partial class MySqlMethods
 
         await ExecuteAsync(
                 db,
-                $"""
-                ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}
-                    MODIFY COLUMN {GetQuotedIdentifier(columnName)} {RestateColumnDefinition(definition, sqlType, isNullable)}
-                """,
+                SqlModifyColumn(
+                    schemaName,
+                    tableName,
+                    columnName,
+                    RestateColumnDefinition(definition, sqlType, isNullable)
+                ),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -202,17 +264,7 @@ public partial class MySqlMethods
     {
         var text = definition.Trim();
 
-        // The type runs from the start through any length and numeric modifiers:
-        // "varchar(50)", "decimal(10,2) unsigned zerofill".
-        var type = Regex.Match(
-            MaskQuotedAndParenthesised(text),
-            @"^[A-Za-z][A-Za-z0-9_]*(\s*\([^)]*\))?(\s+(unsigned|signed|zerofill)\b)*(?=\s|$)",
-            RegexOptions.IgnoreCase
-        );
-        if (!type.Success)
-        {
-            throw new InvalidOperationException($"Cannot find the data type in the column definition '{definition}'.");
-        }
+        var type = FindColumnType(text);
 
         // Drop the existing nullability. DEFAULT NULL is a default, not nullability, so it stays -- unless the
         // column becomes NOT NULL, where that default is invalid.
@@ -228,7 +280,11 @@ public partial class MySqlMethods
 
         if (!isNullable)
         {
-            var defaultNull = Regex.Match(MaskQuotedAndParenthesised(text), @"\s+DEFAULT\s+NULL\b", RegexOptions.IgnoreCase);
+            var defaultNull = Regex.Match(
+                MaskQuotedAndParenthesised(text),
+                @"\s+DEFAULT\s+NULL\b",
+                RegexOptions.IgnoreCase
+            );
             if (defaultNull.Success)
             {
                 text = text.Remove(defaultNull.Index, defaultNull.Length);
@@ -262,6 +318,62 @@ public partial class MySqlMethods
     }
 
     /// <summary>
+    /// Creates an index for each foreign key that would lose its only one when a column is dropped.
+    /// </summary>
+    private async Task KeepIndexesOfForeignKeysAsync(
+        IDbConnection db,
+        DmTable table,
+        DmColumn dropped,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var keys = table
+            .UniqueConstraints.Select(uc => uc.Columns)
+            .Concat(table.Indexes.Select(ix => ix.Columns))
+            .Append(table.PrimaryKeyConstraint?.Columns ?? [])
+            .ToLookup(columns => columns.Exists(c => IsSameColumn(c.ColumnName, dropped)));
+        foreach (var foreignKey in table.ForeignKeyConstraints)
+        {
+            var names = foreignKey.SourceColumns.ConvertAll(c => c.ColumnName);
+            bool Serves(List<DmOrderedColumn> columns) =>
+                columns.Take(names.Count).Select(c => c.ColumnName).SequenceEqual(names, StringComparer.OrdinalIgnoreCase);
+
+            if (
+                !names.Exists(n => IsSameColumn(n, dropped))
+                && keys[true].Any(Serves)
+                && !keys[false].Any(Serves)
+            )
+            {
+                await CreateIndexIfNotExistsAsync(
+                        db,
+                        new DmIndex(
+                            table.SchemaName,
+                            table.TableName,
+                            DbProviderUtils.GenerateIndexName(table.TableName, [.. names]),
+                            [.. names.Select(n => new DmOrderedColumn(n))]
+                        ),
+                        tx,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+        }
+    }
+
+    // The type runs from the start through any length and numeric modifiers:
+    // "varchar(50)", "decimal(10,2) unsigned zerofill".
+    private static Match FindColumnType(string definition) =>
+        Regex.Match(
+            MaskQuotedAndParenthesised(definition),
+            @"^[A-Za-z][A-Za-z0-9_]*(\s*\([^)]*\))?(\s+(unsigned|signed|zerofill)\b)*(?=\s|$)",
+            RegexOptions.IgnoreCase
+        )
+            is { Success: true } type
+            ? type
+            : throw new InvalidOperationException($"Cannot find the data type in the column definition '{definition}'.");
+
+    /// <summary>
     /// Retrieves the complete column definition for MySQL CHANGE syntax.
     /// </summary>
     /// <param name="db">The database connection.</param>
@@ -286,7 +398,7 @@ public partial class MySqlMethods
     {
         var results = await QueryAsync<(string Table, string CreateTable)>(
                 db,
-                $"SHOW CREATE TABLE {GetQuotedIdentifier(tableName)}",
+                SqlShowCreateTable(tableName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -299,7 +411,7 @@ public partial class MySqlMethods
         }
 
         // Each column sits on its own line: "  `name` definition," -- with backticks in a name doubled.
-        var quotedColumnName = $"`{columnName.Replace("`", "``", StringComparison.Ordinal)}`";
+        var quotedColumnName = QuoteStoredName(columnName);
 
         foreach (var line in createTable.Split('\n'))
         {

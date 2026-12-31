@@ -102,6 +102,38 @@ public abstract partial class DatabaseMethodsTests
 
         await db.DropTableIfExistsAsync(null, t);
     }
+
+    // SQL Server renames a column of a check only without the check, which came back turned on.
+    [Fact]
+    protected virtual async Task Renaming_a_column_keeps_the_state_of_its_checks_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        if (db.GetDbProviderType() != DbProviderType.SqlServer)
+        {
+            return;
+        }
+
+        await db.ExecuteAsync("DROP TABLE IF EXISTS dm_check_state");
+        await db.ExecuteAsync(
+            """
+            CREATE TABLE dm_check_state (id int PRIMARY KEY, a int CONSTRAINT ck_dm_on CHECK (a > 0));
+            INSERT INTO dm_check_state (id, a) VALUES (1, 1);
+            ALTER TABLE dm_check_state WITH NOCHECK ADD CONSTRAINT ck_dm_untrusted CHECK (a > 10);
+            ALTER TABLE dm_check_state WITH NOCHECK ADD CONSTRAINT ck_dm_off CHECK (a > 20);
+            ALTER TABLE dm_check_state NOCHECK CONSTRAINT ck_dm_off;
+            ALTER TABLE dm_check_state WITH NOCHECK ADD CONSTRAINT ck_dm_replication CHECK NOT FOR REPLICATION (a > -1);
+            """
+        );
+        const string sql = """
+            SELECT CONCAT(name, ' ', is_disabled, is_not_trusted, is_not_for_replication)
+            FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('dm_check_state') ORDER BY name
+            """;
+        var before = await db.QueryAsync<string>(sql);
+        Assert.True(await db.RenameColumnIfExistsAsync(null, "dm_check_state", "a", "b"));
+        Assert.Equal(before, await db.QueryAsync<string>(sql));
+        Assert.Equal(["ck_dm_off 110", "ck_dm_on 000", "ck_dm_replication 011", "ck_dm_untrusted 010"], before);
+        await db.DropTableIfExistsAsync(null, "dm_check_state");
+    }
 }
 
 [DmTable(null, "rename_target_parent")]

@@ -49,6 +49,9 @@ internal static partial class SqlExpressionValidator
     /// <summary>
     /// Additional dangerous patterns for DDL context (more restrictive).
     /// </summary>
+    /// <remarks>
+    /// FROM is not one of them: it reads no table without SELECT, and PostgreSQL stores TRIM(name) as TRIM(BOTH FROM name).
+    /// </remarks>
     private static readonly string[] DdlDangerousPatterns =
     [
         ";",
@@ -58,8 +61,27 @@ internal static partial class SqlExpressionValidator
         "SELECT",
         "UNION",
         "JOIN",
-        "FROM",
         "WHERE",
+        "INTO",
+    ];
+
+    /// <summary>
+    /// Words that do not belong in the condition of a policy, which only reads.
+    /// </summary>
+    private static readonly string[] PolicyDangerousWords =
+    [
+        "ALTER",
+        "CREATE",
+        "DROP",
+        "TRUNCATE",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+        "MERGE",
+        "GRANT",
+        "REVOKE",
+        "COPY",
+        "EXECUTE",
         "INTO",
     ];
 
@@ -133,6 +155,7 @@ internal static partial class SqlExpressionValidator
     public static void ValidateCheckExpression(string checkExpression, string parameterName = "checkExpression")
     {
         ValidateBasicExpression(checkExpression, parameterName);
+        checkExpression = WithoutLiterals(checkExpression);
         ValidateAgainstPatterns(
             checkExpression,
             DangerousPatterns.Concat(DdlDangerousPatterns).ToArray(),
@@ -158,6 +181,7 @@ internal static partial class SqlExpressionValidator
     public static void ValidateDefaultExpression(string defaultExpression, string parameterName = "defaultExpression")
     {
         ValidateBasicExpression(defaultExpression, parameterName);
+        defaultExpression = WithoutLiterals(defaultExpression);
         ValidateAgainstPatterns(
             defaultExpression,
             DangerousPatterns.Concat(DdlDangerousPatterns).ToArray(),
@@ -171,6 +195,99 @@ internal static partial class SqlExpressionValidator
                 "Default constraint expression cannot contain multiple statements",
                 parameterName
             );
+        }
+    }
+
+    /// <summary>
+    /// Validates the condition of a PostgreSQL policy. Unlike a check constraint, it can contain subqueries.
+    /// </summary>
+    /// <param name="condition">The condition.</param>
+    /// <param name="parameterName">The parameter name for error reporting.</param>
+    /// <exception cref="ArgumentException">Thrown when the condition could contain more than a condition.</exception>
+    public static void ValidateCondition(string condition, string parameterName = "condition")
+    {
+        // With standard_conforming_strings off, \' does not end an ordinary literal, so what follows could be read as SQL
+        if (QuotedTextRegex().Matches(condition).Any(m => m.Value[0] == '\'' && m.Value.Contains("\\'", StringComparison.Ordinal)))
+        {
+            throw new ArgumentException("A literal in a condition cannot have a backslash before a quote", parameterName);
+        }
+
+        // Another database could see the end of a literal or a comment somewhere else. An array of PostgreSQL has whole literals.
+        var text = QuotedTextRegex().Replace(condition, m => m.Value[0] is 'e' or 'E' ? "''" : m.Value);
+        var parts = LiteralOrNameRegex().Matches(text).Select(m => m.Value).ToList();
+        if (
+            parts.Exists(p =>
+                p[0] switch
+                {
+                    '\'' => false,
+                    '[' => QuotedTextRegex().Replace(p, string.Empty).AsSpan().IndexOfAny('\'', '"') >= 0,
+                    _ => p.AsSpan(1, p.Length - 2).IndexOfAny("'\"\\") >= 0,
+                }
+            )
+            || (
+                parts.Exists(p => p.AsSpan().IndexOfAny("\r\n") >= 0)
+                && LiteralOrNameRegex().Replace(text, string.Empty).Contains('#', StringComparison.Ordinal)
+            )
+        )
+        {
+            throw new ArgumentException("It is not clear where a literal or a name in the condition ends", parameterName);
+        }
+
+        // The text of literals and quoted names cannot end the condition, whatever it says
+        var sanitized = QuotedTextRegex().Replace(condition, "''");
+        ValidateBasicExpression(sanitized, parameterName);
+
+        if (sanitized.Replace("''", string.Empty, StringComparison.Ordinal).IndexOfAny([';', '$', '\'', '"']) >= 0)
+        {
+            throw new ArgumentException("A condition cannot contain ';', '$' or an open quote", parameterName);
+        }
+
+        var depth = 0;
+        foreach (var c in sanitized)
+        {
+            depth += c switch
+            {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            if (depth < 0)
+            {
+                break;
+            }
+        }
+
+        if (depth != 0)
+        {
+            throw new ArgumentException("The parentheses of a condition do not match", parameterName);
+        }
+
+        ValidateAgainstPatterns(sanitized, PolicyDangerousWords, parameterName);
+    }
+
+    /// <summary>
+    /// Validates the definition of a constraint, which <c>ALTER TABLE</c> could follow with another change.
+    /// </summary>
+    /// <param name="definition">The definition, without the name of the constraint.</param>
+    /// <param name="parameterName">The parameter name for error reporting.</param>
+    /// <exception cref="ArgumentException">Thrown when the definition is invalid or could be more than a definition.</exception>
+    public static void ValidateConstraintDefinition(string definition, string parameterName = "definition")
+    {
+        ValidateCondition(definition, parameterName);
+
+        var depth = 0;
+        foreach (var c in QuotedTextRegex().Replace(definition, "''"))
+        {
+            depth += c switch
+            {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            if (c == ',' && depth == 0)
+            {
+                throw new ArgumentException("A definition cannot contain ',' outside parentheses", parameterName);
+            }
         }
     }
 
@@ -259,6 +376,26 @@ internal static partial class SqlExpressionValidator
     }
 
     /// <summary>
+    /// Empties the literals of an expression, because no word in them can do anything.
+    /// </summary>
+    /// <param name="expression">The expression.</param>
+    /// <returns>The expression, unchanged when a database could disagree about where a literal ends.</returns>
+    private static string WithoutLiterals(string expression)
+    {
+        // Each database has its own quotes for names, so what is a name in one of them can start a literal or a comment in
+        // another. That is why a name can have only characters that mean nothing anywhere.
+        var isClear =
+            !expression.Contains('\\', StringComparison.Ordinal)
+            && LiteralOrNameRegex()
+                .Matches(expression)
+                .All(m => m.Value[0] == '\'' || HarmlessNameRegex().IsMatch(m.Value))
+            && !LiteralOrNameRegex().Replace(expression, string.Empty).AsSpan().ContainsAny("'\"`[]$#");
+        return isClear
+            ? LiteralOrNameRegex().Replace(expression, m => m.Value[0] == '\'' ? "''" : m.Value)
+            : expression;
+    }
+
+    /// <summary>
     /// Removes SQL comments from an expression to prevent comment-based injection.
     /// </summary>
     /// <param name="expression">The expression to clean.</param>
@@ -276,6 +413,16 @@ internal static partial class SqlExpressionValidator
 
     [GeneratedRegex(@"--.*$", RegexOptions.Multiline)]
     private static partial Regex SingleLineCommentsRegex();
+
+    // A literal with escapes (E'...'), an ordinary literal, or a quoted name
+    [GeneratedRegex(@"(?<!\w)[eE]'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|""(?:[^""]|"""")*""", RegexOptions.Singleline)]
+    private static partial Regex QuotedTextRegex();
+
+    [GeneratedRegex(@"'(?:[^']|'')*'|""[^""]*""|`[^`]*`|\[[^\]]*\]", RegexOptions.Singleline)]
+    private static partial Regex LiteralOrNameRegex();
+
+    [GeneratedRegex(@"^.[\w .,:()/%&@+-]*.\z", RegexOptions.Singleline)]
+    private static partial Regex HarmlessNameRegex();
 
     [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
     private static partial Regex MultiLineCommentsRegex();

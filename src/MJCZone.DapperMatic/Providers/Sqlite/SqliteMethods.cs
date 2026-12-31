@@ -35,9 +35,28 @@ public partial class SqliteMethods : DatabaseMethodsBase<SqliteProviderTypeMap>,
         return DbProviderUtils.ExtractVersionFromVersionString(versionString);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>SQLite accepts any words as a type, and then only its affinity matters.</remarks>
+    protected override DotnetTypeDescriptor GetDotnetTypeOfStoredColumn(string sqlType)
+    {
+        var isKnown = ProviderTypeMap.TryGetDotnetTypeDescriptorMatchingFullSqlTypeName(sqlType, out _);
+        return base.GetDotnetTypeOfStoredColumn(isKnown ? sqlType : GetAffinityType(sqlType));
+    }
+
     /// <inheritdoc />
     protected override IProviderDataTypeRegistry GetDataTypeRegistry()
     {
         return new SqliteDataTypeRegistry();
+    }
+
+    // See: https://www.sqlite.org/datatype3.html#determination_of_column_affinity
+    private static string GetAffinityType(string sqlType)
+    {
+        bool Has(string part) => sqlType.Contains(part, StringComparison.OrdinalIgnoreCase);
+        return Has("INT") ? SqliteTypes.sql_integer
+            : Has("CHAR") || Has("CLOB") || Has("TEXT") ? SqliteTypes.sql_text
+            : Has("BLOB") ? SqliteTypes.sql_blob
+            : Has("REAL") || Has("FLOA") || Has("DOUB") ? SqliteTypes.sql_real
+            : SqliteTypes.sql_numeric;
     }
 }

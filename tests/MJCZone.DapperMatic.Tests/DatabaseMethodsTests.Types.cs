@@ -220,35 +220,35 @@ public abstract partial class DatabaseMethodsTests
     [InlineData(typeof(Stream), "varbinary(max)", "longblob", "bytea", "blob")]
     [InlineData(typeof(MemoryStream), "varbinary(max)", "longblob", "bytea", "blob")]
     // JSON & Complex Types (MariaDB 10.x maps JSON to LONGTEXT)
-    [InlineData(typeof(JsonDocument), "varchar(max)", "json", "jsonb", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(JsonElement), "varchar(max)", "json", "jsonb", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(JsonDocument), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(JsonElement), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(System.Text.Json.Nodes.JsonArray), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(System.Text.Json.Nodes.JsonObject), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(System.Text.Json.Nodes.JsonValue), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(object), "varchar(max)", "json", "jsonb", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(object), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null, false, null, "longtext")]
+    [InlineData(typeof(JsonDocument), "varchar(max)", "json", "jsonb", "text", false, null, null, null)]
+    [InlineData(typeof(JsonElement), "varchar(max)", "json", "jsonb", "text", false, null, null, null)]
+    [InlineData(typeof(JsonDocument), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null)]
+    [InlineData(typeof(JsonElement), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null)]
+    [InlineData(typeof(System.Text.Json.Nodes.JsonArray), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null)]
+    [InlineData(typeof(System.Text.Json.Nodes.JsonObject), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null)]
+    [InlineData(typeof(System.Text.Json.Nodes.JsonValue), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null)]
+    [InlineData(typeof(object), "varchar(max)", "json", "jsonb", "text", false, null, null, null)]
+    [InlineData(typeof(object), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null)]
     [InlineData(typeof(DayOfWeek), "int", "int", "integer", "int", false, null, null, null, false, "int(11)", "int(11)")] // Enum example - stored as underlying integer type (int32)
     // Array Types (PostgreSQL native, others JSON/TEXT, MariaDB 10.x maps JSON to LONGTEXT)
-    [InlineData(typeof(string[]), "varchar(max)", "json", "text[]", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(int[]), "varchar(max)", "json", "integer[]", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(long[]), "varchar(max)", "json", "bigint[]", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(Guid[]), "varchar(max)", "json", "uuid[]", "text", false, null, null, null, false, null, "longtext")]
+    [InlineData(typeof(string[]), "varchar(max)", "json", "text[]", "text", false, null, null, null)]
+    [InlineData(typeof(int[]), "varchar(max)", "json", "integer[]", "text", false, null, null, null)]
+    [InlineData(typeof(long[]), "varchar(max)", "json", "bigint[]", "text", false, null, null, null)]
+    [InlineData(typeof(Guid[]), "varchar(max)", "json", "uuid[]", "text", false, null, null, null)]
     [InlineData(typeof(char[]), "varchar(max)", "text", "text", "varchar(-1)")]
     [InlineData(typeof(char[]), "nvarchar(max)", "text", "text", "nvarchar(-1)", true)]
     [InlineData(typeof(char[]), "varchar(max)", "text", "text", "varchar(-1)", false, -1)]
     [InlineData(typeof(char[]), "nvarchar(max)", "text", "text", "nvarchar(-1)", true, -1)]
     // Collection Types (all serialized as JSON, MariaDB 10.x maps JSON to LONGTEXT)
-    [InlineData(typeof(List<string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(List<string>), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(IList<string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(ICollection<string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(IEnumerable<string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(Dictionary<string, string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(IDictionary<string, string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(Dictionary<string, string>), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null, false, null, "longtext")]
-    [InlineData(typeof(IDictionary<string, string>), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null, false, null, "longtext")]
+    [InlineData(typeof(List<string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null)]
+    [InlineData(typeof(List<string>), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null)]
+    [InlineData(typeof(IList<string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null)]
+    [InlineData(typeof(ICollection<string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null)]
+    [InlineData(typeof(IEnumerable<string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null)]
+    [InlineData(typeof(Dictionary<string, string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null)]
+    [InlineData(typeof(IDictionary<string, string>), "varchar(max)", "json", "jsonb", "text", false, null, null, null)]
+    [InlineData(typeof(Dictionary<string, string>), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null)]
+    [InlineData(typeof(IDictionary<string, string>), "nvarchar(max)", "json", "jsonb", "text", true, null, null, null)]
     // Npgsql Types
     // The specific WKT/WKB conversion logic needs to be handled in the provider-specific code
     // SQL Server, MySQL, and SQLite use text-based storage for Npgsql geometric types
@@ -577,14 +577,7 @@ public abstract partial class DatabaseMethodsTests
                         case "geometry": AssertValues(providerDataTypeName, DataTypeCategory.Spatial, typeof(NetTopologySuite.Geometries.Geometry)); break;
                         case "geometrycollection": AssertValues(providerDataTypeName, DataTypeCategory.Spatial, typeof(NetTopologySuite.Geometries.GeometryCollection)); break;
                         case "int": AssertValues(providerDataTypeName, DataTypeCategory.Integer, typeof(int)); break;
-                        case "json":
-                            if (dbVersion.Major < 10)
-                                // MySQL
-                                AssertValues(providerDataTypeName, DataTypeCategory.Json, typeof(JsonDocument));
-                            else
-                                // MariaDB
-                                AssertValues(providerDataTypeName, DataTypeCategory.Json, typeof(string), unicode: true);
-                            break;
+                        case "json": AssertValues(providerDataTypeName, DataTypeCategory.Json, typeof(JsonDocument)); break;
                         case "linestring": AssertValues(providerDataTypeName, DataTypeCategory.Spatial, typeof(NetTopologySuite.Geometries.LineString)); break;
                         case "longblob": AssertValues(providerDataTypeName, DataTypeCategory.Binary, typeof(byte[]), unicode: true); break;
                         case "longtext": AssertValues(providerDataTypeName, DataTypeCategory.Text, typeof(string), unicode: true); break;
@@ -636,7 +629,7 @@ public abstract partial class DatabaseMethodsTests
                         case "_varchar": AssertValues(providerDataTypeName, DataTypeCategory.Array, typeof(string[])); break;
                         case "bigint": AssertValues(providerDataTypeName, DataTypeCategory.Integer, typeof(long)); break;
                         case "bigint[]": AssertValues(providerDataTypeName, DataTypeCategory.Array, typeof(long[])); break;
-                        case "bigserial": AssertValues(providerDataTypeName, DataTypeCategory.Integer, typeof(long)); break;
+                        case "bigserial": AssertValues(providerDataTypeName, DataTypeCategory.Integer, typeof(long), autoIncrement: true); break;
                         case "bit varying": AssertValues(providerDataTypeName, DataTypeCategory.Text, typeof(string), unicode: true); break;
                         case "bit": AssertValues(providerDataTypeName, DataTypeCategory.Text, typeof(string), unicode: true); break;
                         case "boolean": AssertValues(providerDataTypeName, DataTypeCategory.Boolean, typeof(bool)); break;
@@ -705,10 +698,10 @@ public abstract partial class DatabaseMethodsTests
                         case "regproc": AssertValues(providerDataTypeName, DataTypeCategory.Other, typeof(uint)); break;
                         case "regprocedure": AssertValues(providerDataTypeName, DataTypeCategory.Other, typeof(uint)); break;
                         case "regtype": AssertValues(providerDataTypeName, DataTypeCategory.Other, typeof(uint)); break;
-                        case "serial": AssertValues(providerDataTypeName, DataTypeCategory.Integer, typeof(int)); break;
+                        case "serial": AssertValues(providerDataTypeName, DataTypeCategory.Integer, typeof(int), autoIncrement: true); break;
                         case "smallint": AssertValues(providerDataTypeName, DataTypeCategory.Integer, typeof(short)); break;
                         case "smallint[]": AssertValues(providerDataTypeName, DataTypeCategory.Array, typeof(short[])); break;
-                        case "smallserial": AssertValues(providerDataTypeName, DataTypeCategory.Integer, typeof(short)); break;
+                        case "smallserial": AssertValues(providerDataTypeName, DataTypeCategory.Integer, typeof(short), autoIncrement: true); break;
                         case "text": AssertValues(providerDataTypeName, DataTypeCategory.Text, typeof(string), unicode: true); break;
                         case "text[]": AssertValues(providerDataTypeName, DataTypeCategory.Array, typeof(string[])); break;
                         case "time with time zone": AssertValues(providerDataTypeName, DataTypeCategory.DateTime, typeof(TimeOnly)); break;

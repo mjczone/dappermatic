@@ -57,6 +57,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Schema name is required.", nameof(schemaName));
         }
 
+        RequireSupportedName("schema", schemaName);
+
         if (await DoesSchemaExistAsync(db, schemaName, tx, cancellationToken).ConfigureAwait(false))
         {
             return false;

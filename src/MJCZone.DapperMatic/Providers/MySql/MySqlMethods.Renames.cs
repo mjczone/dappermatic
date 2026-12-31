@@ -19,7 +19,7 @@ public partial class MySqlMethods
     {
         await ExecuteAsync(
                 db,
-                $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} RENAME INDEX {QuoteName(indexName)} TO {QuoteName(newIndexName)}",
+                SqlRenameIndex(schemaName, tableName, indexName, newIndexName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -68,11 +68,7 @@ public partial class MySqlMethods
 
         await ExecuteAsync(
                 db,
-                $"""
-                ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}
-                    DROP CONSTRAINT {QuoteName(constraintName)},
-                    ADD CONSTRAINT {QuoteName(newConstraintName)} CHECK {expression}
-                """,
+                SqlRenameCheckConstraint(schemaName, tableName, constraintName, newConstraintName, expression),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -101,27 +97,9 @@ public partial class MySqlMethods
                 $"Foreign key '{constraintName}' on '{tableName}' could not be read."
             );
 
-        // The foreign key may reference a table in another database, and has to keep doing so.
-        var referencedTable = GetSchemaQualifiedIdentifierName(schemaName, fk.ReferencedTableName);
-        if (fk.ReferencedSchemaName is { } database)
-        {
-            referencedTable = $"`{database.Replace("`", "``", StringComparison.Ordinal)}`.{referencedTable}";
-        }
-
-        var columns = string.Join(", ", fk.SourceColumns.Select(c => QuoteName(c.ColumnName)));
-        var referencedColumns = string.Join(", ", fk.ReferencedColumns.Select(c => QuoteName(c.ColumnName)));
-
         await ExecuteAsync(
                 db,
-                $"""
-                ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}
-                    DROP FOREIGN KEY {QuoteName(constraintName)},
-                    ADD CONSTRAINT {QuoteName(newConstraintName)}
-                        FOREIGN KEY ({columns})
-                        REFERENCES {referencedTable} ({referencedColumns})
-                        ON DELETE {fk.OnDelete.ToSql()}
-                        ON UPDATE {fk.OnUpdate.ToSql()}
-                """,
+                SqlRenameForeignKeyConstraint(schemaName, tableName, fk, newConstraintName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -151,7 +129,7 @@ public partial class MySqlMethods
         var createTable = (
             await QueryAsync<(string Table, string CreateTable)>(
                     db,
-                    $"SHOW CREATE TABLE {GetQuotedIdentifier(NormalizeName(tableName))}",
+                    SqlShowCreateTable(NormalizeName(tableName)),
                     tx: tx,
                     cancellationToken: cancellationToken
                 )

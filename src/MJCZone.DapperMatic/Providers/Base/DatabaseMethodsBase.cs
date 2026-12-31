@@ -118,6 +118,58 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     ) => Task.FromResult(true);
 
     /// <summary>
+    /// Determines whether the database supports a condition on an index, such as <c>WHERE deleted_at IS NULL</c>.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public virtual Task<bool> SupportsIndexConditionsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(HasIndexConditions);
+
+    /// <summary>
+    /// Determines whether the database supports an expression as a key of an index, such as <c>lower(email)</c>.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public virtual Task<bool> SupportsIndexExpressionsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(HasIndexExpressions);
+
+    /// <summary>
+    /// Determines whether the database supports included columns, which an index stores besides its keys.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public virtual Task<bool> SupportsIncludedColumnsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(HasIncludedColumns);
+
+    /// <summary>
+    /// Determines whether the database supports descending keys in an index. A server without them accepts <c>DESC</c> and ignores it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public virtual Task<bool> SupportsDescendingIndexesAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(true);
+
+    /// <summary>
     /// Determines whether the provider supports ordered keys in constraints.
     /// </summary>
     /// <param name="db">The database connection.</param>
@@ -238,6 +290,21 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     }
 
     /// <summary>
+    /// Gets the .NET type descriptor of a column that exists. A type that DapperMatic does not know, such as one from an
+    /// extension, gives <see cref="object"/>, so that one such column does not stop a whole schema from being read.
+    /// </summary>
+    /// <param name="sqlType">The SQL type.</param>
+    /// <returns>The .NET type descriptor.</returns>
+    protected virtual DotnetTypeDescriptor GetDotnetTypeOfStoredColumn(string sqlType)
+    {
+        return
+            ProviderTypeMap.TryGetDotnetTypeDescriptorMatchingFullSqlTypeName(sqlType, out var dotnetTypeDescriptor)
+            && dotnetTypeDescriptor?.DotnetType != null
+            ? dotnetTypeDescriptor
+            : new DotnetTypeDescriptor(typeof(object));
+    }
+
+    /// <summary>
     /// Normalizes the name.
     /// </summary>
     /// <param name="name">The name.</param>
@@ -270,7 +337,9 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// <param name="referencedSchemaName">The schema of the referenced table.</param>
     /// <returns>The schema of the referenced table, or null.</returns>
     protected static string? OtherSchemaOrNull(string? schemaName, string? referencedSchemaName) =>
-        string.Equals(schemaName, referencedSchemaName, StringComparison.OrdinalIgnoreCase) ? null : referencedSchemaName;
+        string.Equals(schemaName, referencedSchemaName, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : referencedSchemaName;
 
     /// <summary>
     /// Normalizes the names.
@@ -385,12 +454,23 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     protected string QuoteName(string name) => GetQuotedIdentifier(NormalizeName(name));
 
     /// <summary>
+    /// Quotes a name exactly as the database has it. Unlike the names that DapperMatic gives, it can have any character.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <returns>The quoted name.</returns>
+    protected string QuoteStoredName(string name)
+    {
+        var close = QuoteChars[^1].ToString();
+        return $"{QuoteChars[0]}{name.Replace(close, close + close, StringComparison.Ordinal)}{close}";
+    }
+
+    /// <summary>
     /// Writes a column of a key or index: its quoted name, then <c>DESC</c> if it is descending.
     /// </summary>
     /// <param name="column">The column.</param>
     /// <returns>The SQL.</returns>
     protected string QuoteOrderedColumn(DmOrderedColumn column) =>
-        column.Order == DmColumnOrder.Descending ? $"{QuoteName(column.ColumnName)} DESC" : QuoteName(column.ColumnName);
+        column.Order == DmColumnOrder.Descending ? $"{QuoteKey(column)} DESC" : QuoteKey(column);
 
     /// <summary>
     /// Gets the quoted compound identifier.
@@ -419,10 +499,13 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// </summary>
     /// <param name="text">The text.</param>
     /// <param name="allowedSpecialChars">The allowed special characters.</param>
-    /// <returns>The LIKE string.</returns>
-    protected virtual string ToLikeString(string text, string allowedSpecialChars = "-_.*")
+    /// <returns>The LIKE string. Compare it with <c>ESCAPE '!'</c>, because an underscore would match any character.</returns>
+    protected virtual string ToLikeString(string text, string allowedSpecialChars = "-_.*?")
     {
-        return text.ToAlphaNumeric(allowedSpecialChars).Replace("*", "%", StringComparison.OrdinalIgnoreCase);
+        return text.ToAlphaNumeric(allowedSpecialChars)
+            .Replace("_", "!_", StringComparison.Ordinal)
+            .Replace("*", "%", StringComparison.Ordinal)
+            .Replace("?", "_", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -430,4 +513,7 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// </summary>
     /// <returns>The data type registry.</returns>
     protected abstract IProviderDataTypeRegistry GetDataTypeRegistry();
+
+    private string QuoteKey(DmOrderedColumn column) =>
+        column.Expression is null ? QuoteName(column.ColumnName) : $"({column.Expression})";
 }

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Globalization;
 using Dapper;
 
@@ -43,7 +44,8 @@ public class SmartScalarDateTimeTypeHandler<T> : SqlMapper.TypeHandler<T?>
         else if (paramType.Contains("SqlClient", StringComparison.Ordinal))
         {
             // SQL Server: SqlClient doesn't natively support DateOnly/TimeOnly,
-            // convert to types it understands
+            // convert to types it understands. DynamicParameters has set a type already, which SQL Server would not convert.
+            (parameter as DbParameter)?.ResetDbType();
             if (value.Value is DateOnly dateOnly)
             {
                 parameter.DbType = DbType.Date;
@@ -67,7 +69,7 @@ public class SmartScalarDateTimeTypeHandler<T> : SqlMapper.TypeHandler<T?>
         else if (paramType.Contains("SQLite", StringComparison.Ordinal))
         {
             // SQLite: Convert to string format
-            parameter.Value = FormatForSqlite(value.Value);
+            ProviderParameter.SetText(parameter, FormatForSqlite(value.Value));
         }
         else
         {

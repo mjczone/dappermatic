@@ -7,6 +7,12 @@ using Xunit.Abstractions;
 namespace MJCZone.DapperMatic.Tests.ProviderDMLTests;
 
 /// <summary>
+/// DapperMatic DML type mapping tests for SqlServer 2025.
+/// </summary>
+public class SqlServer_2025_DapperMaticDmlTests(SqlServer_2025_DatabaseFixture fixture, ITestOutputHelper output)
+    : SqlServerDapperMaticDmlTests<SqlServer_2025_DatabaseFixture>(fixture, output) { }
+
+/// <summary>
 /// DapperMatic DML type mapping tests for SqlServer 2022.
 /// </summary>
 public class SqlServer_2022_DapperMaticDmlTests(SqlServer_2022_DatabaseFixture fixture, ITestOutputHelper output)
@@ -50,6 +56,30 @@ public abstract class SqlServerDapperMaticDmlTests<TDatabaseFixture>(TDatabaseFi
             new Logging.TestLogger(Output, nameof(SqlConnection))
         );
 #pragma warning restore CS0618 // Type or member is obsolete
+        await db.OpenAsync();
+        return db;
+    }
+}
+
+// The other classes use the older driver, wrapped in a logging connection. This one uses the driver most applications
+// use today, unwrapped, as an application would: type handlers decide what to do from the driver's own parameter type,
+// and drivers differ in what they accept and return.
+
+/// <summary>
+/// DapperMatic DML type mapping tests for SQL Server 2022 through Microsoft.Data.SqlClient.
+/// </summary>
+public class SqlServer_2022_MicrosoftDataSqlClient_DapperMaticDmlTests(
+    SqlServer_2022_DatabaseFixture fixture,
+    ITestOutputHelper output
+) : DapperMaticDmlTypeMappingTests(output), IClassFixture<SqlServer_2022_DatabaseFixture>
+{
+    public override async Task<IDbConnection> OpenConnectionAsync()
+    {
+        var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(fixture.ConnectionString)
+        {
+            TrustServerCertificate = true,
+        };
+        var db = new Microsoft.Data.SqlClient.SqlConnection(builder.ConnectionString);
         await db.OpenAsync();
         return db;
     }

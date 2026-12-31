@@ -7,15 +7,6 @@ namespace MJCZone.DapperMatic.Providers.PostgreSql;
 public partial class PostgreSqlMethods
 {
     /// <inheritdoc/>
-    /// <remarks>PostgreSQL aborts a transaction outright when a statement in it fails.</remarks>
-    protected override (string Save, string Rollback, string? Release)? SavepointSql =>
-        (
-            "SAVEPOINT dm_reconcile_alter",
-            "ROLLBACK TO SAVEPOINT dm_reconcile_alter",
-            "RELEASE SAVEPOINT dm_reconcile_alter"
-        );
-
-    /// <inheritdoc/>
     public override DatabaseMigrationScope CreateMigrationScope(IDbConnection db) => new PostgreSqlMigrationScope(db);
 
     /// <inheritdoc/>
@@ -40,15 +31,22 @@ public partial class PostgreSqlMethods
         }
 
         (schemaName, tableName, _) = NormalizeNames(schemaName, tableName);
-        await ExecuteAsync(
-                db,
-                $"DROP TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}",
-                tx: tx,
-                cancellationToken: cancellationToken
-            )
+        var functions = await GetOwnTriggerFunctionsAsync(db, schemaName, tableName, tx, cancellationToken)
+            .ConfigureAwait(false);
+        await ExecuteTogetherAsync(db, [SqlDropOnlyTable(schemaName, tableName), .. functions], tx, cancellationToken)
             .ConfigureAwait(false);
         return true;
     }
+
+    /// <inheritdoc/>
+    /// <remarks>PostgreSQL does not look into the function of a trigger when a column changes.</remarks>
+    public override Task<DmChangeRefusals> GetChangeRefusalsAsync(
+        IDbConnection db,
+        DmTable table,
+        DmChangeRelease? release = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => AddTriggerRefusalsAsync(DmChangeRefusals.None, db, table, release, tx, cancellationToken);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -71,7 +69,7 @@ public partial class PostgreSqlMethods
         (schemaName, _, indexName) = NormalizeNames(schemaName, tableName, indexName);
         await ExecuteAsync(
                 db,
-                $"DROP INDEX {GetSchemaQualifiedIdentifierName(schemaName, indexName)}",
+                SqlDropOnlyIndex(schemaName, indexName),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -108,4 +106,9 @@ public partial class PostgreSqlMethods
             .ConfigureAwait(false);
         return await GetTablesByNameAsync(db, names, tx, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>PostgreSQL aborts a transaction outright when a statement in it fails.</remarks>
+    protected override (string Save, string Rollback, string? Release)? GetSavepointSql(string name) =>
+        ($"SAVEPOINT {name}", $"ROLLBACK TO SAVEPOINT {name}", $"RELEASE SAVEPOINT {name}");
 }

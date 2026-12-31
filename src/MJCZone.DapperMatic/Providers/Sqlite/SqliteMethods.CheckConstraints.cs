@@ -32,6 +32,8 @@ public partial class SqliteMethods
             throw new ArgumentException("Expression is required.", nameof(expression));
         }
 
+        RequireSupportedNames(schemaName, tableName, "check constraint", constraintName);
+
         (_, tableName, constraintName) = NormalizeNames(schemaName, tableName, constraintName);
 
         return await AlterTableUsingRecreateTableStrategyAsync(
@@ -54,13 +56,13 @@ public partial class SqliteMethods
                         !x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
                     );
                 },
-                table =>
-                {
-                    table.CheckConstraints.Add(
-                        new DmCheckConstraint(schemaName, tableName, columnName, constraintName, expression)
-                    );
-                    return table;
-                },
+                (table, definition) =>
+                    definition.AddConstraint(
+                        SqlInlineCheckTableConstraint(
+                            table,
+                            new DmCheckConstraint(schemaName, tableName, columnName, constraintName, expression)
+                        )
+                    ),
                 tx,
                 cancellationToken
             )
@@ -89,26 +91,7 @@ public partial class SqliteMethods
                         x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
                     );
                 },
-                table =>
-                {
-                    var checkConstraint = table.CheckConstraints.SingleOrDefault(x =>
-                        x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
-                    );
-                    if (!string.IsNullOrWhiteSpace(checkConstraint?.ColumnName))
-                    {
-                        var column = table.Columns.SingleOrDefault(x =>
-                            x.ColumnName.Equals(checkConstraint.ColumnName, StringComparison.OrdinalIgnoreCase)
-                        );
-                        if (column != null)
-                        {
-                            column.CheckExpression = null;
-                        }
-                    }
-                    table.CheckConstraints.RemoveAll(x =>
-                        x.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)
-                    );
-                    return table;
-                },
+                (_, definition) => definition.DropConstraint(SqliteClauseType.Check, constraintName),
                 tx,
                 cancellationToken
             )

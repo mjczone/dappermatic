@@ -17,6 +17,9 @@ public interface IDatabaseMethods
         IDatabaseForeignKeyConstraintMethods,
         IDatabaseSchemaMethods,
         IDatabaseViewMethods,
+        IDatabaseSequenceMethods,
+        IDatabaseFunctionMethods,
+        IDatabaseTriggerMethods,
         IDatabaseMigrationMethods,
         IDatabaseSessionMethods
 {
@@ -36,6 +39,11 @@ public interface IDatabaseMethods
     bool SupportsSchemas { get; }
 
     /// <summary>
+    /// Gets a value indicating whether the database keeps comments of tables and columns.
+    /// </summary>
+    bool SupportsComments { get; }
+
+    /// <summary>
     /// Determines whether the database supports check constraints.
     /// </summary>
     /// <param name="db">The database connection.</param>
@@ -43,6 +51,58 @@ public interface IDatabaseMethods
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task that represents the asynchronous operation. The task result contains a boolean indicating support for check constraints.</returns>
     Task<bool> SupportsCheckConstraintsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Determines whether the database supports a condition on an index, such as <c>WHERE deleted_at IS NULL</c>.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    Task<bool> SupportsIndexConditionsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Determines whether the database supports an expression as a key of an index, such as <c>lower(email)</c>.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    Task<bool> SupportsIndexExpressionsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Determines whether the database supports included columns, which an index stores besides its keys.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    Task<bool> SupportsIncludedColumnsAsync(
+        IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Determines whether the database supports descending keys in an index. A server without them accepts <c>DESC</c> and ignores it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    Task<bool> SupportsDescendingIndexesAsync(
         IDbConnection db,
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default

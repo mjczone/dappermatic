@@ -80,6 +80,70 @@ public static partial class DbConnectionExtensions
     }
 
     /// <summary>
+    /// Determines whether the database supports a condition on an index, such as <c>WHERE deleted_at IS NULL</c>.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public static async Task<bool> SupportsIndexConditionsAsync(
+        this IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db).SupportsIndexConditionsAsync(db, tx, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Determines whether the database supports an expression as a key of an index, such as <c>lower(email)</c>.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public static async Task<bool> SupportsIndexExpressionsAsync(
+        this IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db).SupportsIndexExpressionsAsync(db, tx, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Determines whether the database supports included columns, which an index stores besides its keys.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public static async Task<bool> SupportsIncludedColumnsAsync(
+        this IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db).SupportsIncludedColumnsAsync(db, tx, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Determines whether the database supports descending keys in an index. A server without them accepts <c>DESC</c> and ignores it.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the database supports them; otherwise, false.</returns>
+    public static async Task<bool> SupportsDescendingIndexesAsync(
+        this IDbConnection db,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db).SupportsDescendingIndexesAsync(db, tx, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Creates the schema if it does not exist asynchronously.
     /// </summary>
     /// <param name="db">The database connection.</param>

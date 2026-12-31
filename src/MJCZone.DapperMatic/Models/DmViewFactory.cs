@@ -48,4 +48,16 @@ public static class DmViewFactory
         Cache.TryAdd(type, view);
         return view;
     }
+
+    /// <summary>
+    /// Returns the view of a type, which must have a <see cref="DmViewAttribute"/>.
+    /// </summary>
+    /// <param name="type">The type that represents the view.</param>
+    /// <returns>The view.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the type has no <see cref="DmViewAttribute"/>.</exception>
+    internal static DmView GetRequiredView(Type type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        return GetView(type) ?? throw new InvalidOperationException($"Type '{type.Name}' has no [DmView] attribute.");
+    }
 }

@@ -23,13 +23,19 @@ The migrator compares each model with its table and makes these changes:
 - It creates missing tables, columns, indexes and constraints.
 - It renames tables, columns, indexes and constraints when the model [declares the old name](#renaming-tables-and-columns).
 - It makes [safe changes to existing columns](#changing-existing-columns), such as increasing a length.
+- It [replaces an index](#changing-an-index) when you change it in the model.
+- It [updates a generated column](#changing-a-generated-column) when you change its expression in the model.
 - It drops what you [declare as dropped](#dropping-columns-constraints-indexes-and-tables).
+- It creates and updates the [triggers](./triggers) on your models.
+- It creates and updates the [views, functions and sequences that you register](#views-functions-and-sequences).
+- It creates and updates the [row-level security policies and permissions on your models](./row-level-security#policies-on-models). On MySQL and MariaDB, filtered views take the place of policies.
 
 It does not do the following:
 
 - **It does not drop anything that you only remove from a model.** The column, index or constraint stays in the database until you [declare it as dropped](#dropping-columns-constraints-indexes-and-tables).
 - **It does not change your data.** Write your own code to fill a new column, split a column or insert seed data. Run that code after `MigrateAsync`.
-- **It does not manage views.**
+- **It does not touch views, functions and sequences that you do not register.** They can still [stop a change, or stop working after it](#views-triggers-functions-and-procedures).
+- **It does not change a collation**, unless you [turn that on](#changing-a-collation).
 
 This comparison is called *reconciliation*. You can also reconcile a single table without the migrator. See [Reconciliation Methods](./extension-methods/reconciliation-methods) for the full rules.
 
@@ -56,6 +62,75 @@ You can register tables in any order. The migrator adds foreign keys last, so tw
 You cannot register two models for the same table.
 
 If you publish a trimmed application, use `AddTable<T>()`. Trimming can remove classes that an assembly scan would otherwise find.
+
+## Views, functions and sequences
+
+The migrator can also manage your views, functions and sequences. Describe them [with classes](./data-annotations#dmviewattribute) and register them:
+
+```csharp
+var migrator = new DmMigrator()
+    .AddTable<Customer>()
+    .AddView<ActiveCustomer>()
+    .AddFunction<FullName>()
+    .AddSequence<InvoiceNumbers>()
+    .AddMaterializedView<CustomerTotal>(); // only PostgreSQL has these
+```
+
+You can also pass a `DmView`, a `DmSequence`, or a function such as `DmPostgreSqlFunction`. To register every class in an assembly that describes one of these, use `AddObjectsFromAssembly`. For tables, `AddTablesFromAssembly` stays the method to use.
+
+On each run, the migrator creates what is missing and updates what you changed in your code. As for tables, it saves a fingerprint and does nothing if the fingerprint is the same.
+
+The order in which you register them does not matter. The migrator works in this order:
+
+1. Sequences and functions, because tables can use them
+2. Tables
+3. Functions that use a new table, views and materialized views, in the order in which they need each other
+4. Policies and triggers
+
+### When a column changes under a view
+
+PostgreSQL refuses to change or drop a column that a view uses. If all the views that use it are registered, the migrator drops them, changes the column, and creates them again. Their outcome is `Recreated`. Views that use only other columns of the table stay as they are.
+
+- **If a view that you did not register also uses the column, nothing is dropped.** The change is `Blocked`, as before.
+- **If a view cannot be created again, the run fails and nothing changes.** For example, the view still reads a column that you dropped.
+- **The new view keeps what your code does not describe:** its owner, permissions, comments, options, defaults, triggers and rules. The user who runs the migrator must be allowed to give the view to its owner.
+- **A materialized view runs its query again.** This can take a while.
+
+The other databases do not refuse the change. If you rename or drop a column that a view uses, change the SQL of the view in the same release.
+
+### What a database does not have
+
+- A function for another database is ignored, and so is a materialized view on SQL Server, MySQL, MariaDB and SQLite.
+- A sequence on MySQL or SQLite gets the outcome `NotSupported`. This is not an error.
+
+### Checking what happened
+
+`result.Objects` has an entry for each one, with its `State`, its `Outcome` and, if the database refused it, the reason in `Blocked`:
+
+| Outcome | Meaning |
+|---------|---------|
+| `Unchanged` | Your code has not changed. |
+| `Created`, `Updated` | The migrator created or changed it. |
+| `Recreated` | The view had to be dropped for a change to something that it uses, and was created again. |
+| `NotSupported` | The database cannot have it. |
+| `Pending` | The database refused it. The old one stays, and the next run tries again. |
+| `Superseded` | A newer version of the application changed it. The migrator left it alone. |
+
+`Superseded` protects you when the old and new versions of your application run at the same time: the old version does not put the old view back. For the same reason, going back to an earlier definition does nothing by itself. Run the migrator once with `force: true`.
+
+### Dropping
+
+If you only stop registering a view, it stays in the database. Declare it as dropped:
+
+```csharp
+var migrator = new DmMigrator()
+    .DropView("app", "old_customers")
+    .DropFunction("app", "old_total")
+    .DropSequence("app", "old_numbers")
+    .DropMaterializedView("app", "old_totals");
+```
+
+As for tables, each one is dropped once. If something still uses it, the next run tries again. To drop another one with the same name later, use a [hook](#dropping-and-creating-a-view-around-a-run). Do not [reuse the name](#dropping-columns-constraints-indexes-and-tables) while an older version of your application can still run. `result.ObjectDrops` lists what happened. On PostgreSQL, name the types of the parameters if several functions have the name: `DropFunction("app", "total(integer)")`.
 
 ## How the migrator detects changes
 
@@ -137,7 +212,9 @@ This matters when you replace a running application gradually, because the old a
 2. Servers 2 and 3 still run the old version. Their queries use `email`, which no longer exists. **Those queries fail** until you deploy the new version there.
 3. Server 2 restarts before you deploy to it. The old version calls `MigrateAsync`, and its model still contains `email`. The migrator recognizes that this model is out of date. It skips the table and logs a warning.
 
-Without the check in step 3, the old version would add an empty `email` column. The migrator can do this check because it saves each rename, and the fingerprint of the model before the rename, in the ledger. The outcome for a skipped table is `Superseded`.
+Without the check in step 3, the old version would add an empty `email` column. The migrator can do this check because the ledger keeps the fingerprint of every model that the table has had, in order, and each rename and drop. A rename, a drop or a changed PostgreSQL policy makes all the earlier models out of date, even if an instance is several versions behind. The outcome for a skipped table is `Superseded`.
+
+The ledger keeps the last 50 models of each table. DapperMatic 0.3.1 and earlier saved only the model just before a rename, so the migrator does not recognize older ones from that time.
 
 The check works only if the old version also used the migrator.
 
@@ -149,6 +226,75 @@ If the old version must keep working during the deployment, do not use `Previous
 2. Copy the existing data to the new column.
 3. Release a version that uses only the new column.
 4. In a later release, [drop the old column](#dropping-columns-constraints-indexes-and-tables).
+
+## Changing an index
+
+Change the index in your model, for example by adding a column or a condition, and keep its name. On the next run, the migrator replaces the index in the database.
+
+- **If the database refuses the new index, the old one stays.** The migrator lists the reason in `Blocked`, and the table becomes `Pending`. For example, a unique index is refused if two rows have the same value.
+- **The database builds the new index during the run.** On a large table, this can take a while and block writes. On PostgreSQL, you can [build a new index beforehand without blocking writes](./extension-methods/index-methods#building-an-index-without-blocking-writes).
+- **The migrator does not replace an index that a model cannot describe**, such as an XML index on SQL Server. It reports the difference as drift.
+- **It does not replace a special index with an ordinary one.** For example, if PostgreSQL has a GIN index and the model has a `[DmIndex]` with the same name, the migrator reports drift. To manage such an index with your model, use the [attribute for that database](./data-annotations#indexes-for-one-database).
+- **It does not replace a unique index that a foreign key in another table needs**, if the foreign key could not use the new one. PostgreSQL and SQL Server refuse every change to such an index. Drop the foreign key first, and create it again afterwards.
+- **It also replaces an index that someone changed in the database.** When the migrator checks a table, it compares each index with the model. If you added a condition or included columns by hand, add them to the model too.
+
+If an instance of the previous version restarts after the change, it does not put the old index back. Its outcome is `Superseded`. To go back to the old index, run the old model once with `force: true`.
+
+To replace indexes yourself, set `ReplaceIndexes` to `false`. The migrator then reports the difference as drift:
+
+```csharp
+var migrator = new DmMigrator(new DmMigrationOptions { ReplaceIndexes = false });
+```
+
+### Indexes that a database does not support
+
+[Not every database supports](./extension-methods/index-methods#what-each-database-supports) expressions, conditions and included columns in an index. This does not stop the migration, and the table does not become `Pending`:
+
+- If the index is still correct without the part, the migrator creates it without that part, and lists it in `ReducedIndexes`.
+- Otherwise, the migrator does not create the index. It lists it in `Blocked`, with `Unsupported` set to `true`.
+
+The migrator writes a message to the [log](#logging) for each of these indexes when it checks the table. To turn off these messages, set `LogUnsupportedIndexes` to `false`.
+
+## Changing a generated column
+
+Change the expression of a [generated column](./data-annotations#generated-columns) in your model. On the next run, the migrator changes it in the database.
+
+- **The database calculates the stored values again.** On a large table, this can take a while and block the table.
+- **On some databases, the column moves to the end of the table.** See [how each database makes the change](./extension-methods/column-methods#altergeneratedcolumnifexistsasync).
+- **If the database refuses the new expression, the old one stays.** The migrator lists the reason in `Blocked`, and the table becomes `Pending`. For example, PostgreSQL can refuse if a view uses the column.
+- **The migrator does not turn an ordinary column into a generated one, or the other way round.** It reports the difference as drift. To make this change, declare the old column as dropped and add the new one with another name.
+- **A column whose values are stored stays stored.** If you remove `isStored` from the model, nothing changes.
+
+If an instance of the previous version restarts after the change, it does not put the old expression back. Its outcome is `Superseded`.
+
+To change expressions yourself, set `UpdateGeneratedColumns` to `false`. The migrator then reports the difference as drift:
+
+```csharp
+var migrator = new DmMigrator(new DmMigrationOptions { UpdateGeneratedColumns = false });
+```
+
+## Changing a collation
+
+If you change the [collation](./data-annotations#collations) of a column in your model, the migrator reports the difference as drift, and does not change the column. To let the migrator change it, set `UpdateCollations` to `true`:
+
+```csharp
+var migrator = new DmMigrator(new DmMigrationOptions { UpdateCollations = true });
+```
+
+This is off by default for two reasons. Your queries can find other rows afterwards. And the database builds the indexes that use the column again, which can take a while and block a large table.
+
+- **If the database refuses the change, the old collation stays.** The migrator lists the reason in `Blocked`, and the table becomes `Pending`. See [when each database refuses it](./extension-methods/column-methods#altercolumncollationifexistsasync).
+- **If you remove the collation from the model, nothing changes.** To go back to the default collation, name it.
+
+If you turn on `UpdateCollations` later, the migrator does not look at tables whose model did not change. Run `MigrateAsync(connection, force: true)` once.
+
+If an instance of the previous version restarts after the change, it does not put the old collation back. Its outcome is `Superseded`.
+
+## Changing a comment
+
+If you change the [comment](./data-annotations#comments) of a table or a column in your model, the migrator changes it in the database. If you remove it from the model, the comment in the database stays. To remove it there too, use an empty text.
+
+To change comments yourself, set `UpdateComments` to `false`. The migrator then reports the difference as drift.
 
 ## Dropping columns, constraints, indexes and tables
 
@@ -181,13 +327,21 @@ var migrator = new DmMigrator()
     .DropTable("app", "old_orders");
 ```
 
-The migrator drops a table once and saves this in the ledger. If you create a table with the same name later, the migrator does not drop it, even with `force: true`.
+The migrator drops a table once and saves this in the ledger. If you create a table with the same name later, the migrator does not drop it, even with `force: true`. To drop that one too, call `DropTableIfExistsAsync` in a [hook](#dropping-and-creating-a-view-around-a-run).
+
+::: danger Do not reuse the name of something you dropped
+Give a new table, view or function a name that no earlier version declared as dropped. Otherwise, an older version of your application that is still running can **drop your new table, with its data**.
+
+This happens in a database or schema that the new version migrated first, such as one for a new tenant. The ledger there does not know about the old drop, so the older version does it.
+
+If you must reuse a name, first stop every instance that runs an older version, and do not go back to one.
+:::
 
 You can delete a declaration when every one of your databases has been migrated. Until then, keep it.
 
 ### Rules
 
-- **A column takes its indexes and constraints with it.** This includes an index or unique constraint that also uses other columns. The result lists each one.
+- **A column takes its indexes and constraints with it.** This includes an index or unique constraint that also uses other columns, and an index that uses the column only in its condition, in an expression or as an included column. The result lists each one.
 - **On MySQL and MariaDB, a refused drop can be partly done.** These databases cannot undo a schema change. If the database refuses to drop a column, its indexes and constraints may already be gone. The result lists them in `Dropped`.
 - **A check constraint that also uses another column blocks the drop.** Add the constraint to `DmDroppedConstraints` too.
 - **The migrator does not drop a primary key**, or a column that is part of one.
@@ -201,11 +355,17 @@ If something still uses a column or table, the migrator does not drop it. It rep
 |----------|-------------------|
 | All | A foreign key in another table. |
 | PostgreSQL | A view, or another object that depends on the column or table. |
-| SQL Server | For a column, everything in [Changing a column](#changing-a-column), and statistics that you created. For a table, a security policy, or a view or function created `WITH SCHEMABINDING`. |
+| SQL Server | For a column, everything in [Changing a column](#changing-a-column), and statistics that you created. For a table, a security policy that protects other tables too, or a view or function created `WITH SCHEMABINDING`. |
 | MySQL, MariaDB | Nothing else. A view that uses the column or table fails when you query it. |
 | SQLite | For a column, a trigger on the same table that uses it. Views, and triggers on other tables, fail when you use them. |
 
-To drop a view first, use a [hook](#dropping-and-creating-a-view-around-a-run). Hooks run for the tables in your models, and not for a table that you drop.
+A view that you [registered](#views-functions-and-sequences) does not stop a drop: the migrator creates it again afterwards. If the view no longer uses the column, change it in the same release.
+
+#### Dropping or renaming a column that a trigger uses
+
+On SQL Server, MySQL and MariaDB, the database lets you drop or rename a column that a trigger uses. After that, every write that runs the trigger fails. The migrator therefore looks at the triggers first. If a trigger that is not in your model names the column, it does not make the change, and lists the trigger in `Blocked`. Change or drop the trigger, or [declare it on your model](./triggers).
+
+The migrator looks only at the triggers of the table itself. It does not find a trigger on another table that uses the column.
 
 ### When to drop
 
@@ -215,6 +375,8 @@ The migrator drops a column on the first run of the new version. During a gradua
 2. When no server runs the old version, release a version that declares the column as dropped.
 
 If an instance of the previous version restarts after the drop, it does not add the column or table back. The migrator recognizes that its model is out of date, as it does [for renames](#when-the-rename-happens), and the outcome is `Superseded`. For the same reason, you cannot undo a drop by going back to the old model. Run the old model once with `force: true` to add the column again. The data is lost.
+
+There is one exception. If the new version was the first to migrate a database or schema, the dropped table was never there, and the ledger knows no model of it. A previous version that runs there afterwards creates the table, and it stays. Drop it yourself when no older version runs any more.
 
 ### Turning drops off
 
@@ -249,6 +411,20 @@ Each entry has one of these outcomes:
 | `Pending` | The migrator could not make at least one change. It did not save the new fingerprint, so the next run checks the table again. |
 | `Superseded` | A newer version of the application renamed or dropped this table or part of it. The migrator skipped the table. |
 
+The result itself has these properties:
+
+| Property | Contents |
+|----------|----------|
+| `Tables` | Every entry |
+| `Reconciled`, `Pending`, `Superseded` | The entries with that outcome |
+| `Objects`, `ObjectDrops` | The [views, functions and sequences](#views-functions-and-sequences) that you registered, or declared as dropped |
+| `TableDrops` | The tables that you [declared as dropped](#dropping-columns-constraints-indexes-and-tables) |
+| `IsComplete` | `true` if nothing is `Pending`, and nothing that you declared as dropped is blocked |
+| `LedgerCreated` | `true` if this run created the ledger |
+| `LockTaken` | `false` if no model had changed, so that the run did not need the lock |
+
+`Reconciliation` has the same contents as the result of [`ReconcileTableAsync`](./extension-methods/reconciliation-methods#what-a-plan-and-a-result-contain).
+
 ### When the migrator cannot make a change
 
 Sometimes the database refuses a change. For example, PostgreSQL does not let you change the type of a column that a view uses. The migrator then does the following:
@@ -257,7 +433,7 @@ Sometimes the database refuses a change. For example, PostgreSQL does not let yo
 2. It makes the other changes to the table.
 3. It gives the table the outcome `Pending`.
 
-The migrator does **not** save the new fingerprint, and it does not store anything about the failure. The ledger still contains the fingerprint from the last complete update, or no row if there was none. The next time you call `MigrateAsync`, the fingerprints still differ, so the migrator checks the table again. This continues until you remove the cause. The migrator does not retry in the background.
+The migrator does **not** save the new fingerprint as the current one, and it does not store the reason. `model_hash` still contains the fingerprint from the last complete update, or `pending` if no update was complete yet. The next time you call `MigrateAsync`, the fingerprints still differ, so the migrator checks the table again. This continues until you remove the cause. The migrator does not retry in the background.
 
 ```csharp
 foreach (var table in result.Pending)
@@ -275,6 +451,8 @@ To treat a blocked change as an error, set `ThrowOnBlocked` to `true`. The migra
 
 There is one exception. If the database server does not support a feature at all, the table does not become `Pending`. For example, MySQL versions before 8.0.16 do not support check constraints. The migrator still lists the constraint in `Blocked`, with `Unsupported` set to `true`.
 
+A policy, filtered view or permission that cannot be applied is always an error. The run stops, and PostgreSQL and SQL Server roll it back, because a table without its policy could show rows to the wrong users.
+
 ### Previewing a run
 
 `GetPlanAsync` tells you which tables a run would check. It does not change the database.
@@ -288,7 +466,19 @@ foreach (var table in plan.ChangedTables)
 }
 ```
 
-`plan.TablesToDrop` lists the tables that you declared with `DropTable` and that no run has dropped yet.
+Each table has a `Status`:
+
+| Status | Meaning |
+|--------|---------|
+| `Unchanged` | The model has not changed since the last run. |
+| `ModelChanged` | The model has changed. `RecordedFingerprint` and `Fingerprint` are the old and the new hash. |
+| `NotRecorded` | The ledger has no fingerprint for this table yet. |
+| `Superseded` | A newer version of the application renamed or dropped this table or part of it. `SupersededBy` tells you what. |
+| `Forced` | You passed `force: true`, so the run checks the table although its model has not changed. |
+
+`plan.HasChanges` is `true` if a run would do anything.
+
+`plan.TablesToDrop` lists the tables that you declared with `DropTable` and that no run has dropped yet. `plan.Objects` and `plan.ObjectsToDrop` do the same for views, functions and sequences.
 
 The plan lists tables, not individual changes. To see the changes for one table, use [`GetTableReconciliationPlanAsync`](./extension-methods/reconciliation-methods#gettablereconciliationplanasync).
 
@@ -311,16 +501,22 @@ var options = new DmMigrationOptions
 };
 ```
 
+## PostgreSQL enums, domains and extensions
+
+The migrator creates and changes the [enum types, domains and extensions](./data-annotations#enums-on-postgresql) on your models. It creates missing extensions, types and enum values first, in a transaction of their own, because PostgreSQL cannot use a new enum value before it is committed. If the run then fails, they stay. The next run uses them.
+
+If you share the connections of an `NpgsqlDataSource`, open a new connection after the run. An open connection does not know types that another connection created.
+
 ## Views, triggers, functions and procedures
 
-DapperMatic does not know which views, triggers, functions and procedures use your tables. They can affect a migration in two ways: the database refuses the change, or the change succeeds and the object stops working.
+This section is about what you do not register with the migrator or declare on a model. Such views, triggers, functions and procedures can affect a migration in two ways: the database refuses the change, or the change succeeds and the object stops working. To avoid both, [register your views](#views-functions-and-sequences) and [declare your triggers](./triggers).
 
 ### Changing a column
 
 | Database | What happens |
 |----------|--------------|
-| PostgreSQL | The database refuses to change the type of a column that is used by a view, a materialized view, a row-level security policy, or a trigger declared with `UPDATE OF` that column. The table becomes `Pending`. |
-| SQL Server | The database refuses to change a column that is used by a computed column, a security policy, the filter of an index, or a view or function created `WITH SCHEMABINDING`. The table becomes `Pending`. Other views keep the old column length until you run `sp_refreshview`. |
+| PostgreSQL | The database refuses to change the type of a column that is used by a view, a materialized view, a row-level security policy, or a trigger declared with `UPDATE OF` that column, or whose condition uses it. The table becomes `Pending`. A policy that is [on the model](./row-level-security#policies-on-your-models) does not block the change. |
+| SQL Server | The database refuses to change a column that is used by a computed column, a security policy, the filter of an index, or a view or function created `WITH SCHEMABINDING`. The table becomes `Pending`. A policy in your models does not block the change: the migrator drops it and creates it again. Other views keep the old column length until you run `sp_refreshview`. |
 | MySQL, MariaDB | Views, triggers and procedures do not block the change. |
 | SQLite | Views and triggers do not block the change. |
 
@@ -333,13 +529,13 @@ If the migrator's user is a member of `db_owner`, you do not need to do anything
 | Database | What happens |
 |----------|--------------|
 | PostgreSQL | Views, policies and trigger definitions follow the new name. Function and procedure bodies do not, and fail when you call them. |
-| SQL Server | Views, triggers, functions and procedures keep the old name, and fail when you use them. If a computed column, a security policy, the filter of an index, or an object created `WITH SCHEMABINDING` uses the column, the database refuses the rename and the table becomes `Pending`. |
-| MySQL, MariaDB | Views, triggers and procedures keep the old name, and fail when you use them. |
+| SQL Server | Views, triggers, functions and procedures keep the old name, and fail when you use them. If a computed column, a security policy, the filter of an index, or an object created `WITH SCHEMABINDING` uses the column, the database refuses the rename and the table becomes `Pending`. A policy in your models does not block the rename. A computed column itself cannot get another name: declare the old name as dropped, and the migrator adds the column with the new name. |
+| MySQL, MariaDB | Views, triggers and procedures keep the old name, and fail when you use them. If a generated column uses the column, MySQL refuses the rename and the table becomes `Pending`. MariaDB changes the name in the expression too. |
 | SQLite | Views and triggers follow the new name. A view column without an alias also gets the new name, so queries that read `email` from the view fail. |
 
 ### Dropping and creating a view around a run
 
-The solution is the same in each case: drop the object before the change, and create it again afterwards. Use hooks to do this. `BeforeChanges` runs your code before the first change. `AfterChanges` runs it after the last change.
+If you do not register a view, you can use hooks. The solution is the same in each case: drop the object before the change, and create it again afterwards. `BeforeChanges` runs your code before the first change. `AfterChanges` runs it after the last change.
 
 ```csharp
 var migrator = new DmMigrator()
@@ -361,18 +557,15 @@ These hooks run only when the migrator checks the `customers` table. If the mode
 
 Always pass `hook.Transaction`. The hook then belongs to the migrator's transaction, and other connections do not see the change until the run commits.
 
-DapperMatic has no methods for triggers, functions and procedures. Use `hook.ExecuteAsync` to run your own SQL:
+DapperMatic has no methods for procedures. Use `hook.ExecuteAsync` to run your own SQL:
 
 ```csharp
-migrator
-    .BeforeChanges<Customer>(hook =>
-        hook.ExecuteAsync("DROP TRIGGER IF EXISTS customers_audit ON customers"))
-    .AfterChanges<Customer>(hook =>
-        hook.ExecuteAsync(
-            """
-            CREATE TRIGGER customers_audit AFTER UPDATE OF email ON customers
-            FOR EACH ROW EXECUTE FUNCTION write_audit()
-            """));
+migrator.AfterChanges<Customer>(hook =>
+    hook.ExecuteAsync(
+        """
+        CREATE OR ALTER PROCEDURE clean_customers AS
+        DELETE FROM customers WHERE status = 'closed'
+        """));
 ```
 
 `CreateViewIfNotExistsAsync` cannot create a view `WITH SCHEMABINDING`. Use `hook.ExecuteAsync` for these views too.
@@ -420,7 +613,7 @@ Note these points:
 
 - **A hook can run more than once.** The migrator runs hooks again after a deadlock, and on every run while a table is `Pending`. Use `IfExists` and `IfNotExists` methods.
 - **If a hook throws an exception, the run fails.** PostgreSQL, SQL Server and SQLite roll back everything, including your hooks' changes. MySQL and MariaDB do not roll back, so a dropped view stays dropped until the next successful run creates it.
-- **A change to the view's SQL alone does not run the hooks.** The migrator compares only the table models. To apply it, run the migrator once with `force: true`.
+- **A change to the view's SQL alone does not run the hooks.** The migrator compares only what you registered. Register the view, or run the migrator once with `force: true`.
 - **If you rename a column**, update the view's SQL in the same release.
 - **If a view uses two tables**, add the hooks for both, because either table can change alone.
 
@@ -500,6 +693,8 @@ foreach (var failed in result.Failed)
 }
 ```
 
+`result.Schemas` has an entry for each schema, with its `Result` or its `Exception`. `IsShared` is `true` for the shared schema. `result.Succeeded` is `true` if no schema failed.
+
 In this example, the migrator creates the `Plan` and `Tenant` tables in `public`. It creates all other tables in each tenant's schema.
 
 ### Which schema each table goes to
@@ -520,6 +715,7 @@ This has two consequences:
 
 - The migrator updates the shared schema first. It then updates up to `maxParallelism` schemas at the same time.
 - It creates any schema that does not exist.
+- Views, functions and sequences follow the same rule as tables: those declared with `Shared` go to the shared schema, and all others to every schema in the list. Write `{schema}` before each name in their SQL. A view in a tenant's schema that uses a shared table blocks changes to the columns that it uses, because the run of the shared schema does not know it.
 - Hooks run in each schema. `hook.SchemaName` is the schema that the migrator is updating. DapperMatic does not change your own SQL, so put the schema name before each table name. This includes the `SELECT` of a view: `$"SELECT id, email FROM {hook.SchemaName}.customers"`.
 - Each schema has its own ledger, lock and transaction. If one schema fails, the others continue.
 - A tenant can use the shared schema for its own tables. To allow this, include the shared schema in the list.
@@ -535,9 +731,16 @@ A tenant's table can have a foreign key to a shared table. You do not need to na
 | Option | Default | Description |
 |--------|---------|-------------|
 | `ApplySafeAlterations` | `true` | Change existing columns when no data can be lost. |
+| `ApplyDrops` | `true` | Drop what you declare as dropped. |
+| `ReplaceIndexes` | `true` | Replace an index that differs from the model. |
+| `UpdateGeneratedColumns` | `true` | Change a generated column whose expression differs from the model. |
+| `UpdateCollations` | `false` | Change the collation of a column that differs from the model. |
+| `UpdateComments` | `true` | Change the comment of a table or column that differs from the model. |
 | `ThrowOnBlocked` | `false` | Throw an exception if any table is `Pending` after the run. |
 | `AppliedBy` | `null` | A name to save with each updated table, such as the machine name. |
 | `Log` | `null` | A callback that receives a message for each step. |
+| `LogUnsupportedIndexes` | `true` | Log a message for each index that the database does not support. |
+| `LogIgnoredProviderElements` | `true` | Name the attributes and indexes for other databases in the log messages. |
 | `SchemaName` | The database's default schema | The schema that contains the ledger. |
 | `TableStateTableName` | `dm_table_state` | The name of the ledger table. |
 | `CreateLedgerIfMissing` | `true` | Create the ledger if it does not exist. If `false`, a missing ledger is an error. |
@@ -554,11 +757,11 @@ You do not need to edit the ledger, but you can read it to see when the migrator
 
 | Column | Contents |
 |--------|----------|
-| `table_key` | The schema and table name in lowercase. This is the primary key. |
+| `table_key` | The schema and table name in lowercase. For a view, function or sequence, the kind comes first, such as `view:public.active_customers`. This is the primary key. |
 | `schema_name` | The schema name. |
 | `table_name` | The table name. |
-| `model_hash` | The fingerprint of the last model that the migrator applied. |
-| `rename_history` | The renames that the migrator made to this table, as JSON. |
+| `model_hash` | The fingerprint of the last model that the migrator applied, `pending` if there is none yet, or `dropped` for a table that the migrator dropped. |
+| `rename_history` | The renames and drops that the migrator made to this table, and the fingerprints of its earlier models, as JSON. |
 | `reconciled_at_utc` | When the migrator last wrote the row, in UTC. |
 | `applied_by` | The value of the `AppliedBy` option. |
 | `library_version` | The DapperMatic version that wrote the row. |

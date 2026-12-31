@@ -46,8 +46,8 @@ await connection.CreateTableIfNotExistsAsync(userTable);
         u.email,
         u.full_name,
         COUNT(o.order_id) as OrderCount
-    FROM {0}.app_users u
-    LEFT JOIN {0}.orders o ON u.user_id = o.user_id
+    FROM {schema}.app_users u
+    LEFT JOIN {schema}.orders o ON u.user_id = o.user_id
     WHERE u.created_at >= DATEADD(month, -1, GETDATE())
     GROUP BY u.user_id, u.email, u.full_name",
     schemaName: "dbo",
@@ -398,6 +398,7 @@ DmTable table = DmTableFactory.GetTable(typeof(User));
 **Parameters:**
 - `schemaName` (optional) - The database schema name
 - `tableName` (optional) - The table name (defaults to class name)
+- `comment` (optional) - Text that the database keeps with the table (see [Comments](#comments))
 
 **Usage Patterns:**
 ```csharp
@@ -429,7 +430,7 @@ Defines a database view with its SQL definition.
         u.Username,
         u.Email,
         u.CreatedAt
-    FROM {0}.Users u 
+    FROM {schema}.Users u
     WHERE u.IsActive = 1", 
     schemaName: "dbo", 
     viewName: "ActiveUsers")]
@@ -446,9 +447,39 @@ DmView view = DmViewFactory.GetView(typeof(ActiveUserView));
 ```
 
 **Parameters:**
-- `definition` (required) - SQL definition for the view (use `{0}` for schema placeholder)
+- `definition` (required) - SQL definition for the view (`{schema}` stands for the schema of the view)
 - `schemaName` (optional) - The database schema name
 - `viewName` (optional) - The view name (defaults to class name)
+
+Do not use SQL comments in the definition. DapperMatic refuses them.
+
+The view methods accept the class directly, such as `CreateViewIfNotExistsAsync<ActiveUserView>()`. To let the migrator create and update the view, [register it](./migrations#views-functions-and-sequences).
+
+### DmSequenceAttribute
+
+Describes a [sequence](./extension-methods/sequence-methods) with a class:
+
+```csharp
+[DmSequence("app", "invoice_numbers", startValue: 1000)]
+public class InvoiceNumbers { }
+```
+
+### Functions
+
+Describes a function with a class. Functions differ too much between databases to share one description, so each database has its own attribute. Put more than one on a class to create the same function on several databases:
+
+```csharp
+[DmPostgreSqlFunction("full_name", "text", "SELECT a || ' ' || b", parameters: "a text, b text")]
+[DmSqlServerFunction("full_name", "nvarchar(200)", "RETURN @a + N' ' + @b", parameters: "@a nvarchar(99), @b nvarchar(99)")]
+[DmMySqlFunction("full_name", "varchar(200)", "RETURN CONCAT(a, ' ', b)", parameters: "a varchar(99), b varchar(99)", isDeterministic: true)]
+public class FullName { }
+```
+
+See the methods for [PostgreSQL](./extension-methods/postgresql-methods#functions), [SQL Server](./extension-methods/sql-server-methods#functions) and [MySQL](./extension-methods/mysql-methods#functions) for the details. SQLite has no functions in the database.
+
+### Materialized Views on PostgreSQL
+
+`[DmPostgreSqlMaterializedView]` describes a view that stores its rows. See [Materialized views](./extension-methods/postgresql-methods#materialized-views).
 
 ## Column Annotations
 
@@ -494,12 +525,18 @@ public class Product
 - `scale` - Decimal places for numeric types
 - `isNullable` - Whether column allows NULL (**defaults to `false`** - see the note below)
 - `isPrimaryKey` - Whether column is part of primary key
-- `isAutoIncrement` - Whether column auto-increments
+- `isAutoIncrement` - Whether column auto-increments (see [Auto-increment columns](#auto-increment-columns))
+- `autoIncrementStart` - First number of an auto-incremented column (default: 1)
+- `autoIncrementStep` - Difference between two numbers of an auto-incremented column (default: 1)
+- `comment` - Text that the database keeps with the column (see [Comments](#comments))
 - `isUnique` - Whether column has unique constraint
 - `isUnicode` - Set to `false` to create `varchar` instead of `nvarchar` on SQL Server. If you omit it, the database's default applies
 - `isIndexed` - Whether to create an index
 - `checkExpression` - Check constraint expression
 - `defaultExpression` - Default value expression
+- `generatedExpression` - Expression that the database calculates the column from (see [Generated columns](#generated-columns))
+- `isStored` - Whether the database stores the values of a generated column
+- `collation` - How the database compares and sorts the text (see [Collations](#collations))
 - `isForeignKey` - Whether column is a foreign key
 - `referencedTableName` - Referenced table for foreign keys
 - `referencedSchemaName` - Schema of the referenced table. Omit it if it is the table's own schema
@@ -753,6 +790,142 @@ public class User
 }
 ```
 
+## Auto-Increment Columns
+
+The database gives each new row the next number of an auto-incremented column. By default, the numbers start at 1 and increase by 1. You can change both:
+
+```csharp
+[DmTable("app", "orders")]
+public class Order
+{
+    // 1000, 1010, 1020, ...
+    [DmColumn("id", isPrimaryKey: true, isAutoIncrement: true, autoIncrementStart: 1000, autoIncrementStep: 10)]
+    public int Id { get; set; }
+}
+```
+
+An auto-incremented column never allows nulls. Not every database supports the same things:
+
+| | PostgreSQL | SQL Server | MySQL, MariaDB | SQLite |
+|---|---|---|---|---|
+| Start | ✅ | ✅ | From 1 up. DapperMatic ignores a lower start. | From 1 up. DapperMatic ignores a lower start. |
+| Step | ✅ | ✅ | ❌ Ignored | ❌ Ignored |
+| Which columns | Any | Any | Only the first column of a key or an index | Only a column that is the whole primary key |
+| More than one in a table | ✅ | ❌ | ❌ | ❌ |
+
+If the database cannot auto-increment the column, DapperMatic throws an exception and does not create the table.
+
+If you add an auto-incremented column to a table with rows, those rows get numbers too. On PostgreSQL, a column with the type `serial` gives them numbers from 1, and uses your start only for new rows. To avoid duplicate numbers, do not use `serial` there.
+
+::: info Existing columns
+DapperMatic does not change the numbering of an existing column. If it differs from the model, [reconciliation](./extension-methods/reconciliation-methods) reports it as drift. MySQL, MariaDB and SQLite keep only the next number, so DapperMatic cannot compare the start there.
+:::
+
+## Generated Columns
+
+The database calculates the values of a generated column from other columns of the same row. SQL Server calls it a *computed column*. Set `generatedExpression`:
+
+```csharp
+[DmTable("app", "order_lines")]
+public class OrderLine
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public int Id { get; set; }
+
+    [DmColumn("price", precision: 10, scale: 2)]
+    public decimal Price { get; set; }
+
+    [DmColumn("quantity")]
+    public int Quantity { get; set; }
+
+    [DmColumn("total", precision: 12, scale: 2, generatedExpression: "price * quantity", isStored: true)]
+    public decimal Total { get; set; }
+}
+```
+
+Your code can read the column, but not write it. Leave it out of your `INSERT` and `UPDATE` statements.
+
+By default, the database calculates the value each time you read it. With `isStored: true`, it saves the value and calculates it again when the row changes.
+
+A generated column cannot have a default, and cannot be auto-incremented.
+
+The databases do not support the same things. DapperMatic uses what the database supports:
+
+| | PostgreSQL | SQL Server | MySQL | MariaDB | SQLite |
+|---|---|---|---|---|---|
+| Not stored | From version 18. Earlier versions store the values. | ✅ | ✅ | ✅ | ✅ |
+| Stored | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Column type | From the model | **From the expression** | From the model | From the model | From the model |
+| `NOT NULL` | ✅ | Only if stored | ✅ | ❌ Always allows nulls | ✅ |
+
+::: warning SQL Server
+SQL Server ignores the type, length and precision in your model. To choose the type, write it in the expression: `CAST(price * quantity AS decimal(12,2))`.
+:::
+
+If the databases need different expressions, use a `DmColumn` with [`GeneratedExpressionFunc`](./models#dmcolumn). To change an expression later, see [Changing a generated column](./migrations#changing-a-generated-column).
+
+## Collations
+
+A collation decides how a database compares and sorts text. For example, it decides whether `anna` and `ANNA` are the same. Each database has its own collations, so name one for each database that you use:
+
+```csharp
+[DmTable("app", "users")]
+public class User
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public int Id { get; set; }
+
+    [DmColumn("code", length: 20, collation: "{sqlserver:Latin1_General_BIN2,postgresql:C,mysql:utf8mb4_bin,sqlite:NOCASE}")]
+    public string Code { get; set; } = string.Empty;
+}
+```
+
+If you use only one database, you can write only the name: `collation: "utf8mb4_bin"`.
+
+If you do not name a collation, the column gets the default one:
+
+| Database | Default collation of a new column |
+|---|---|
+| SQL Server | The default of the database |
+| PostgreSQL | The default of the database |
+| MySQL, MariaDB | `utf8mb4_unicode_ci`. DapperMatic creates every table with it. |
+| SQLite | `BINARY` |
+
+Some databases have special rules:
+
+- **PostgreSQL:** To name the schema of a collation, use double quotes: `"\"app\".\"my_collation\""`. Uppercase and lowercase letters are different.
+- **SQL Server:** A generated column takes its collation from the expression. Write `COLLATE` in the expression instead.
+- **MySQL, MariaDB:** The collation also decides the character set. `latin1_bin` creates a `latin1` column.
+
+To change a collation later, see [Changing a collation](./migrations#changing-a-collation).
+
+## Comments
+
+A comment is a text that the database keeps with a table or a column. Database tools show it, so people who do not see your code know what the data means:
+
+```csharp
+[DmTable("app", "orders", comment: "Orders from the web shop")]
+public class Order
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public int Id { get; set; }
+
+    [DmColumn("total", comment: "Total in euros, with tax")]
+    public decimal Total { get; set; }
+}
+```
+
+| Database | Where the comment is | Longest comment |
+|---|---|---|
+| PostgreSQL | `COMMENT ON` | No limit |
+| SQL Server | Extended property `MS_Description` | 3,750 characters |
+| MySQL, MariaDB | `COMMENT` | 1,024 characters for a column, 2,048 for a table |
+| SQLite | SQLite has no comments, and DapperMatic ignores them | — |
+
+If a comment is too long, the database refuses it.
+
+If you change the text in your model, the migrator changes the comment in the database. If your model has no comment, DapperMatic leaves the comment in the database as it is. To remove a comment, use an empty text: `comment: ""`.
+
 ## Index Annotations
 
 ### DmIndexAttribute
@@ -798,7 +971,7 @@ public class User
 }
 ```
 
-This also works with `[DmPrimaryKeyConstraint]` and `[DmUniqueConstraint]`:
+The sort direction also works with `[DmPrimaryKeyConstraint]` and `[DmUniqueConstraint]`:
 
 ```csharp
 // Primary key with descending sort
@@ -819,6 +992,59 @@ public class TenantUser
     [DmColumn("email", length: 320)]
     public string Email { get; set; }
 }
+```
+
+#### Expressions, conditions and included columns
+
+```csharp
+[DmTable("app", "users")]
+[DmIndex(
+    columnNames: ["tenant_id", "(lower(email))"],
+    indexName: "ix_users_email",
+    IncludedColumns = ["display_name"],
+    Condition = "deleted_at IS NULL")]
+public class User
+{
+    // ...
+}
+```
+
+- To use an expression as a key, put it in parentheses.
+- `Condition` limits the index to the rows that meet it.
+- `IncludedColumns` are stored in the index, but you cannot search by them.
+
+Not every database supports all of these. See [what each database supports](./extension-methods/index-methods#what-each-database-supports), and what DapperMatic does if it does not.
+
+#### Indexes for one database
+
+Each database has an attribute for what only that database supports. It has everything that `[DmIndex]` has, and more:
+
+| Attribute | For example |
+|-----------|-------------|
+| [`[DmPostgreSqlIndex]`](./extension-methods/index-methods#postgresql-indexes) | GIN, GiST and BRIN indexes, operator classes |
+| [`[DmSqlServerIndex]`](./extension-methods/index-methods#sql-server-indexes) | Clustered and columnstore indexes, fill factor, compression |
+| [`[DmMySqlIndex]`](./extension-methods/index-methods#mysql-and-mariadb-indexes), also for MariaDB | Full-text, spatial and vector indexes, prefix lengths |
+| [`[DmSqliteIndex]`](./extension-methods/index-methods#sqlite-indexes) | Collations |
+
+
+```csharp
+[DmTable("app", "documents")]
+[DmPostgreSqlIndex(columnNames: ["data"], indexName: "ix_documents_data",
+    Method = "gin", OperatorClasses = ["jsonb_path_ops"])]
+public class Document
+{
+    // ...
+}
+```
+
+The other databases ignore this index. To have an index there too, give all of them the same name. Each database then uses the attribute that is for it. If there is none, it uses the `[DmIndex]`:
+
+```csharp
+[DmIndex(columnNames: ["title"], indexName: "ix_documents_title")]
+[DmPostgreSqlIndex(columnNames: ["title"], indexName: "ix_documents_title",
+    Method = "gin", OperatorClasses = ["gin_trgm_ops"])]
+[DmMySqlIndex(columnNames: ["title"], indexName: "ix_documents_title",
+    IndexType = DmMySqlIndexType.FullText)]
 ```
 
 ## Renaming with PreviousNames
@@ -864,6 +1090,171 @@ public class Customer
 ```
 
 The attributes do nothing on their own. The [migrator](./migrations#dropping-columns-constraints-indexes-and-tables) drops these elements when it runs, and `ReconcileTableAsync` drops them if you set `applyDrops`.
+
+## Attributes for One Database
+
+Some attributes are for one database only. For example, the attributes for PostgreSQL start with `DmPostgreSql`, those for SQL Server with `DmSqlServer`, those for MySQL and MariaDB with `DmMySql`, and those for SQLite with `DmSqlite`. The other databases ignore them, so you can use the same model everywhere.
+
+| Attribute | Purpose |
+|-----------|---------|
+| `[DmPostgreSqlIndex]`, `[DmSqlServerIndex]`, `[DmMySqlIndex]`, `[DmSqliteIndex]` | An [index](#indexes-for-one-database) with what only that database supports |
+| `[DmPostgreSqlPolicy]` | A row-level security policy |
+| `[DmPostgreSqlRowSecurity]` | Row-level security without a policy, or for the owner too |
+| `[DmPostgreSqlGrant]` | Permissions for a role |
+| `[DmPostgreSqlTrigger]`, `[DmSqlServerTrigger]`, `[DmMySqlTrigger]`, `[DmSqliteTrigger]` | A [trigger](./triggers) on the table |
+| `[DmPostgreSqlDroppedTriggers]`, `[DmSqlServerDroppedTriggers]`, `[DmMySqlDroppedTriggers]`, `[DmSqliteDroppedTriggers]` | Triggers to drop |
+| `[DmPostgreSqlFunction]`, `[DmSqlServerFunction]`, `[DmMySqlFunction]` | A [function](#functions), on a class of its own |
+| `[DmPostgreSqlMaterializedView]` | A [materialized view](#materialized-views-on-postgresql), on a class of its own |
+| `[DmPostgreSqlExclusionConstraint]` | An [exclusion constraint](#exclusion-constraints-on-postgresql) |
+| `[DmPostgreSqlDroppedExclusionConstraints]` | Exclusion constraints to drop |
+| `[DmPostgreSqlDroppedPolicies]` | Policies to drop |
+| `[DmPostgreSqlEnum]` | An [enum type](#enums-on-postgresql) for a .NET enum |
+| `[DmPostgreSqlDomain]` | A [domain](#domains-on-postgresql): a type with a check |
+| `[DmPostgreSqlExtension]` | An [extension](#extensions-on-postgresql), such as `citext` |
+| `[DmSqlServerPolicy]` | The security policy of the table |
+| `[DmSqlServerGrant]` | Permissions for a role or user |
+| `[DmSqlServerNonclusteredPrimaryKey]` | A [nonclustered primary key](#nonclustered-primary-keys-on-sql-server) |
+| `[DmSqlServerDroppedPolicies]` | Policies to drop |
+| `[DmMySqlFilteredView]` | A view that shows some of the rows, in place of a policy |
+| `[DmMySqlGrant]` | Permissions for a role or user, on the table or on a view |
+| `[DmMySqlDroppedFilteredViews]` | Filtered views to drop |
+
+See [Row-Level Security](./row-level-security#policies-on-your-models) for examples of policies, permissions and views.
+
+If you build your models in code, add an index such as `DmPostgreSqlIndex` to `DmTable.Indexes`. Add the other elements to `DmTable.ProviderElements`, such as `new DmPostgreSqlPolicy("org_member", "organization_id = app.current_org_id()")`.
+
+### Exclusion Constraints on PostgreSQL
+
+An exclusion constraint makes sure that no two rows match. For example, no two bookings of the same room can overlap:
+
+```csharp
+[DmPostgreSqlExclusionConstraint("ex_bookings_room", "USING gist (room_id WITH =, during WITH &&)")]
+public class Booking
+{
+    [DmColumn("room_id")]
+    public int RoomId { get; set; }
+
+    [DmColumn("during", providerDataType: "{postgresql:tstzrange}")]
+    public NpgsqlRange<DateTimeOffset> During { get; set; }
+}
+```
+
+The second argument is the SQL that follows `EXCLUDE`. It uses the names of columns, and can end with `WHERE (...)` or `DEFERRABLE`. To use `=` in a `gist` constraint, add `[DmPostgreSqlExtension("btree_gist")]` too.
+
+The migrator creates the constraint, and replaces it when the definition in your model changes. If existing rows break the constraint, PostgreSQL refuses it, and the run stops and rolls back. To compare the definitions, the migrator needs the `TEMPORARY` permission on the database, which every role has by default. Without it, the migrator only reports the difference. To rename a constraint, set `PreviousNames`. To drop one, add its name to `[DmPostgreSqlDroppedExclusionConstraints]`. When you drop a column, PostgreSQL also drops the exclusion constraints that use it.
+
+`db.PostgreSql()` has [methods for exclusion constraints](./extension-methods/postgresql-methods#exclusion-constraints) too.
+
+### Enums on PostgreSQL
+
+DapperMatic stores a .NET enum as a number. On PostgreSQL, you can store it as an enum type instead. Then you see names in the database, and PostgreSQL refuses other values:
+
+```csharp
+[DmPostgreSqlEnum("order_status")]
+public enum OrderStatus
+{
+    Pending,
+    Shipped,
+}
+
+public class Order
+{
+    [DmColumn("status", defaultExpression: "'Pending'")]
+    public OrderStatus Status { get; set; }
+}
+```
+
+The attribute is on the enum, so every column with that enum gets the type. The values have the names of the members, in the order of their numbers. The other databases ignore the attribute and store the number, so there you need another default.
+
+Dapper sends an enum as a number. DapperMatic therefore creates casts from numbers and from text, which PostgreSQL uses when you write to a column. In a condition, add the cast yourself:
+
+```csharp
+await db.ExecuteAsync("INSERT INTO orders (status) VALUES (@Status)", order);
+await db.QueryAsync<Order>("SELECT * FROM orders WHERE status = @status::order_status", new { status = OrderStatus.Shipped });
+```
+
+A number that the enum does not have gives an error.
+
+| Property | Purpose |
+|----------|---------|
+| `SchemaName` | The schema of the type. By default, each schema with such a table has its own type. |
+| `HasCasts` | Set it to `false` if you do not want the casts. Your SQL must then convert every value. |
+| `PreviousNames` | Earlier names of the type |
+
+The migrator follows the changes in your enum:
+
+| You | The migrator |
+|-----|--------------|
+| Add a member | Adds the value. |
+| Rename a member | Renames the value, if you put `[DmPostgreSqlEnumValue(PreviousNames = ["Sent"])]` on the member. Without the attribute, it adds a value and reports the old one. |
+| Remove a member | Reports the value. PostgreSQL cannot remove one. |
+| Change the number of a member | Changes the cast. The rows keep their values. |
+| Set `HasCasts` to `false` | Drops the casts. |
+| Change the order | Reports it. PostgreSQL cannot change the order. |
+| Add the attribute to an enum that you store as a number | Creates the type, and reports the column. |
+
+To convert a column with numbers, drop its default, and change the type. PostgreSQL locks the table while it does this:
+
+```csharp
+await db.AlterColumnIfExistsAsync<Order>(o => o.Status);
+```
+
+You cannot use the attribute on an enum with `[Flags]`, or on one with the same number twice. The numbers of the enum cannot be `sbyte`, `ushort`, `uint` or `ulong`, which PostgreSQL does not have. A collection of enum values, such as `OrderStatus[]`, does not use the type.
+
+::: warning Row-level security
+PostgreSQL does not use an index on an enum or `citext` column for a user that a policy applies to. If you search a large table with row-level security by such a column, store the enum as a number.
+:::
+
+### Domains on PostgreSQL
+
+A domain is a type with a check. Several columns can share it:
+
+```csharp
+[DmPostgreSqlDomain("email", "text", Check = "VALUE LIKE '%@%'")]
+public class Customer
+{
+    [DmColumn("email", providerDataType: "{postgresql:email}")]
+    public string Email { get; set; }
+}
+```
+
+In the check, `VALUE` is the value of the column. You can also set `DefaultExpression`, `IsNullable`, `Collation`, `SchemaName` and `PreviousNames`. If several classes use the domain, declare it in the same way on each. A domain can be based on another domain or on an enum type.
+
+The migrator changes the check, the default and `NOT NULL` when they change in your model. If rows break the new check, the domain stays as it is, and the table is `Pending`. PostgreSQL cannot change the type or the collation of a domain, so the migrator reports that.
+
+### Extensions on PostgreSQL
+
+Declare an extension on a class that needs it:
+
+```csharp
+[DmPostgreSqlExtension("citext")]
+public class Customer
+{
+    [DmColumn("name", providerDataType: "{postgresql:citext}")]
+    public string Name { get; set; }
+}
+```
+
+The migrator creates the extension, and the extensions that it needs. The server must have its files, and the user must have permission to create it. Set `SchemaName` to put its types and functions in another schema than the default one. Set `Version` to have the migrator update it to that version.
+
+DapperMatic never drops an enum type, a domain or an extension that you remove from your models. Use the [methods for PostgreSQL](./extension-methods/postgresql-methods#enums-domains-and-extensions) for that.
+
+### Nonclustered Primary Keys on SQL Server
+
+SQL Server stores the rows of a table in the order of its primary key. To store them without an order, make the key nonclustered:
+
+```csharp
+[DmSqlServerNonclusteredPrimaryKey]
+public class ImportedRow
+{
+    [DmColumn("id", isPrimaryKey: true)]
+    public Guid Id { get; set; }
+}
+```
+
+To store the rows in another order, add a [clustered index](#indexes-for-one-database) instead. The primary key is then nonclustered without this attribute.
+
+DapperMatic uses the attribute only when it creates the table. If the key of an existing table differs, DapperMatic reports it as drift and does not change it.
 
 ## Complete Example
 
@@ -953,6 +1344,8 @@ public class Product
 ```
 
 This applies to all class-level attributes that accept `columnNames`: `[DmIndex]`, `[DmPrimaryKeyConstraint]`, `[DmUniqueConstraint]`, `[DmCheckConstraint]`, `[DmDefaultConstraint]`, and `[DmForeignKeyConstraint]`.
+
+Only some characters are allowed in a name. See [Names](/guide/models#names).
 
 ## Best Practices
 

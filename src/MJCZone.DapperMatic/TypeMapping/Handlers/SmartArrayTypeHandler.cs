@@ -47,7 +47,7 @@ public class SmartArrayTypeHandler<T> : SqlMapper.TypeHandler<T[]>
             // Other providers (SQL Server, MySQL, SQLite): JSON array fallback
             // Works reliably across all databases
             var jsonString = JsonSerializer.Serialize(value, SerializerOptions);
-            parameter.Value = jsonString;
+            ProviderParameter.SetText(parameter, jsonString);
         }
     }
 

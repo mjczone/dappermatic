@@ -38,6 +38,12 @@ public sealed class DmColumnAttribute : Attribute
     /// <param name="onDelete">The action to take when a referenced row is deleted.</param>
     /// <param name="onUpdate">The action to take when a referenced row is updated.</param>
     /// <param name="referencedSchemaName">The schema of the referenced table. Null, the default, is the table's own schema, and an empty string the database's default one. Ignored by databases without schemas.</param>
+    /// <param name="generatedExpression">The expression that the database calculates the column from, for example <c>price * quantity</c>. Null, the default, for an ordinary column.</param>
+    /// <param name="isStored">Whether a generated column is stored. The default, false, leaves it to the database, which calculates the column when it is read. PostgreSQL before version 18 always stores it.</param>
+    /// <param name="collation">The collation of the column, which decides how the database compares and sorts its text. Collations have other names in each database, for example <c>{sqlserver:Latin1_General_CS_AS,mysql:utf8mb4_bin}</c>. Null, the default, leaves it to the database.</param>
+    /// <param name="autoIncrementStart">The first number of an auto-incremented column. The default is 1. MySQL and SQLite cannot start below 1.</param>
+    /// <param name="autoIncrementStep">The difference between two numbers of an auto-incremented column. The default is 1. MySQL and SQLite ignore it.</param>
+    /// <param name="comment">A text that the database keeps with the column. Null, the default, for none. SQLite ignores it. An empty text removes the comment of an existing column.</param>
     public DmColumnAttribute(
         string? columnName = null,
         string? providerDataType = null,
@@ -57,7 +63,13 @@ public sealed class DmColumnAttribute : Attribute
         string? referencedColumnName = null,
         DmForeignKeyAction onDelete = DmForeignKeyAction.NoAction,
         DmForeignKeyAction onUpdate = DmForeignKeyAction.NoAction,
-        string? referencedSchemaName = null
+        string? referencedSchemaName = null,
+        string? generatedExpression = null,
+        bool isStored = false,
+        string? collation = null,
+        long autoIncrementStart = 1,
+        long autoIncrementStep = 1,
+        string? comment = null
     )
     {
         ColumnName = columnName;
@@ -84,6 +96,12 @@ public sealed class DmColumnAttribute : Attribute
         ReferencedColumnName = referencedColumnName;
         OnDelete = onDelete;
         OnUpdate = onUpdate;
+        GeneratedExpression = generatedExpression;
+        IsStored = isStored;
+        Collation = collation;
+        AutoIncrementStart = autoIncrementStart == 1 ? null : autoIncrementStart;
+        AutoIncrementStep = autoIncrementStep == 1 ? null : autoIncrementStep;
+        Comment = comment;
     }
 
     /// <summary>
@@ -123,6 +141,22 @@ public sealed class DmColumnAttribute : Attribute
     public string? DefaultExpression { get; }
 
     /// <summary>
+    /// Gets the expression that the database calculates the column from, or null for an ordinary column.
+    /// </summary>
+    public string? GeneratedExpression { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the database stores the values of a generated column.
+    /// </summary>
+    public bool IsStored { get; }
+
+    /// <summary>
+    /// Gets the collation of the column, with a name for each database.
+    /// Format: {sqlserver:Latin1_General_CS_AS,mysql:utf8mb4_bin}. One name without a database counts in all of them.
+    /// </summary>
+    public string? Collation { get; }
+
+    /// <summary>
     /// Gets a value indicating whether the column is nullable.
     /// </summary>
     public bool IsNullable { get; }
@@ -136,6 +170,21 @@ public sealed class DmColumnAttribute : Attribute
     /// Gets a value indicating whether the column is auto-incremented.
     /// </summary>
     public bool IsAutoIncrement { get; }
+
+    /// <summary>
+    /// Gets the first number of an auto-incremented column, or null for 1.
+    /// </summary>
+    public long? AutoIncrementStart { get; }
+
+    /// <summary>
+    /// Gets the difference between two numbers of an auto-incremented column, or null for 1.
+    /// </summary>
+    public long? AutoIncrementStep { get; }
+
+    /// <summary>
+    /// Gets the text that the database keeps with the column.
+    /// </summary>
+    public string? Comment { get; }
 
     /// <summary>
     /// Gets a value indicating whether the column is unique.

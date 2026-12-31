@@ -83,6 +83,13 @@ public abstract partial class DatabaseMethodsTests
         await DmSession.SetAsync(db, [new(name, new[] { 2, 3, 5 })]);
         Assert.Equal("2,3,5", await db.ExecuteScalarAsync<string>(read));
 
+        // A date is text that the database reads in one way only, also as the type datetime of SQL Server
+        var date = new DateTime(2026, 2, 1, 13, 4, 5);
+        await DmSession.SetAsync(db, [new($"{name}_date", date)]);
+        read = read.Replace("dm_tenant", "dm_tenant_date", StringComparison.Ordinal);
+        var type = provider == DbProviderType.SqlServer ? "datetime" : "timestamp";
+        Assert.Equal(date, await db.ExecuteScalarAsync<DateTime>($"SELECT CAST(({read}) AS {type})"));
+
         if (provider == DbProviderType.PostgreSql)
         {
             await Assert.ThrowsAsync<ArgumentException>(() => DmSession.SetAsync(db, [new("tenant", "x")]));

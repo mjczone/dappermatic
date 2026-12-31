@@ -26,6 +26,8 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken = default
     )
     {
+        RequireSupportedName("column", newColumnName, tableName);
+
         // Check if the column exists
         if (
             !await DoesColumnExistAsync(db, schemaName, tableName, columnName, tx, cancellationToken)
@@ -56,17 +58,14 @@ public partial class SqlServerMethods
         // dependencies"). Those checks are dropped, the column renamed, and the checks added back over the new
         // name, in one transaction. SQL Server stores check definitions with bracketed column names, so the
         // column is found -- and replaced -- as [name].
-        var checks = await QueryAsync<(string name, string definition)>(
-                db,
-                """
-                SELECT cc.name, cc.definition
-                FROM sys.check_constraints cc
-                WHERE cc.parent_object_id = OBJECT_ID(@table) AND CHARINDEX(QUOTENAME(@column), cc.definition) > 0
-                """,
-                new { table = schemaQualifiedTableName, column = columnName },
-                tx: tx,
-                cancellationToken: cancellationToken
-            )
+        var (checksSql, checksParameters) = SqlGetCheckConstraintsOfColumn(schemaName, tableName, columnName);
+        var checks = await QueryAsync<(
+            string name,
+            string definition,
+            bool is_disabled,
+            bool is_not_trusted,
+            bool is_not_for_replication
+        )>(db, checksSql, checksParameters, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         if (checks.Count > 0 && db.State != ConnectionState.Open)
@@ -83,7 +82,7 @@ public partial class SqlServerMethods
             {
                 await ExecuteAsync(
                         db,
-                        $"ALTER TABLE {schemaQualifiedTableName} DROP CONSTRAINT {GetQuotedIdentifier(check.name)}",
+                        SqlDropStoredCheckConstraint(schemaName, tableName, check.name),
                         tx: activeTx,
                         cancellationToken: cancellationToken
                     )
@@ -91,18 +90,7 @@ public partial class SqlServerMethods
             }
 
             // sp_rename 'schema.table.oldcolumn', 'newcolumn', 'COLUMN'
-            await ExecuteAsync(
-                    db,
-                    "sp_rename @objname, @newname, @objtype",
-                    new
-                    {
-                        objname = fullColumnName,
-                        newname = newColumnName,
-                        objtype = "COLUMN",
-                    },
-                    tx: activeTx,
-                    cancellationToken: cancellationToken
-                )
+            await SpRenameAsync(db, fullColumnName, newColumnName, "COLUMN", activeTx, cancellationToken)
                 .ConfigureAwait(false);
 
             foreach (var check in checks)
@@ -115,7 +103,15 @@ public partial class SqlServerMethods
 
                 await ExecuteAsync(
                         db,
-                        $"ALTER TABLE {schemaQualifiedTableName} WITH CHECK ADD CONSTRAINT {GetQuotedIdentifier(check.name)} CHECK {definition}",
+                        SqlRestoreCheckConstraint(
+                            schemaName,
+                            tableName,
+                            check.name,
+                            definition,
+                            check.is_disabled,
+                            check.is_not_trusted,
+                            check.is_not_for_replication
+                        ),
                         tx: activeTx,
                         cancellationToken: cancellationToken
                     )
@@ -194,11 +190,16 @@ public partial class SqlServerMethods
             baseType.Contains("char", StringComparison.OrdinalIgnoreCase)
             || baseType.Contains("text", StringComparison.OrdinalIgnoreCase);
 
-        var collateClause = isCharacterType && !string.IsNullOrWhiteSpace(collation) ? $" COLLATE {collation}" : string.Empty;
-
         await ExecuteAsync(
                 db,
-                $"ALTER TABLE {schemaQualifiedTableName} ALTER COLUMN {GetQuotedIdentifier(columnName)} {sqlType}{collateClause} {(isNullable ? "NULL" : "NOT NULL")}",
+                SqlAlterColumn(
+                    schemaName,
+                    tableName,
+                    columnName,
+                    sqlType,
+                    isCharacterType && !string.IsNullOrWhiteSpace(collation) ? collation : null,
+                    isNullable
+                ),
                 tx: tx,
                 cancellationToken: cancellationToken
             )
@@ -227,13 +228,30 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentNullException.ThrowIfNull(column);
+        if (column.GetGeneratedExpression(ProviderType) is { } expression && !string.IsNullOrWhiteSpace(column.TableName))
+        {
+            // Its type comes from the expression
+            return await AlterGeneratedColumnIfExistsAsync(
+                    db,
+                    column.SchemaName,
+                    column.TableName,
+                    column.ColumnName,
+                    expression,
+                    column.IsStored,
+                    column.GetGeneratedNullability(),
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
         // A type without a provider counts only where SQL Server has it: jsonb is left to the .NET type, as in CREATE TABLE
         var anyProviderType = column.GetProviderDataType(DbProviderType.Other);
         var statesType =
             !string.IsNullOrWhiteSpace(column.GetProviderDataType(DbProviderType.SqlServer))
             || (!string.IsNullOrWhiteSpace(anyProviderType) && IsUsableAnyProviderDataType(anyProviderType));
-        var isDate =
-            column.DotnetType?.OrUnderlyingTypeIfNullable() == typeof(DateTime) && column.Precision is null;
+        var isDate = column.DotnetType?.OrUnderlyingTypeIfNullable() == typeof(DateTime) && column.Precision is null;
 
         if (
             !statesType

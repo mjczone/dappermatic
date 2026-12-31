@@ -67,6 +67,45 @@ public sealed class DmMigrationOptions
     public bool ApplyDrops { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the migrator replaces an index that differs from the one with the same name in
+    /// the model, for example because you added a condition to it. If the database refuses the new index, the old one stays.
+    /// </summary>
+    /// <remarks>
+    /// Building an index can take a while and block writes to a large table. When false, the difference is reported in
+    /// <see cref="Models.DmTableReconciliationResult.Drift"/>, and the old index stays.
+    /// </remarks>
+    public bool ReplaceIndexes { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the migrator changes a generated column whose expression differs from the one in
+    /// the model. If the database refuses the new expression, the old one stays.
+    /// </summary>
+    /// <remarks>
+    /// When the values are stored, the database calculates every row again, which can take a while and block a large table.
+    /// When false, the difference is reported in <see cref="Models.DmTableReconciliationResult.Drift"/>, and the old
+    /// expression stays.
+    /// </remarks>
+    public bool UpdateGeneratedColumns { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the migrator changes the collation of a column when the model declares another
+    /// one. By default, it only reports the difference in <see cref="Models.DmTableReconciliationResult.Drift"/>.
+    /// </summary>
+    /// <remarks>
+    /// Another collation can make two values equal, such as "ANNA" and "anna". The database refuses it when that gives two
+    /// equal rows in a unique index. It also builds the indexes that use the column again, which can take a while and block a
+    /// large table.
+    /// </remarks>
+    public bool UpdateCollations { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the migrator changes the comment of a table or column when the model declares
+    /// another one. The default is true. Otherwise it reports the difference in
+    /// <see cref="Models.DmTableReconciliationResult.Drift"/>.
+    /// </summary>
+    public bool UpdateComments { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a run that leaves any table blocked throws a
     /// <see cref="DmMigrationException"/> once its work is saved. When false, blocked tables are reported in the
     /// result and tried again on the next run.
@@ -92,6 +131,21 @@ public sealed class DmMigrationOptions
     /// </code>
     /// </example>
     public Action<DmMigrationEvent>? Log { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the messages for <see cref="Log"/> name what a model declares for another
+    /// database, such as a PostgreSQL policy on SQL Server. When false, only
+    /// <see cref="Models.DmTableReconciliationResult.IgnoredProviderElements"/> lists it.
+    /// </summary>
+    public bool LogIgnoredProviderElements { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether <see cref="Log"/> receives a message for each index that this database can have
+    /// only without a part of it, such as its condition on MySQL, or not at all. When false, only
+    /// <see cref="Models.DmTableReconciliationResult.ReducedIndexes"/> and
+    /// <see cref="Models.DmTableReconciliationResult.Blocked"/> list them.
+    /// </summary>
+    public bool LogUnsupportedIndexes { get; set; } = true;
 
     /// <summary>
     /// Copies the options for another schema's ledger.

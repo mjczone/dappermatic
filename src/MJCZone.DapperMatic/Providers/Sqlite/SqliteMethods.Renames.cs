@@ -20,38 +20,37 @@ public partial class SqliteMethods
         CancellationToken cancellationToken
     )
     {
-        var index =
-            (await GetIndexesAsync(db, schemaName, tableName, indexName, tx, cancellationToken).ConfigureAwait(false))
-                .FirstOrDefault(i => i.IndexName.Equals(indexName, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"Index '{indexName}' on '{tableName}' could not be read.");
-
-        if (db.State != ConnectionState.Open)
-        {
-            db.Open();
-        }
-
-        var ownTx = tx is null ? db.BeginTransaction() : null;
-        try
-        {
-            var activeTx = tx ?? ownTx;
-
-            await DropIndexIfExistsAsync(db, schemaName, tableName, indexName, activeTx, cancellationToken)
-                .ConfigureAwait(false);
-
-            index.IndexName = newIndexName;
-            await CreateIndexIfNotExistsAsync(db, index, activeTx, cancellationToken).ConfigureAwait(false);
-
-            ownTx?.Commit();
-        }
-        catch
-        {
-            ownTx?.Rollback();
-            throw;
-        }
-        finally
-        {
-            ownTx?.Dispose();
-        }
+        var (sql, parameters) = SqlGetIndexStatement(indexName);
+        await InTransactionAsync(
+                db,
+                tx,
+                async own =>
+                {
+                    var statement =
+                        await ExecuteScalarAsync<string>(
+                                db,
+                                sql,
+                                parameters,
+                                tx: own,
+                                cancellationToken: cancellationToken
+                            )
+                            .ConfigureAwait(false)
+                        ?? throw new InvalidOperationException(
+                            $"Index '{indexName}' on '{tableName}' could not be read."
+                        );
+                    await DropIndexIfExistsAsync(db, schemaName, tableName, indexName, own, cancellationToken)
+                        .ConfigureAwait(false);
+                    return await ExecuteAsync(
+                            db,
+                            SqlCreateRenamedIndex(statement, newIndexName),
+                            tx: own,
+                            cancellationToken: cancellationToken
+                        )
+                        .ConfigureAwait(false);
+                },
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -70,6 +69,7 @@ public partial class SqliteMethods
             schemaName,
             tableName,
             table => table.UniqueConstraints,
+            SqliteClauseType.Unique,
             constraintName,
             newConstraintName,
             tx,
@@ -92,6 +92,7 @@ public partial class SqliteMethods
             schemaName,
             tableName,
             table => table.CheckConstraints,
+            SqliteClauseType.Check,
             constraintName,
             newConstraintName,
             tx,
@@ -114,6 +115,7 @@ public partial class SqliteMethods
             schemaName,
             tableName,
             table => table.ForeignKeyConstraints,
+            SqliteClauseType.ForeignKey,
             constraintName,
             newConstraintName,
             tx,
@@ -125,6 +127,7 @@ public partial class SqliteMethods
         string? schemaName,
         string tableName,
         Func<DmTable, List<TConstraint>> constraintsOf,
+        SqliteClauseType type,
         string constraintName,
         string newConstraintName,
         IDbTransaction? tx,
@@ -139,14 +142,7 @@ public partial class SqliteMethods
                 table =>
                     constraintsOf(table)
                         .Any(c => c.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase)),
-                table =>
-                {
-                    // The table was read from the database for this call, so its constraints are its own.
-                    constraintsOf(table)
-                        .First(c => c.ConstraintName.Equals(constraintName, StringComparison.OrdinalIgnoreCase))
-                        .ConstraintName = newConstraintName;
-                    return table;
-                },
+                (_, definition) => definition.RenameConstraint(type, constraintName, QuoteName(newConstraintName)),
                 tx,
                 cancellationToken
             )

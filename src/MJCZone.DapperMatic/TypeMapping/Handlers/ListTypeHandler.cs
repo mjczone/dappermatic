@@ -29,21 +29,16 @@ public class ListTypeHandler<T> : SqlMapper.TypeHandler<List<T>>
         {
             var jsonString = JsonSerializer.Serialize(value, SerializerOptions);
 
-            // PostgreSQL requires explicit JSONB type for jsonb columns
-            // Use reflection to set NpgsqlDbType.Jsonb if available (avoid hard dependency on Npgsql)
-            if (parameter.GetType().FullName?.Contains("Npgsql", StringComparison.Ordinal) == true)
+            // PostgreSQL needs the type of the column
+            if (ProviderParameter.IsNpgsql(parameter))
             {
-                var npgsqlDbTypeProperty = parameter.GetType().GetProperty("NpgsqlDbType");
-                if (npgsqlDbTypeProperty != null)
-                {
-                    // Get the NpgsqlDbType enum and set it to Jsonb
-                    var npgsqlDbTypeEnum = npgsqlDbTypeProperty.PropertyType;
-                    var jsonbValue = Enum.Parse(npgsqlDbTypeEnum, "Jsonb");
-                    npgsqlDbTypeProperty.SetValue(parameter, jsonbValue);
-                }
+                ProviderParameter.SetNpgsqlDbType(parameter, "Jsonb");
+                parameter.Value = jsonString;
             }
-
-            parameter.Value = jsonString;
+            else
+            {
+                ProviderParameter.SetText(parameter, jsonString);
+            }
         }
     }
 

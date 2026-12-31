@@ -206,6 +206,34 @@ public class SqlExpressionValidatorTests
     }
 
     [Theory]
+    [InlineData("status IN ('new', 'update', 'delete')")]
+    [InlineData("name <> 'a; drop'")]
+    [InlineData("[state] <> 'it''s an update'")]
+    [InlineData("\"state\" <> 'delete' AND `state` <> 'create [x]'")]
+    [InlineData("TRIM(BOTH FROM name) = name")]
+    [InlineData("EXTRACT(year FROM created) > 2000")]
+    public void Should_validate_check_expression_harmless_words_does_not_throw(string expression)
+    {
+        Assert.Null(Record.Exception(() => SqlExpressionValidator.ValidateCheckExpression(expression)));
+        Assert.Null(Record.Exception(() => SqlExpressionValidator.ValidateDefaultExpression(expression)));
+    }
+
+    [Theory]
+    [InlineData("name <> '\\'' OR 1=1; DROP TABLE users; '")]
+    [InlineData("name <> 'a' OR EXISTS (SELECT 1 FROM users)")]
+    [InlineData("name <> 'a'; DELETE FROM users WHERE name <> 'b'")]
+    [InlineData("name <> 'a''; DROP TABLE users")]
+    [InlineData("x[\"] ' \" ; DROP TABLE users; x[\"] ' \"")]
+    [InlineData("`'` <> 1; DROP TABLE users; `'`")]
+    [InlineData("[a'] <> 1; DROP TABLE users; [b']")]
+    [InlineData("name <> \"'\"; DROP TABLE users; SELECT \"'\"")]
+    public void Should_validate_check_expression_words_outside_literals_does_throw(string expression)
+    {
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateCheckExpression(expression));
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateDefaultExpression(expression));
+    }
+
+    [Theory]
     [InlineData("'; DROP TABLE users; --")]
     [InlineData("1=1; EXEC xp_cmdshell 'format c:'")]
     [InlineData("1 OR (SELECT COUNT(*) FROM sys.tables) > 0")]
@@ -236,4 +264,45 @@ public class SqlExpressionValidatorTests
     }
 
     #endregion
+
+    [Theory]
+    // PostgreSQL quotes with $$, and a comment of MySQL starts with #
+    [InlineData("x::text <> $$'$$) ; DROP TABLE users ; SELECT ($$'$$")]
+    [InlineData("x > 0 #'\n) ; DROP TABLE users ; SELECT (1 #'\n")]
+    // Names of MySQL and SQL Server with a quote, and a text of MySQL with an escaped one
+    [InlineData("`a'` > 0) ; DROP TABLE users ; SELECT (`a'`")]
+    [InlineData("a = (ARRAY[$$] ' [$$])[1]); DROP TABLE users; SELECT ((ARRAY[$$] ' [$$])[1]")]
+    [InlineData("`#` > 0 AND x = '\n'); DROP TABLE users; SELECT (`#` = '\n'")]
+    // Names of SQLite with the other kind of quotes, or both
+    [InlineData("CAST(c AS `x\"`) = 1; DROP TABLE users; SELECT CAST(1 AS `\"`)")]
+    [InlineData("CAST(c AS [x\"]) = 1; DROP TABLE users; SELECT CAST(1 AS [\"])")]
+    [InlineData("[\"'\"'] = 1; DROP TABLE users; SELECT ['\"'\"]")]
+    [InlineData("[a'] > 0) ; DROP TABLE users ; SELECT ([a']")]
+    [InlineData("\"\\\"'\" = x) ; DROP TABLE users ; SELECT (\"\\\"'\", \"")]
+    public void What_only_one_database_sees_as_sql_is_refused(string sql)
+    {
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateCheckExpression(sql));
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateDefaultExpression(sql));
+        Assert.Throws<ArgumentException>(() => SqlExpressionValidator.ValidateCondition(sql));
+    }
+
+    [Theory]
+    [InlineData("status = ANY (ARRAY['a'::text, 'b'::text])")]
+    [InlineData("data #>> '{a,b}' = 'x'")]
+    [InlineData("color <> '#ff0000' AND note <> 'costs $5'")]
+    [InlineData("name <> E'it\\'s'")]
+    [InlineData("[status] = 'it''s' AND `x` > 1 AND \"y\" > 2")]
+    [InlineData("note <> 'two\nlines'")]
+    [InlineData("tags && ARRAY['it''s', 'b'] AND kind = ANY (ARRAY[\"a\", \"b\"])")]
+    public void Ordinary_conditions_are_accepted(string sql) => SqlExpressionValidator.ValidateCondition(sql);
+
+    [Theory]
+    [InlineData("[Order Date] <> 'drop; create'")]
+    [InlineData("`größe (cm)` > 1 AND note <> 'select'")]
+    [InlineData("\"unit-price\" > 0 AND note <> 'update'")]
+    public void Words_in_literals_are_accepted_next_to_ordinary_names(string sql)
+    {
+        SqlExpressionValidator.ValidateCheckExpression(sql);
+        SqlExpressionValidator.ValidateDefaultExpression(sql);
+    }
 }

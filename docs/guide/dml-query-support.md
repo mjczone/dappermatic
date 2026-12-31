@@ -247,6 +247,8 @@ var orders = await connection.QueryAsync<Order>(
 );
 ```
 
+On PostgreSQL, you can store an enum as an [enum type](./data-annotations#enums-on-postgresql) instead.
+
 ### Property Name Fallback
 
 If no mapping attribute is found, DapperMatic falls back to case-insensitive property name matching:
@@ -279,7 +281,7 @@ After you call `Initialize()`, you can use the types below as query parameters a
 | `Half` | `real` (MySQL `float`) |
 | `Int128`, `UInt128`, `BigInteger` | Text, because the values can be too large for a .NET `decimal` |
 | `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` | The provider's own type, or text on SQLite |
-| Enums | Their underlying integer type |
+| Enums | Their underlying integer type. An enum with `sbyte`, `ushort`, `uint` or `ulong` numbers has to be [known to DapperMatic](#your-own-types). |
 | Nullable versions of these types | The same type, with nulls allowed |
 | `byte[]` | Binary |
 | `Uri`, `Version`, `IPEndPoint`, `char[]` | Text |
@@ -423,6 +425,9 @@ public class Order
 ```csharp
 DapperMaticTypeMapping.RegisterModels(typeof(Order), typeof(Invoice));
 DapperMaticTypeMapping.RegisterAssembly(typeof(Order).Assembly);
+
+// An enum with unsigned numbers, if no registered model uses it
+DapperMaticTypeMapping.RegisterModels(typeof(DeviceFlags));
 
 // Store this type as JSON everywhere
 DapperMaticTypeMapping.RegisterJsonTypes(typeof(Address));

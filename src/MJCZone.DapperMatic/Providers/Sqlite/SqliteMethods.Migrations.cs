@@ -8,15 +8,28 @@ namespace MJCZone.DapperMatic.Providers.Sqlite;
 public partial class SqliteMethods
 {
     /// <inheritdoc/>
-    protected override (string Save, string Rollback, string? Release)? SavepointSql =>
-        ("SAVEPOINT dm_reconcile_alter", "ROLLBACK TO dm_reconcile_alter", "RELEASE dm_reconcile_alter");
-
-    /// <inheritdoc/>
     public override DatabaseMigrationScope CreateMigrationScope(IDbConnection db) =>
         new SqliteMigrationScope(db, tableName => GetSchemaQualifiedIdentifierName(null, tableName));
 
     /// <inheritdoc/>
+    public override Task<DmChangeRefusals> GetChangeRefusalsAsync(
+        IDbConnection db,
+        DmTable table,
+        DmChangeRelease? release = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => AddTriggerRefusalsAsync(DmChangeRefusals.None, db, table, release, tx, cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>Rebuilding a table keeps its triggers.</remarks>
+    public override bool NeedsRelease(DmColumnAlteration alteration) => false;
+
+    /// <inheritdoc/>
     public override bool CanRenameInPlace(DmSchemaElementType elementType) => elementType is DmSchemaElementType.Index;
+
+    /// <inheritdoc/>
+    protected override (string Save, string Rollback, string? Release)? GetSavepointSql(string name) =>
+        ($"SAVEPOINT {name}", $"ROLLBACK TO {name}", $"RELEASE {name}");
 
     /// <inheritdoc/>
     /// <remarks>

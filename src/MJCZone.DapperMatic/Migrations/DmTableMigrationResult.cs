@@ -18,7 +18,8 @@ public sealed class DmTableMigrationResult
     public required DmTableMigrationOutcome Outcome { get; init; }
 
     /// <summary>
-    /// Gets what reconciling the table did, or null when it was not reconciled.
+    /// Gets what reconciling the table did, or null when it was not reconciled. An unchanged table has one
+    /// when its policies were created again, because a column of another table that they use changed.
     /// </summary>
     public DmTableReconciliationResult? Reconciliation { get; init; }
 

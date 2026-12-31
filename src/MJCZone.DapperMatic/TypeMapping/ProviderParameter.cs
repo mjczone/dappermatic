@@ -44,6 +44,18 @@ internal static class ProviderParameter
         TypeName(parameter).Contains("SQLite", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Sets a parameter to a text. <c>DynamicParameters</c> leaves the type of a parameter with a handler at
+    /// <see cref="DbType.Object"/>, and SQL Server does not convert that to the type of a column.
+    /// </summary>
+    /// <param name="parameter">The parameter.</param>
+    /// <param name="text">The text, or null.</param>
+    public static void SetText(IDbDataParameter parameter, string? text)
+    {
+        parameter.DbType = DbType.String;
+        parameter.Value = (object?)text ?? DBNull.Value;
+    }
+
+    /// <summary>
     /// Sets an Npgsql parameter's <c>NpgsqlDbType</c>, such as <c>Jsonb</c>, found by reflection.
     /// </summary>
     /// <param name="parameter">An Npgsql parameter.</param>

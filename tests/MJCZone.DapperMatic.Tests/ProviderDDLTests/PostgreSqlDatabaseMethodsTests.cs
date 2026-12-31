@@ -33,6 +33,14 @@ public class PostgreSql_Postgres17_DatabaseMethodsTests(
 ) : PostgreSqlDatabaseMethodsTests<PostgreSql_Postgres17_DatabaseFixture>(fixture, output) { }
 
 /// <summary>
+/// Testing Postgres 18
+/// </summary>
+public class PostgreSql_Postgres18_DatabaseMethodsTests(
+    PostgreSql_Postgres18_DatabaseFixture fixture,
+    ITestOutputHelper output
+) : PostgreSqlDatabaseMethodsTests<PostgreSql_Postgres18_DatabaseFixture>(fixture, output) { }
+
+/// <summary>
 /// Testing Postgres 15 with Postgis
 /// </summary>
 public class PostgreSql_Postgis15_DatabaseMethodsTests(
@@ -57,10 +65,18 @@ public class PostgreSql_Postgis17_DatabaseMethodsTests(
 ) : PostgreSqlDatabaseMethodsTests<PostgreSql_Postgis17_DatabaseFixture>(fixture, output) { }
 
 /// <summary>
+/// Testing Postgres 18 with Postgis
+/// </summary>
+public class PostgreSql_Postgis18_DatabaseMethodsTests(
+    PostgreSql_Postgis18_DatabaseFixture fixture,
+    ITestOutputHelper output
+) : PostgreSqlDatabaseMethodsTests<PostgreSql_Postgis18_DatabaseFixture>(fixture, output) { }
+
+/// <summary>
 /// Abstract class for Postgres database tests
 /// </summary>
 /// <typeparam name="TDatabaseFixture"></typeparam>
-public abstract class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>(
+public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>(
     TDatabaseFixture fixture,
     ITestOutputHelper output
 ) : DatabaseMethodsTests(output), IClassFixture<TDatabaseFixture>, IDisposable
