@@ -461,30 +461,31 @@ public sealed partial class DmMigrator
         /// <returns>A task.</returns>
         public async Task DropAsync(CancellationToken cancellationToken)
         {
-            foreach (var (key, drop) in _drops.Where(d => _dropResults.GetValueOrDefault(d.Key) is null or { Blocked: not null }))
+            // The second time, functions exist that did not exist before
+            foreach (var (key, drop) in _drops)
             {
-                var name = drop.Name.Split('(')[0].Trim();
-                foreach (var functions in _states.Select(s => s.Item).OfType<MigratedFunctions>().Where(f => drop.Kind == f.Kind && Same(f.Name, name)))
-                {
-                    if (
-                        Same(functions.SchemaName ?? string.Empty, drop.SchemaName ?? string.Empty)
-                        && await functions.HasAsync(_methods, db, drop.Name, tx, cancellationToken).ConfigureAwait(false)
-                    )
-                    {
-                        throw new InvalidOperationException($"'{key}' is declared as dropped, but it is registered too.");
-                    }
-                }
+                await RequireNotRegisteredAsync(key, drop, cancellationToken).ConfigureAwait(false);
+            }
 
-                var dropped = false;
-                var refusal = await _methods
-                    .TryChangeAsync(
-                        db,
-                        async () => dropped = await drop.Run(_methods, db, drop.SchemaName, drop.Name, tx, cancellationToken).ConfigureAwait(false),
-                        tx,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false);
-                _dropResults[key] = new DmObjectDropResult { ObjectKey = key, Dropped = dropped && refusal is null, Blocked = refusal };
+            // Dropping one thing can free another, in any order
+            var progress = true;
+            while (progress)
+            {
+                progress = false;
+                foreach (var (key, drop) in _drops.Where(d => _dropResults.GetValueOrDefault(d.Key) is null or { Blocked: not null }).ToList())
+                {
+                    var dropped = false;
+                    var refusal = await _methods
+                        .TryChangeAsync(
+                            db,
+                            async () => dropped = await drop.Run(_methods, db, drop.SchemaName, drop.Name, tx, cancellationToken).ConfigureAwait(false),
+                            tx,
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false);
+                    progress |= dropped && refusal is null;
+                    _dropResults[key] = new DmObjectDropResult { ObjectKey = key, Dropped = dropped && refusal is null, Blocked = refusal };
+                }
             }
         }
 
@@ -729,6 +730,21 @@ public sealed partial class DmMigrator
                 if (_released.TryGetValue(key, out var view))
                 {
                     await _methods.RestoreViewAsync(db, view, tx, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Refuses to drop a function that is registered with other words for the same parameters, such as <c>int</c> and <c>integer</c>.
+        /// </summary>
+        private async Task RequireNotRegisteredAsync(string key, ObjectDrop drop, CancellationToken cancellationToken)
+        {
+            var name = GetObjectKey(db, drop.Kind, drop.SchemaName, drop.Name.Split('(')[0].Trim());
+            foreach (var functions in _states.Where(s => Same(s.State.ObjectKey, name)).Select(s => s.Item).OfType<MigratedFunctions>())
+            {
+                if (await functions.HasAsync(_methods, db, drop.Name, tx, cancellationToken).ConfigureAwait(false))
+                {
+                    throw new InvalidOperationException($"'{key}' is declared as dropped, but it is registered too.");
                 }
             }
         }

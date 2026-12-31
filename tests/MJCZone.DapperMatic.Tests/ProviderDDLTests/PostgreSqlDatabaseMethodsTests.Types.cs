@@ -142,6 +142,10 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         Assert.False(await pg.CreateExtensionIfNotExistsAsync("uuid-ossp"));
         Assert.True(await pg.DoesExtensionExistAsync("uuid-ossp"));
         Assert.Equal(["uuid-ossp"], await pg.GetExtensionNamesAsync("uuid-*"));
+        Assert.True(await pg.CreateExtensionIfNotExistsAsync("pg_prewarm", "rls"));
+        Assert.Equal(["pg_prewarm"], await pg.GetExtensionNamesAsync("pg_prewarm"));
+        Assert.Equal(["pg_prewarm"], await pg.GetExtensionNamesAsync("pg?pre*"));
+        Assert.True(await pg.DropExtensionIfExistsAsync("pg_prewarm"));
         var stored = (await pg.GetExtensionAsync("uuid-ossp"))!;
         Assert.Equal("rls", stored.SchemaName);
         Assert.NotNull(stored.Version);

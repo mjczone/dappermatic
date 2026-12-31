@@ -67,7 +67,7 @@ public partial class SqliteMethods
                                 type = 'table'
                                 AND name NOT LIKE 'sqlite\_%' ESCAPE '\'
                                 {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND name LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND name LIKE @where ESCAPE '!'"
             )}
                             ORDER BY name
             """;
@@ -293,7 +293,7 @@ public partial class SqliteMethods
                                 m.TYPE = 'view'
                                 AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND m.name LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND m.name LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 m.name
@@ -318,7 +318,7 @@ public partial class SqliteMethods
                                 m.TYPE = 'view'
                                 AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND m.name LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND m.name LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 m.name
@@ -388,7 +388,7 @@ public partial class SqliteMethods
             SELECT name, sql
             FROM sqlite_master
             WHERE type = 'trigger' AND tbl_name = @tableName COLLATE NOCASE
-                {(where is null ? string.Empty : "AND name LIKE @where")}
+                {(where is null ? string.Empty : "AND name LIKE @where ESCAPE '!'")}
             ORDER BY name
             """;
         return (sql, new { tableName = NormalizeName(tableName), where });

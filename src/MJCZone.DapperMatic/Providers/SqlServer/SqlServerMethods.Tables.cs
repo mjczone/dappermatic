@@ -65,7 +65,7 @@ public partial class SqlServerMethods
 
             WHERE t.TABLE_TYPE = 'BASE TABLE'
                 AND t.TABLE_SCHEMA = @schemaName
-                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.TABLE_NAME LIKE @where")}
+                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.TABLE_NAME LIKE @where ESCAPE '!'")}
             ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME, c.ORDINAL_POSITION
             """;
         var columnResults = await QueryAsync<(
@@ -123,7 +123,7 @@ public partial class SqlServerMethods
                 AND (i.is_primary_key = 1 OR i.is_unique_constraint = 1)
                 -- the partition column is not part of the key
                 AND ic.key_ordinal > 0
-                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where")}
+                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where ESCAPE '!'")}
             ORDER BY sh.name, i.name, ic.key_ordinal
             """;
         var constraintResults = await QueryAsync<(
@@ -165,7 +165,7 @@ public partial class SqlServerMethods
                 INNER JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
             WHERE
                 sh.name = @schemaName
-                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where")}
+                {(string.IsNullOrWhiteSpace(where) ? null : " AND t.name LIKE @where ESCAPE '!'")}
             ORDER BY sh.name, t.name, fk.name, fkc.constraint_column_id
             """;
         var foreignKeyResults = await QueryAsync<(
@@ -196,7 +196,7 @@ public partial class SqlServerMethods
                             con.[definition] IS NOT NULL
                             and schema_name(t.schema_id) = @schemaName
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND t.[name] LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND t.[name] LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, column_name, constraint_name
 
@@ -224,7 +224,7 @@ public partial class SqlServerMethods
                         where
                             schema_name(t.schema_id) = @schemaName
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND t.[name] LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND t.[name] LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, column_name, constraint_name
 
@@ -682,10 +682,10 @@ public partial class SqlServerMethods
                 {(
                 string.IsNullOrWhiteSpace(whereSchemaLike)
                     ? null
-                    : " AND SCHEMA_NAME(t.schema_id) LIKE @whereSchemaLike"
+                    : " AND SCHEMA_NAME(t.schema_id) LIKE @whereSchemaLike ESCAPE '!'"
             )}
-                {(string.IsNullOrWhiteSpace(whereTableLike) ? null : " AND t.name LIKE @whereTableLike")}
-                {(string.IsNullOrWhiteSpace(whereIndexLike) ? null : " AND ind.name LIKE @whereIndexLike")}
+                {(string.IsNullOrWhiteSpace(whereTableLike) ? null : " AND t.name LIKE @whereTableLike ESCAPE '!'")}
+                {(string.IsNullOrWhiteSpace(whereIndexLike) ? null : " AND ind.name LIKE @whereIndexLike ESCAPE '!'")}
             ORDER BY schema_name, table_name, index_name, ic.key_ordinal, columnstore_order, ic.index_column_id
             """;
 

@@ -58,6 +58,11 @@ public sealed class DmProviderElementChange
     /// </summary>
     internal DmProviderElement? SharedElement { get; init; }
 
+    /// <summary>
+    /// Gets the SQL statements that give an element that was dropped, and that is created again, what its model does not have.
+    /// </summary>
+    internal IReadOnlyList<string> RestoreStatements { get; init; } = [];
+
     /// <inheritdoc/>
     public override string ToString() =>
         $"{ChangeType.ToString().ToLowerInvariant()} {Kind} '{Name}'" + (Description is null ? string.Empty : $" ({Description})");

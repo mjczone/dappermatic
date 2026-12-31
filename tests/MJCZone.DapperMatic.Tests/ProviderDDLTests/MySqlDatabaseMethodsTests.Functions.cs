@@ -106,4 +106,87 @@ public abstract partial class MySqlDatabaseMethodsTests
         await admin.ExecuteAsync("DROP USER 'tg_user'@'%'");
         await db.DropTableIfExistsAsync(null, "tg_all");
     }
+
+    [Fact]
+    protected virtual async Task A_function_keeps_its_permissions_Async()
+    {
+        using var admin = await OpenServerAdminConnectionAsync();
+        Assert.NotNull(admin);
+        using var db = await OpenConnectionAsync();
+        await admin.ExecuteAsync($"USE `{db.Database}`");
+        foreach (var name in new[] { "fn_grants", "fn_grants2" })
+        {
+            await admin.MySql().DropFunctionIfExistsAsync(null, name);
+        }
+
+        await admin.ExecuteAsync("DROP USER IF EXISTS 'fn_reader'@'%', 'fn_editor'@'%'");
+        await admin.ExecuteAsync("CREATE USER 'fn_reader'@'%' IDENTIFIED BY 'Fn_user_1!'; CREATE USER 'fn_editor'@'%' IDENTIFIED BY 'Fn_user_1!'");
+        await admin.MySql().CreateFunctionIfNotExistsAsync(new DmMySqlFunction(null, "fn_grants", "int", "RETURN 1", isDeterministic: true));
+        await admin.ExecuteAsync("GRANT EXECUTE ON FUNCTION fn_grants TO 'fn_reader'@'%' WITH GRANT OPTION");
+        async Task<string?> GetGrantsAsync(string function) =>
+            await admin.ExecuteScalarAsync<string>(
+                "SELECT GROUP_CONCAT(User, ' ', CONCAT(Proc_priv)) FROM mysql.procs_priv WHERE Routine_name = @function AND User LIKE 'fn@_%' ESCAPE '@'",
+                new { function }
+            );
+        var grants = await GetGrantsAsync("fn_grants");
+        Assert.Contains("fn_reader Execute", grants);
+
+        Assert.True(await admin.MySql().AlterFunctionIfExistsAsync(new DmMySqlFunction(null, "fn_grants", "int", "RETURN 2", isDeterministic: true)));
+        Assert.Equal(grants, await GetGrantsAsync("fn_grants"));
+        Assert.True(await admin.MySql().RenameFunctionIfExistsAsync(null, "fn_grants", "fn_grants2"));
+        Assert.Equal(grants, await GetGrantsAsync("fn_grants2"));
+        Assert.Null(await GetGrantsAsync("fn_grants"));
+
+        // A user who sees the permissions but cannot give them changes nothing
+        await admin.ExecuteAsync($"GRANT ALL ON `{db.Database}`.* TO 'fn_editor'@'%'; GRANT SELECT ON mysql.* TO 'fn_editor'@'%'");
+        var connectionString = new MySqlConnector.MySqlConnectionStringBuilder(db.ConnectionString)
+        {
+            UserID = "fn_editor",
+            Password = "Fn_user_1!",
+            Pooling = false, // A pooled connection keeps the permissions that it started with
+            AllowPublicKeyRetrieval = true,
+        };
+        await admin.ExecuteAsync("SET GLOBAL log_bin_trust_function_creators = 1");
+        using (var editor = new MySqlConnector.MySqlConnection(connectionString.ConnectionString))
+        {
+            await editor.OpenAsync();
+            await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(
+                () => editor.MySql().AlterFunctionIfExistsAsync(new DmMySqlFunction(null, "fn_grants2", "int", "RETURN 3", isDeterministic: true))
+            );
+            await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() => editor.MySql().RenameFunctionIfExistsAsync(null, "fn_grants2", "fn_grants"));
+        }
+
+        Assert.Equal(2, await admin.ExecuteScalarAsync<int>("SELECT fn_grants2()"));
+        Assert.Equal(["fn_grants2"], await admin.MySql().GetFunctionNamesAsync(null, "fn_grants*"));
+        Assert.Empty(await admin.MySql().GetFunctionNamesAsync(null, "dm_*"));
+        Assert.Equal(grants, await GetGrantsAsync("fn_grants2"));
+
+        // Nor when they are those of the account that the function runs as, which could not run it without them
+        await admin.ExecuteAsync("REVOKE EXECUTE, GRANT OPTION ON FUNCTION fn_grants2 FROM 'fn_reader'@'%'");
+        await admin.ExecuteAsync("DROP FUNCTION fn_grants2; CREATE DEFINER='fn_reader'@'%' FUNCTION fn_grants2() RETURNS int DETERMINISTIC RETURN 1");
+        await admin.ExecuteAsync("GRANT EXECUTE, ALTER ROUTINE ON FUNCTION fn_grants2 TO 'fn_reader'@'%'; GRANT ALL ON *.* TO 'fn_editor'@'%'");
+        using (var editor = new MySqlConnector.MySqlConnection(connectionString.ConnectionString))
+        {
+            await editor.OpenAsync();
+            await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(
+                () => editor.MySql().AlterFunctionIfExistsAsync(new DmMySqlFunction(null, "fn_grants2", "int", "RETURN 3", isDeterministic: true))
+            );
+        }
+
+        Assert.Equal(1, await admin.ExecuteScalarAsync<int>("SELECT fn_grants2()"));
+        Assert.True(await admin.MySql().AlterFunctionIfExistsAsync(new DmMySqlFunction(null, "fn_grants2", "int", "RETURN 3", isDeterministic: true)));
+        Assert.Equal(3, await admin.ExecuteScalarAsync<int>("SELECT fn_grants2()"));
+        await admin.MySql().DropFunctionIfExistsAsync(null, "fn_grants2");
+        await admin.ExecuteAsync("DROP USER 'fn_reader'@'%', 'fn_editor'@'%'");
+    }
+
+    [Fact]
+    protected virtual async Task A_comment_can_end_the_parameters_of_a_function_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await db.MySql().DropFunctionIfExistsAsync(null, "fn_comment");
+        Assert.True(await db.MySql().CreateFunctionIfNotExistsAsync(new DmMySqlFunction(null, "fn_comment", "int # result", "RETURN n + 1", "n int -- a number", isDeterministic: true)));
+        Assert.Equal(6, await db.ExecuteScalarAsync<int>("SELECT fn_comment(5)"));
+        await db.MySql().DropFunctionIfExistsAsync(null, "fn_comment");
+    }
 }

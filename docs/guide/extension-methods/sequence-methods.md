@@ -36,6 +36,8 @@ await db.CreateSequenceIfNotExistsAsync<InvoiceNumbers>();
 
 All methods accept a transaction (`tx`) and a `cancellationToken` as the last arguments. On MySQL and SQLite, `CreateSequenceIfNotExistsAsync` throws `NotSupportedException`. The other methods find no sequence there, and return `false`, `null` or an empty list.
 
+On PostgreSQL, `GetSequencesAsync` and `GetSequenceNamesAsync` leave out sequences that belong to a column, such as those of `serial` columns. The other methods find them by name.
+
 ## Properties
 
 A `DmSequence` and the `[DmSequence]` attribute have the same properties:

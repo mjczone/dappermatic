@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Text.RegularExpressions;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 
 namespace MJCZone.DapperMatic.Providers.MySql;
 
@@ -25,6 +26,13 @@ public partial class MySqlMethods
                 tx: tx,
                 cancellationToken: cancellationToken
             )
+            .ConfigureAwait(false);
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        var sessionMode = await ExecuteScalarAsync<string>(db, SqlGetSqlMode(), tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         var triggers = new List<DmProviderTrigger>();
         for (var i = 0; i < rows.Count; i++)
@@ -54,6 +62,7 @@ public partial class MySqlMethods
                     StoredStatement = statement,
                     StoredDefiner = ReadDefiner(statement),
                     StoredSqlMode = sqlMode,
+                    SessionSqlMode = sessionMode,
                     NextTriggerName = next,
                 }
             );
@@ -111,20 +120,12 @@ public partial class MySqlMethods
         CancellationToken cancellationToken = default
     )
     {
-        var stored = await GetTriggerAsync(db, schemaName, tableName, triggerName, tx, cancellationToken).ConfigureAwait(false);
         return await KeepTriggersAsync(
                 db,
                 schemaName,
                 tableName,
                 [triggerName],
-                () =>
-                    InSqlModeAsync(
-                        db,
-                        (stored as DmMySqlTrigger)?.StoredSqlMode,
-                        () => base.RenameTriggerIfExistsAsync(db, schemaName, tableName, triggerName, newTriggerName, tx, cancellationToken),
-                        tx,
-                        cancellationToken
-                    ),
+                () => base.RenameTriggerIfExistsAsync(db, schemaName, tableName, triggerName, newTriggerName, tx, cancellationToken),
                 tx,
                 cancellationToken
             )
@@ -173,6 +174,87 @@ public partial class MySqlMethods
         }
     }
 
+    /// <inheritdoc/>
+    /// <remarks>MySQL refuses to place a trigger before one that is for another event.</remarks>
+    protected override void NoteTriggerChange(
+        IReadOnlyList<DmProviderTrigger> stored,
+        DmProviderTrigger changed,
+        DmProviderTrigger declared
+    )
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        var (before, after) = ((DmMySqlTrigger)changed, (DmMySqlTrigger)declared);
+        if (before.Timing == after.Timing && before.Events == after.Events)
+        {
+            return;
+        }
+
+        // When it is renamed too, the others name it by its new name already
+        var names = new[] { before.Name, NormalizeName(after.Name) };
+        foreach (var trigger in stored.OfType<DmMySqlTrigger>().Where(t => names.Contains(t.NextTriggerName)))
+        {
+            trigger.NextTriggerName = before.NextTriggerName;
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override async Task<bool> IsTriggerBrokenAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        DmProviderTrigger stored,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        List<string> used = [.. ReadRowColumns(stored.Body!), .. ((DmMySqlTrigger)stored).UpdateOf];
+        if (used.Count == 0)
+        {
+            return false;
+        }
+
+        var columns = await GetColumnNamesAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false);
+        return used.Exists(c => !columns.Contains(c, StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Finds the columns that a body uses as <c>NEW.name</c> or <c>OLD.name</c>.
+    /// </summary>
+    private static List<string> ReadRowColumns(string body)
+    {
+        var tokens = SqlFunctionText.Tokenize(body, hasBackslashes: true);
+        var columns = new List<string>();
+        for (var i = 0; i + 2 < tokens.Count; i++)
+        {
+            if (tokens[i].Value.ToUpperInvariant() is "NEW" or "OLD" && tokens[i + 1].Value == ".")
+            {
+                var name = tokens[i + 2].Value;
+                columns.Add(
+                    name[0] == '`' ? name[1..^1].Replace("``", "`", StringComparison.Ordinal)
+                    : name[0] == '"' ? name[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal)
+                    : name
+                );
+            }
+        }
+
+        return columns;
+    }
+
+    /// <summary>
+    /// Determines whether SQL uses a user variable, such as <c>@total</c>. System variables start with <c>@@</c>.
+    /// </summary>
+    private static bool UsesUserVariables(string sql)
+    {
+        var tokens = SqlFunctionText.Tokenize(sql, hasBackslashes: true);
+        bool IsSign(int i) => i >= 0 && i < tokens.Count && tokens[i].Value == "@";
+
+        // An account has one too, after a name in quotes
+        return Enumerable
+            .Range(0, tokens.Count)
+            .Any(i => IsSign(i) && !IsSign(i - 1) && !IsSign(i + 1) && (i == 0 || !"`'\"".Contains(tokens[i - 1].Value[0], StringComparison.Ordinal)));
+    }
+
     /// <summary>
     /// Determines whether a body is a block already.
     /// </summary>
@@ -197,32 +279,57 @@ public partial class MySqlMethods
         CancellationToken cancellationToken
     )
     {
-        var before = await GetTriggersAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false);
-        var definers = before
-            .Where(t => changedTriggers.Contains(t.Name, StringComparer.OrdinalIgnoreCase))
-            .Select(t => ((DmMySqlTrigger)t).StoredDefiner);
-        await RequireDefinersAsync(db, tableName, definers, tx, cancellationToken).ConfigureAwait(false);
+        // The SQL mode belongs to the session, so the connection must not be closed and opened in between
+        var opened = db.State != ConnectionState.Open;
+        if (opened)
+        {
+            db.Open();
+        }
+
         try
         {
-            return await change().ConfigureAwait(false);
-        }
-        catch (DbException ex)
-        {
+            List<DmMySqlTrigger> before =
+            [
+                .. (await GetTriggersAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false)).Cast<DmMySqlTrigger>(),
+            ];
+            var changed = before.Where(t => changedTriggers.Contains(t.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+            RequireUserVariables(db, changed);
+            await RequireDefinersAsync(db, tableName, changed.Select(t => t.StoredDefiner), tx, cancellationToken).ConfigureAwait(false);
+            var database = db.Database;
             try
             {
-                await RestoreTriggersAsync(db, schemaName, tableName, [.. before.Cast<DmMySqlTrigger>()], tx, cancellationToken)
-                    .ConfigureAwait(false);
+                return await change().ConfigureAwait(false);
             }
-            catch (DbException restoreError)
+            catch (Exception ex)
             {
-                throw new InvalidOperationException(
-                    $"A trigger of table '{tableName}' could not be changed ({ex.Message}), and the triggers that the table had could "
-                        + $"not be created again: {restoreError.Message}",
-                    ex
-                );
+                await RestoreTriggersAsync(db, database, schemaName, tableName, before, ex, tx).ConfigureAwait(false);
+                throw;
             }
+        }
+        finally
+        {
+            if (opened)
+            {
+                db.Close();
+            }
+        }
+    }
 
-            throw;
+    /// <summary>
+    /// Makes sure that the driver sends the text of the triggers. It refuses user variables unless the connection allows them, and
+    /// a trigger that is dropped by then could not be created again.
+    /// </summary>
+    private static void RequireUserVariables(IDbConnection db, IEnumerable<DmMySqlTrigger> triggers)
+    {
+        if (
+            triggers.FirstOrDefault(t => UsesUserVariables(t.StoredStatement!)) is { } trigger
+            && !IsOn(db.ConnectionString, "AllowUserVariables", otherwise: false)
+        )
+        {
+            throw new InvalidOperationException(
+                $"Trigger '{trigger.Name}' uses a user variable, which both MySQL drivers refuse unless the connection string has "
+                    + "AllowUserVariables=True. Without it, the trigger could not be created again."
+            );
         }
     }
 
@@ -252,42 +359,91 @@ public partial class MySqlMethods
     /// <summary>
     /// Gives a table the triggers that it had, in the same order.
     /// </summary>
+    /// <exception cref="InvalidOperationException">A trigger could not be created again. The message has its text.</exception>
     private async Task RestoreTriggersAsync(
         IDbConnection db,
+        string database,
         string? schemaName,
         string tableName,
-        IReadOnlyList<DmMySqlTrigger> before,
-        IDbTransaction? tx,
-        CancellationToken cancellationToken
+        List<DmMySqlTrigger> before,
+        Exception cause,
+        IDbTransaction? tx
     )
     {
-        var after = await GetTriggersAsync(db, schemaName, tableName, null, tx, cancellationToken).ConfigureAwait(false);
-        bool IsUnchanged(DmMySqlTrigger trigger) =>
-            after.Exists(t => t.Name == trigger.Name && ((DmMySqlTrigger)t).StoredStatement == trigger.StoredStatement);
-        foreach (var trigger in after.Where(t => !before.Any(b => b.Name == t.Name && IsUnchanged(b))))
+        List<DmMySqlTrigger> missing = [.. before];
+        Exception? error = null;
+        try
         {
-            await ExecuteTogetherAsync(db, SqlDropTrigger(schemaName, tableName, trigger), tx, cancellationToken).ConfigureAwait(false);
+            if (db.State != ConnectionState.Open)
+            {
+                // MySqlConnector closes the connection when MariaDB gives an error whose number means a lost connection on MySQL
+                tx = null;
+                db.Close();
+                db.Open();
+                if (db.Database != database)
+                {
+                    db.ChangeDatabase(database);
+                }
+            }
+            else if (before.Count > 0)
+            {
+                // The change can have stopped before it put the mode back
+                await ExecuteAsync(db, SqlSetSqlMode(before[0].SessionSqlMode!), tx: tx, cancellationToken: CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+
+            var after = await GetTriggersAsync(db, schemaName, tableName, null, tx, CancellationToken.None).ConfigureAwait(false);
+            bool IsUnchanged(DmMySqlTrigger trigger) =>
+                after.Exists(t => t.Name == trigger.Name && ((DmMySqlTrigger)t).StoredStatement == trigger.StoredStatement);
+            missing.RemoveAll(IsUnchanged);
+            foreach (var trigger in after.Where(t => !before.Exists(b => b.Name == t.Name && IsUnchanged(b))))
+            {
+                await ExecuteTogetherAsync(db, SqlDropTrigger(schemaName, tableName, trigger), tx, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            error = ex;
         }
 
         // Each one names the trigger after it, which has to exist by then
-        foreach (var trigger in before.Where(t => !IsUnchanged(t)).Reverse())
+        foreach (var trigger in error is null ? Enumerable.Reverse(missing).ToList() : [])
         {
+            var next = trigger.NextTriggerName;
+            while (missing.Find(t => t != trigger && t.Name == next) is { } absent)
+            {
+                next = absent.NextTriggerName;
+            }
+
             var header = TriggerHeaderRegex().Match(trigger.StoredStatement!).Length;
-            var place = trigger.NextTriggerName is null ? string.Empty : $"PRECEDES {QuoteStoredName(trigger.NextTriggerName)} ";
-            await InSqlModeAsync(
-                    db,
-                    trigger.StoredSqlMode,
-                    () =>
-                        ExecuteAsync(
-                            db,
-                            trigger.StoredStatement!.Insert(header, place),
-                            tx: tx,
-                            cancellationToken: cancellationToken
-                        ),
-                    tx,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
+            var place = next is null ? string.Empty : $"PRECEDES {QuoteStoredName(next)} ";
+            try
+            {
+                await InSqlModeAsync(
+                        db,
+                        trigger.StoredSqlMode,
+                        () => ExecuteAsync(db, trigger.StoredStatement!.Insert(header, place), tx: tx, cancellationToken: CancellationToken.None),
+                        tx,
+                        CancellationToken.None
+                    )
+                    .ConfigureAwait(false);
+                missing.Remove(trigger);
+            }
+            catch (Exception ex) when (ex is DbException or InvalidOperationException)
+            {
+                error = ex;
+            }
+        }
+
+        if (error is not null)
+        {
+            throw new InvalidOperationException(
+                $"A trigger of table '{tableName}' could not be changed ({cause.Message}), and not every trigger that the table had could "
+                    + $"be created again: {error.Message} Check these triggers, and create those that are missing:\n"
+                    + string.Join(";\n", missing.Select(t => t.StoredStatement)),
+                cause
+            );
         }
     }
 

@@ -171,4 +171,33 @@ public abstract partial class DatabaseMethodsTests
         [DmColumn("total")]
         public int Total { get; set; }
     }
+
+    [Fact]
+    protected virtual async Task An_underscore_in_the_name_of_a_view_stands_only_for_itself_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        foreach (var name in new[] { "report_1", "reportx1", "us_ledger" })
+        {
+            await db.DropViewIfExistsAsync(null, name);
+        }
+
+        await db.DropTableIfExistsAsync(null, "us_ledger");
+        await db.CreateViewIfNotExistsAsync(null, "reportx1", "SELECT 1 AS n");
+        Assert.False(await db.DoesViewExistAsync(null, "report_1"));
+        Assert.Null(await db.GetViewAsync(null, "report_1"));
+        Assert.Empty(await db.GetViewNamesAsync(null, "report_1"));
+        Assert.False(await db.UpdateViewIfExistsAsync(null, "report_1", "SELECT 2 AS n"));
+        var options = new Migrations.DmMigrationOptions { TableStateTableName = "us_ledger" };
+        Assert.False((await new Migrations.DmMigrator(options).DropView("report_1").MigrateAsync(db)).ObjectDrops.Single().Dropped);
+
+        Assert.True(await db.CreateViewIfNotExistsAsync(null, "report_1", "SELECT 3 AS n"));
+        Assert.Equal("report_1", (await db.GetViewAsync(null, "report_1"))!.ViewName);
+        Assert.Equal(["report_1", "reportx1"], (await db.GetViewNamesAsync(null, "report*")).Order(StringComparer.Ordinal));
+        Assert.Equal(2, (await db.GetViewNamesAsync(null, "report?1")).Count);
+        Assert.Empty(await db.GetViewNamesAsync(null, "report?"));
+        Assert.True(await db.DropViewIfExistsAsync(null, "report_1"));
+        Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT n FROM reportx1"));
+        await db.DropViewIfExistsAsync(null, "reportx1");
+        await db.DropTableIfExistsAsync(null, "us_ledger");
+    }
 }

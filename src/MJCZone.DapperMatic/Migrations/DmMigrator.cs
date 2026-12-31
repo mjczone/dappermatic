@@ -904,19 +904,23 @@ public sealed partial class DmMigrator
                 continue;
             }
 
+            var methods = DatabaseMethodsProvider.GetMethods(db);
+            var elementPlan = await methods
+                .ApplyProviderElementsAsync(
+                    db,
+                    state.Model,
+                    applyChanges: true,
+                    applySharedChanges: true,
+                    Options.ApplyDrops,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            await methods
+                .RestoreProviderElementsAsync(db, reconciliation.ReleasedProviderElements, tx, cancellationToken)
+                .ConfigureAwait(false);
             reconciliation = reconciliation.With(
-                await DatabaseMethodsProvider
-                    .GetMethods(db)
-                    .ApplyProviderElementsAsync(
-                        db,
-                        state.Model,
-                        applyChanges: true,
-                        applySharedChanges: true,
-                        Options.ApplyDrops,
-                        tx,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false),
+                elementPlan,
                 releasedElsewhere.Where(r => ReferenceEquals(r.Table, state.Model)).Select(r => r.Change),
                 prepared.Where(p => ReferenceEquals(p.Table, state.Model)).Select(p => p.Change)
             );

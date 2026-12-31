@@ -499,10 +499,13 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// </summary>
     /// <param name="text">The text.</param>
     /// <param name="allowedSpecialChars">The allowed special characters.</param>
-    /// <returns>The LIKE string.</returns>
-    protected virtual string ToLikeString(string text, string allowedSpecialChars = "-_.*")
+    /// <returns>The LIKE string. Compare it with <c>ESCAPE '!'</c>, because an underscore would match any character.</returns>
+    protected virtual string ToLikeString(string text, string allowedSpecialChars = "-_.*?")
     {
-        return text.ToAlphaNumeric(allowedSpecialChars).Replace("*", "%", StringComparison.OrdinalIgnoreCase);
+        return text.ToAlphaNumeric(allowedSpecialChars)
+            .Replace("_", "!_", StringComparison.Ordinal)
+            .Replace("*", "%", StringComparison.Ordinal)
+            .Replace("?", "_", StringComparison.Ordinal);
     }
 
     /// <summary>

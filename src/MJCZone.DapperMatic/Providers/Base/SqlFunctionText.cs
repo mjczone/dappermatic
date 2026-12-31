@@ -18,7 +18,9 @@ internal static partial class SqlFunctionText
             .. (hasBackslashes ? BackslashTokenRegex() : TokenRegex())
                 .Matches(sql)
                 .Where(t =>
-                    !t.Value.StartsWith("--", StringComparison.Ordinal) && !t.Value.StartsWith("/*", StringComparison.Ordinal)
+                    !t.Value.StartsWith("--", StringComparison.Ordinal)
+                    && !t.Value.StartsWith("/*", StringComparison.Ordinal)
+                    && !(hasBackslashes && t.Value[0] == '#')
                 ),
         ];
 
@@ -78,7 +80,7 @@ internal static partial class SqlFunctionText
     private static partial Regex TokenRegex();
 
     [GeneratedRegex(
-        """--\s[^\n]*|/\*.*?\*/|'(?:[^'\\]|''|\\.)*'|`(?:[^`]|``)*`|"(?:[^"\\]|""|\\.)*"|\w+|\S""",
+        """(?:--(?=\s|\z)|\#)[^\n]*|/\*.*?\*/|'(?:[^'\\]|''|\\.)*'|`(?:[^`]|``)*`|"(?:[^"\\]|""|\\.)*"|\w+|\S""",
         RegexOptions.Singleline | RegexOptions.CultureInvariant
     )]
     private static partial Regex BackslashTokenRegex();

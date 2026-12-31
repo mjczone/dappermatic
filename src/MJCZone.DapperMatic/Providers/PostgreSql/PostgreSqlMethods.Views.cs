@@ -1,4 +1,5 @@
 using System.Data;
+using MJCZone.DapperMatic.Providers.Base;
 
 namespace MJCZone.DapperMatic.Providers.PostgreSql;
 
@@ -90,11 +91,12 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(definition);
-        if (!await DoesViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
+        if (await GetViewAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false) is not { } stored)
         {
             return false;
         }
 
+        RequireWritableName("View", stored.SchemaName, stored.ViewName);
         var (optionsSql, optionsParameters) = SqlGetViewOptions(schemaName, viewName);
         var options = await QueryAsync<(string name, string value)>(
                 db,
@@ -148,6 +150,19 @@ public partial class PostgreSqlMethods
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Refuses to change something whose stored name DapperMatic cannot write. A second one would be created beside it.
+    /// </summary>
+    private void RequireWritableName(string kind, string? storedSchemaName, string storedName)
+    {
+        foreach (var name in new[] { storedSchemaName, storedName }.OfType<string>().Where(n => n != NormalizeName(n)))
+        {
+            throw new ChangeRefusedException(
+                $"{kind} '{storedSchemaName}.{storedName}' cannot be changed, because DapperMatic would write '{name}' as '{NormalizeName(name)}'."
+            );
+        }
     }
 
     private async Task RequireSecurityInvokerAsync(IDbConnection db, IDbTransaction? tx, CancellationToken cancellationToken)

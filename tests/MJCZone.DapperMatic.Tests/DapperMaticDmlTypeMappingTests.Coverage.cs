@@ -530,4 +530,32 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         B = 2,
         C = 4,
     }
+
+    [Fact]
+    protected virtual async Task Every_kind_of_json_value_can_be_written_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await InitFreshSchemaAsync(db, null);
+        DapperMaticTypeMapping.Initialize(new DapperMaticMappingOptions { HandlerPrecedence = TypeHandlerPrecedence.OverrideExisting });
+
+        // The values have types of their own, and DynamicParameters sees only those
+        JsonValue[] values =
+        [
+            JsonValue.Create(5),
+            JsonValue.Create("it's"),
+            JsonValue.Create(true),
+            JsonValue.Create(1.5m),
+            JsonValue.Create(Guid.Empty),
+            JsonValue.Create(new DateOnly(2026, 12, 31))!,
+            JsonValue.Create((Half)1.5)!,
+            JsonValue.Create(new Uri("https://example.com/a"))!,
+            JsonNode.Parse("[7]")![0]!.AsValue(),
+            JsonNode.Parse("\"parsed\"")!.AsValue(),
+            JsonNode.Parse("false")!.AsValue(),
+        ];
+        foreach (var value in values)
+        {
+            Assert.Null(await CoverageRoundTripAsync<JsonValue>(db, "dml_cov_json", value));
+        }
+    }
 }

@@ -61,7 +61,7 @@ public partial class MySqlMethods
                         WHERE t.TABLE_TYPE = 'BASE TABLE'
                             AND t.TABLE_SCHEMA = DATABASE()
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND t.TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND t.TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                         ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME, c.ORDINAL_POSITION
 
@@ -123,7 +123,7 @@ public partial class MySqlMethods
                                 tc.table_schema = DATABASE()
                                 and tc.constraint_type in ('UNIQUE', 'PRIMARY KEY')
                                 {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND tc.table_name LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND tc.table_name LIKE @where ESCAPE '!'"
             )}
                             GROUP BY
                                 tc.table_name,
@@ -236,7 +236,7 @@ public partial class MySqlMethods
                             and tc.CONSTRAINT_SCHEMA = DATABASE()
                             and tc.CONSTRAINT_TYPE = 'FOREIGN KEY'
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND kcu.TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND kcu.TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, key_ordinal
 
@@ -310,7 +310,7 @@ public partial class MySqlMethods
                                 tc.TABLE_SCHEMA = DATABASE()
                                 and tc.CONSTRAINT_TYPE = 'CHECK'
                                 {(
-                    string.IsNullOrWhiteSpace(where) ? null : " AND tc.TABLE_NAME LIKE @where"
+                    string.IsNullOrWhiteSpace(where) ? null : " AND tc.TABLE_NAME LIKE @where ESCAPE '!'"
                 )}
                             order by schema_name, table_name, column_name, constraint_name
 
@@ -655,8 +655,8 @@ public partial class MySqlMethods
                                                 where TABLE_SCHEMA = DATABASE() and
                                                         TABLE_NAME = stats.TABLE_NAME and
                                                         CONSTRAINT_TYPE in ('PRIMARY KEY', 'FOREIGN KEY', 'CHECK'))
-                            {(string.IsNullOrWhiteSpace(whereTableLike) ? null : "and TABLE_NAME LIKE @whereTableLike")}
-                            {(string.IsNullOrWhiteSpace(whereIndexLike) ? null : "and INDEX_NAME LIKE @whereIndexLike")}
+                            {(string.IsNullOrWhiteSpace(whereTableLike) ? null : "and TABLE_NAME LIKE @whereTableLike ESCAPE '!'")}
+                            {(string.IsNullOrWhiteSpace(whereIndexLike) ? null : "and INDEX_NAME LIKE @whereIndexLike ESCAPE '!'")}
                         order by table_name, index_name, SEQ_IN_INDEX
 
             """;

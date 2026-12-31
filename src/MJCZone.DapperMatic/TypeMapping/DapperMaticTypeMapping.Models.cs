@@ -5,6 +5,8 @@ using System.Collections.ObjectModel;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dapper;
 using MJCZone.DapperMatic.DataAnnotations;
 using MJCZone.DapperMatic.Models;
@@ -282,6 +284,61 @@ public static partial class DapperMaticTypeMapping
         if (type.IsValueType && Nullable.GetUnderlyingType(type) is null)
         {
             TryAddTypeHandler(handler, typeof(Nullable<>).MakeGenericType(type));
+        }
+    }
+
+    /// <summary>
+    /// Registers the handler of <see cref="JsonValue"/> for the types that its values really have, which are internal.
+    /// <c>DynamicParameters</c> looks for those.
+    /// </summary>
+    private static void RegisterJsonValueTypes()
+    {
+        List<JsonNode?> values =
+        [
+            JsonValue.Create(true),
+            JsonValue.Create((byte)0),
+            JsonValue.Create((sbyte)0),
+            JsonValue.Create((short)0),
+            JsonValue.Create((ushort)0),
+            JsonValue.Create(0),
+            JsonValue.Create(0u),
+            JsonValue.Create(0L),
+            JsonValue.Create(0ul),
+            JsonValue.Create(0f),
+            JsonValue.Create(0d),
+            JsonValue.Create(0m),
+            JsonValue.Create('a'),
+            JsonValue.Create("a"),
+            JsonValue.Create(DateTime.UnixEpoch),
+            JsonValue.Create(DateTimeOffset.UnixEpoch),
+            JsonValue.Create(Guid.Empty),
+            JsonNode.Parse("true"),
+            JsonNode.Parse("1"),
+            JsonNode.Parse("\"a\""),
+            .. JsonNode.Parse("[true, 1, \"a\"]")!.AsArray(),
+            JsonValue.Create(JsonElement.Parse("1")),
+        ];
+        if (JsonSerializer.IsReflectionEnabledByDefault)
+        {
+            // These need reflection, which a trimmed application can turn off
+            values.AddRange(
+                [
+                    JsonValue.Create(DateOnly.MinValue),
+                    JsonValue.Create(TimeOnly.MinValue),
+                    JsonValue.Create(TimeSpan.Zero),
+                    JsonValue.Create(Half.Zero),
+                    JsonValue.Create(Int128.Zero),
+                    JsonValue.Create(UInt128.Zero),
+                    JsonValue.Create(new Uri("https://localhost")),
+                    JsonValue.Create(new Version(1, 0)),
+                ]
+            );
+        }
+
+        var handler = new JsonTypeHandler<JsonValue>();
+        foreach (var type in values.Select(v => v!.GetType()).Distinct())
+        {
+            TryAddTypeHandler(handler, type);
         }
     }
 

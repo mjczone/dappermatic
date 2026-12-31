@@ -19,7 +19,7 @@ public partial class PostgreSqlMethods
         var sql = $"""
             SELECT DISTINCT nspname
             FROM pg_catalog.pg_namespace
-            {(string.IsNullOrWhiteSpace(where) ? string.Empty : "WHERE lower(nspname) LIKE @where")}
+            {(string.IsNullOrWhiteSpace(where) ? string.Empty : "WHERE lower(nspname) LIKE @where ESCAPE '!'")}
             ORDER BY nspname
             """;
 
@@ -172,7 +172,7 @@ public partial class PostgreSqlMethods
                         AND lower(TABLE_SCHEMA) = @schemaName
                         AND TABLE_NAME NOT IN ('spatial_ref_sys', 'geometry_columns', 'geography_columns', 'raster_columns', 'raster_overviews')
                         {(
-                            string.IsNullOrWhiteSpace(where) ? null : " AND lower(TABLE_NAME) LIKE @where"
+                            string.IsNullOrWhiteSpace(where) ? null : " AND lower(TABLE_NAME) LIKE @where ESCAPE '!'"
                         )}
                         ORDER BY TABLE_NAME
             """;
@@ -695,7 +695,7 @@ public partial class PostgreSqlMethods
                 INNER JOIN pg_catalog.pg_class t ON t.oid = p.polrelid
                 INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
             WHERE lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
-                {(where is null ? string.Empty : "AND lower(p.polname) LIKE @where")}
+                {(where is null ? string.Empty : "AND lower(p.polname) LIKE @where ESCAPE '!'")}
             ORDER BY p.polname
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName), where });
@@ -786,7 +786,7 @@ public partial class PostgreSqlMethods
                 INNER JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
                 INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
             WHERE c.contype = 'x' AND lower(s.nspname) = lower(@schemaName) AND lower(t.relname) = lower(@tableName)
-                {(where is null ? string.Empty : "AND lower(c.conname) LIKE @where")}
+                {(where is null ? string.Empty : "AND lower(c.conname) LIKE @where ESCAPE '!'")}
             ORDER BY c.conname
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName), where });
@@ -1233,7 +1233,7 @@ public partial class PostgreSqlMethods
                 r.rolbypassrls AS bypasses_row_security,
                 r.rolsuper AS is_superuser
             FROM pg_catalog.pg_roles r
-            WHERE r.rolname NOT LIKE 'pg\_%' {(where is null ? string.Empty : "AND lower(r.rolname) LIKE @where")}
+            WHERE r.rolname NOT LIKE 'pg\_%' {(where is null ? string.Empty : "AND lower(r.rolname) LIKE @where ESCAPE '!'")}
             ORDER BY r.rolname
             """;
         return (sql, new { where });
@@ -1377,7 +1377,7 @@ public partial class PostgreSqlMethods
                 INNER JOIN pg_catalog.pg_language l ON l.oid = f.prolang AND l.lanname = 'sql'
             WHERE lower(s.nspname) = lower(@schemaName) AND f.pronargs = 0
                 AND f.prosrc ~ '{sessionValueBody}'
-                {(where is null ? string.Empty : "AND lower(f.proname) LIKE @where")}
+                {(where is null ? string.Empty : "AND lower(f.proname) LIKE @where ESCAPE '!'")}
             ORDER BY f.proname
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
@@ -1492,7 +1492,7 @@ public partial class PostgreSqlMethods
                 INNER JOIN pg_catalog.pg_namespace s ON s.oid = f.pronamespace
                 INNER JOIN pg_catalog.pg_language l ON l.oid = f.prolang
             WHERE lower(s.nspname) = lower(@schemaName) AND f.prokind = 'f' AND l.lanname NOT IN ('c', 'internal')
-                {(where is null ? string.Empty : "AND lower(f.proname) LIKE lower(@where)")}
+                {(where is null ? string.Empty : "AND lower(f.proname) LIKE lower(@where) ESCAPE '!'")}
                 AND f.prosrc NOT LIKE E'\n-- dapper\\_matic%'
                 AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_cast c WHERE c.castfunc = f.oid)
                 AND NOT EXISTS (
@@ -1537,8 +1537,8 @@ public partial class PostgreSqlMethods
             + (function.Parallel == DmPostgreSqlFunctionParallel.Unsafe ? string.Empty : $" PARALLEL {function.Parallel.ToString().ToUpperInvariant()}")
             + (function.SearchPath is null ? string.Empty : $" SET search_path = {SqlSearchPath(ReplaceSchemaPlaceholder(schemaName, function.SearchPath))}");
         return $"{verb} FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, function.FunctionName)}"
-            + $"({ReplaceSchemaPlaceholder(schemaName, function.Parameters ?? string.Empty)})"
-            + $" RETURNS {ReplaceSchemaPlaceholder(schemaName, function.Returns)}"
+            + $"({EndComment(ReplaceSchemaPlaceholder(schemaName, function.Parameters ?? string.Empty))})"
+            + $" RETURNS {EndComment(ReplaceSchemaPlaceholder(schemaName, function.Returns))}"
             + $" LANGUAGE {QuoteStoredName(function.Language.ToLowerInvariant())}{options}"
             + SqlFunctionBody(function, ReplaceSchemaPlaceholder(schemaName, function.Body!));
     }
@@ -1553,8 +1553,8 @@ public partial class PostgreSqlMethods
     {
         ArgumentNullException.ThrowIfNull(function);
         return $"CREATE FUNCTION {TemporarySchema}.{temporaryName}"
-            + $"({ReplaceSchemaPlaceholder(function.SchemaName, function.Parameters ?? string.Empty)})"
-            + $" RETURNS {ReplaceSchemaPlaceholder(function.SchemaName, function.Returns)} LANGUAGE plpgsql AS 'begin end'";
+            + $"({EndComment(ReplaceSchemaPlaceholder(function.SchemaName, function.Parameters ?? string.Empty))})"
+            + $" RETURNS {EndComment(ReplaceSchemaPlaceholder(function.SchemaName, function.Returns))} LANGUAGE plpgsql AS 'begin end'";
     }
 
     /// <summary>
@@ -1592,27 +1592,8 @@ public partial class PostgreSqlMethods
         $"DROP FUNCTION {QualifyWithArguments((DmPostgreSqlFunction)stored)}";
 
     /// <summary>
-    /// Creates SQL that reads who can run a function, except its owner. It gives nothing when the permissions are the default ones.
-    /// </summary>
-    /// <param name="stored">The function as it exists in the database.</param>
-    /// <returns>SQL query and parameters. The role is null for everyone, and empty when nobody else can run the function.</returns>
-    protected virtual (string sql, object parameters) SqlGetFunctionPermissions(DmPostgreSqlFunction stored)
-    {
-        ArgumentNullException.ThrowIfNull(stored);
-        const string sql = """
-            SELECT CASE WHEN a.grantee = f.proowner THEN '' ELSE r.rolname::text END AS role_name, bool_or(a.is_grantable) AS is_grantable
-            FROM pg_catalog.pg_proc f
-                CROSS JOIN LATERAL pg_catalog.aclexplode(f.proacl) a
-                LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
-            WHERE f.oid = @id::bigint::oid
-            GROUP BY 1
-            ORDER BY 1
-            """;
-        return (sql, new { id = stored.StoredId });
-    }
-
-    /// <summary>
-    /// Creates SQL that writes the statements that give a function its owner and comment again, once it exists again.
+    /// Creates SQL that writes the statements that give a function its owner, comment and permissions again, once it exists again.
+    /// The default privileges of the current user can have given a new function permissions that the old one did not have.
     /// </summary>
     /// <param name="stored">The function as it exists in the database.</param>
     /// <returns>SQL query and parameters. Each row is a statement.</returns>
@@ -1621,49 +1602,45 @@ public partial class PostgreSqlMethods
         ArgumentNullException.ThrowIfNull(stored);
         const string sql = """
             WITH f AS (
-                SELECT p.oid, pg_catalog.pg_get_userbyid(p.proowner) AS owner_name,
-                    format('%I.%I(%s)', s.nspname, p.proname, pg_catalog.oidvectortypes(p.proargtypes)) AS full_name
+                SELECT p.oid, p.proowner, p.proacl, pg_catalog.pg_get_userbyid(p.proowner) AS owner_name,
+                    format('%I.%I(%s)', s.nspname, p.proname, pg_catalog.oidvectortypes(p.proargtypes)) AS full_name,
+                    ARRAY(
+                        SELECT DISTINCT a.grantee
+                        FROM pg_catalog.pg_default_acl d CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a
+                        WHERE d.defaclobjtype = 'f' AND d.defaclnamespace IN (0, p.pronamespace)
+                            AND pg_catalog.pg_get_userbyid(d.defaclrole) = current_user
+                    ) AS default_grantees,
+                    EXISTS (
+                        SELECT 1 FROM pg_catalog.pg_default_acl d
+                        WHERE d.defaclobjtype = 'f' AND d.defaclnamespace IN (0, p.pronamespace)
+                            AND pg_catalog.pg_get_userbyid(d.defaclrole) = current_user
+                    ) AS has_defaults
                 FROM pg_catalog.pg_proc p
                     INNER JOIN pg_catalog.pg_namespace s ON s.oid = p.pronamespace
                 WHERE p.oid = @id::bigint::oid
             )
-            SELECT format('ALTER FUNCTION %s OWNER TO %I', f.full_name, f.owner_name) FROM f WHERE f.owner_name <> current_user
-            UNION ALL
-            SELECT format('COMMENT ON FUNCTION %s IS %L', f.full_name, pg_catalog.obj_description(f.oid, 'pg_proc'))
-            FROM f WHERE pg_catalog.obj_description(f.oid, 'pg_proc') IS NOT NULL
+            SELECT r.statement FROM (
+                SELECT 1 AS place, format('ALTER FUNCTION %s OWNER TO %I', f.full_name, f.owner_name) AS statement
+                FROM f WHERE f.owner_name <> current_user
+                UNION ALL
+                SELECT 2, format('COMMENT ON FUNCTION %s IS %L', f.full_name, pg_catalog.obj_description(f.oid, 'pg_proc'))
+                FROM f WHERE pg_catalog.obj_description(f.oid, 'pg_proc') IS NOT NULL
+                UNION ALL
+                SELECT 3, format('REVOKE ALL ON FUNCTION %s FROM %s', f.full_name,
+                    CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_catalog.pg_get_userbyid(g.grantee)) END)
+                FROM f CROSS JOIN LATERAL (SELECT DISTINCT unnest(f.default_grantees || f.proowner || 0::oid) AS grantee) g
+                WHERE f.proacl IS NOT NULL OR f.has_defaults
+                UNION ALL
+                SELECT 4, format('GRANT EXECUTE ON FUNCTION %s TO %s%s', f.full_name,
+                    CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_catalog.pg_get_userbyid(a.grantee)) END,
+                    CASE WHEN bool_or(a.is_grantable) THEN ' WITH GRANT OPTION' ELSE '' END)
+                FROM f CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(f.proacl, pg_catalog.acldefault('f', f.proowner))) a
+                WHERE f.proacl IS NOT NULL OR f.has_defaults
+                GROUP BY f.full_name, a.grantee
+            ) r
+            ORDER BY r.place, r.statement
             """;
         return (sql, new { id = stored.StoredId });
-    }
-
-    /// <summary>
-    /// Creates the SQL statements that give a function the permissions it had.
-    /// </summary>
-    /// <param name="stored">The function as it exists in the database.</param>
-    /// <param name="permissions">What <see cref="SqlGetFunctionPermissions"/> has read.</param>
-    /// <returns>SQL statements.</returns>
-    protected virtual IReadOnlyList<string> SqlSetFunctionPermissions(
-        DmPostgreSqlFunction stored,
-        IReadOnlyCollection<(string? Role, bool IsGrantable)> permissions
-    )
-    {
-        ArgumentNullException.ThrowIfNull(stored);
-        ArgumentNullException.ThrowIfNull(permissions);
-        if (permissions.Count == 0)
-        {
-            return [];
-        }
-
-        var name = QualifyWithArguments(stored);
-        return
-        [
-            $"REVOKE ALL ON FUNCTION {name} FROM PUBLIC",
-            .. permissions
-                .Where(p => p.Role != string.Empty)
-                .Select(p =>
-                    $"GRANT EXECUTE ON FUNCTION {name} TO {(p.Role is null ? "PUBLIC" : QuoteStoredName(p.Role))}"
-                    + (p.IsGrantable ? " WITH GRANT OPTION" : string.Empty)
-                ),
-        ];
     }
 
     /// <summary>
@@ -1836,12 +1813,12 @@ public partial class PostgreSqlMethods
                                 v.viewname as ViewName
                             from pg_views as v
                             where
-                                v.schemaname not like 'pg_%'
+                                v.schemaname not like 'pg\_%'
                                 and v.schemaname != 'information_schema'
                                 and v.viewname not in ('geography_columns', 'geometry_columns', 'raster_columns', 'raster_overviews')
                                 and lower(v.schemaname) = @schemaName
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND lower(v.viewname) LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND lower(v.viewname) LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 v.schemaname, v.viewname
@@ -1871,12 +1848,12 @@ public partial class PostgreSqlMethods
                                 v.definition as Definition
                             from pg_views as v
                             where
-                                v.schemaname not like 'pg_%'
+                                v.schemaname not like 'pg\_%'
                                 and v.schemaname != 'information_schema'
                                 and v.viewname not in ('geography_columns', 'geometry_columns', 'raster_columns', 'raster_overviews')
                                 and lower(v.schemaname) = @schemaName
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND lower(v.viewname) LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND lower(v.viewname) LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 v.schemaname, v.viewname
@@ -1919,7 +1896,7 @@ public partial class PostgreSqlMethods
                 INNER JOIN pg_catalog.pg_namespace s ON s.oid = v.relnamespace
                 LEFT JOIN pg_catalog.pg_am am ON am.oid = v.relam
             WHERE v.relkind = 'm' AND lower(s.nspname) = lower(@schemaName)
-                {(where is null ? string.Empty : "AND lower(v.relname) LIKE lower(@where)")}
+                {(where is null ? string.Empty : "AND lower(v.relname) LIKE lower(@where) ESCAPE '!'")}
             ORDER BY v.relname
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
@@ -2027,7 +2004,8 @@ public partial class PostgreSqlMethods
 
     /// <summary>
     /// Creates SQL that writes the statements that give a view everything that its query does not say again: its owner, options, column
-    /// defaults, permissions, comments, indexes, triggers and rules.
+    /// settings, permissions, comments, indexes, statistics, triggers and rules. The default privileges of the current user can have given
+    /// a new view permissions that the old one did not have, so those are taken away.
     /// </summary>
     /// <param name="schemaName">Schema name.</param>
     /// <param name="viewName">View name.</param>
@@ -2037,19 +2015,65 @@ public partial class PostgreSqlMethods
         const string sql = """
             WITH v AS (
                 SELECT c.oid, c.relkind, c.relowner, c.relacl, c.reloptions, format('%I.%I', s.nspname, c.relname) AS full_name,
-                    CASE c.relkind WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'VIEW' END AS kind
+                    CASE c.relkind WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'VIEW' END AS kind, c.relnamespace
                 FROM pg_catalog.pg_class c
                     INNER JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
                 WHERE s.nspname = @schemaName AND c.relname = @viewName AND c.relkind IN ('v', 'm')
+            ), defaults AS (
+                SELECT d.defaclacl
+                FROM v INNER JOIN pg_catalog.pg_default_acl d ON d.defaclobjtype = 'r' AND d.defaclnamespace IN (0, v.relnamespace)
+                WHERE pg_catalog.pg_get_userbyid(d.defaclrole) = current_user
+            ), changed_owner AS (
+                SELECT v.relowner FROM v
+                WHERE EXISTS (SELECT 1 FROM defaults) OR (v.relacl IS NOT NULL AND EXISTS (
+                    SELECT a.privilege_type FROM pg_catalog.aclexplode(pg_catalog.acldefault('r', v.relowner)) a
+                    EXCEPT
+                    SELECT a.privilege_type FROM pg_catalog.aclexplode(v.relacl) a WHERE a.grantee = v.relowner
+                ))
+            ), revokes AS (
+                SELECT a.grantee FROM defaults CROSS JOIN LATERAL pg_catalog.aclexplode(defaults.defaclacl) a
+                UNION
+                SELECT o.relowner FROM changed_owner o
             ), grants AS (
                 SELECT v.full_name, a.privilege_type, '' AS column_list, NULL::text AS column_name, a.grantee, a.is_grantable
-                FROM v CROSS JOIN LATERAL pg_catalog.aclexplode(v.relacl) a
-                WHERE a.grantee <> v.relowner
+                FROM v CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(v.relacl, pg_catalog.acldefault('r', v.relowner))) a
+                WHERE a.grantee <> v.relowner OR EXISTS (SELECT 1 FROM changed_owner)
                 UNION ALL
                 SELECT v.full_name, a.privilege_type, format(' (%I)', c.attname), c.attname::text, a.grantee, a.is_grantable
                 FROM v INNER JOIN pg_catalog.pg_attribute c ON c.attrelid = v.oid
                     CROSS JOIN LATERAL pg_catalog.aclexplode(c.attacl) a
-                WHERE a.grantee <> v.relowner
+                WHERE a.grantee <> v.relowner OR EXISTS (SELECT 1 FROM changed_owner)
+            ), indexes AS (
+                SELECT i.indexrelid, format('%I.%I', s.nspname, c.relname) AS full_index_name, (
+                    SELECT string_agg(DISTINCT a.attname::text, chr(10))
+                    FROM pg_catalog.pg_depend d
+                        INNER JOIN pg_catalog.pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+                    WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = i.indexrelid
+                        AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = v.oid
+                ) AS columns
+                FROM v INNER JOIN pg_catalog.pg_index i ON i.indrelid = v.oid
+                    INNER JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+                    INNER JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+            ), statistics_objects AS (
+                SELECT x.oid, format('%I.%I', s.nspname, x.stxname) AS full_statistics_name, pg_catalog.pg_get_userbyid(x.stxowner) AS owner_name,
+                    (to_jsonb(x) ->> 'stxstattarget')::int AS target, (
+                        SELECT string_agg(DISTINCT a.attname::text, chr(10))
+                        FROM pg_catalog.pg_depend d
+                            INNER JOIN pg_catalog.pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+                        WHERE d.classid = 'pg_catalog.pg_statistic_ext'::regclass AND d.objid = x.oid
+                            AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = v.oid
+                    ) AS columns
+                FROM v INNER JOIN pg_catalog.pg_statistic_ext x ON x.stxrelid = v.oid
+                    INNER JOIN pg_catalog.pg_namespace s ON s.oid = x.stxnamespace
+            ), column_settings AS (
+                SELECT c.attname::text AS column_name, format('ALTER MATERIALIZED VIEW %s ALTER COLUMN %I SET ', v.full_name, c.attname) AS prefix,
+                    c.attname || chr(9) || pg_catalog.format_type(c.atttypid, c.atttypmod) AS column_type,
+                    c.attstattarget, c.attstorage, t.typstorage, to_jsonb(c) ->> 'attcompression' AS compression,
+                    -- The server writes other options itself, such as pg_attver
+                    (SELECT string_agg(o, ', ') FROM unnest(c.attoptions) o WHERE o LIKE 'n\_distinct%') AS options
+                FROM v INNER JOIN pg_catalog.pg_attribute c ON c.attrelid = v.oid AND c.attnum > 0 AND NOT c.attisdropped
+                    INNER JOIN pg_catalog.pg_type t ON t.oid = c.atttypid
+                WHERE v.relkind = 'm'
             )
             SELECT r.statement, r.columns FROM (
                 SELECT 1 AS place, format('ALTER %s %s OWNER TO %I', v.kind, v.full_name, pg_catalog.pg_get_userbyid(v.relowner)) AS statement,
@@ -2064,30 +2088,61 @@ public partial class PostgreSqlMethods
                 FROM v INNER JOIN pg_catalog.pg_attrdef d ON d.adrelid = v.oid
                     INNER JOIN pg_catalog.pg_attribute c ON c.attrelid = d.adrelid AND c.attnum = d.adnum
                 UNION ALL
-                SELECT 3, format('GRANT %s%s ON %s TO %s%s', g.privilege_type, g.column_list, g.full_name,
+                SELECT 2, s.prefix || format('STATISTICS %s', s.attstattarget), s.column_name FROM column_settings s WHERE s.attstattarget >= 0
+                UNION ALL
+                SELECT 2, s.prefix || 'STORAGE ' || CASE s.attstorage WHEN 'p' THEN 'PLAIN' WHEN 'e' THEN 'EXTERNAL' WHEN 'm' THEN 'MAIN' ELSE 'EXTENDED' END,
+                    s.column_type
+                FROM column_settings s WHERE s.attstorage <> s.typstorage
+                UNION ALL
+                SELECT 2, s.prefix || CASE s.compression WHEN 'l' THEN 'COMPRESSION lz4' ELSE 'COMPRESSION pglz' END, s.column_type
+                FROM column_settings s WHERE s.compression IN ('l', 'p')
+                UNION ALL
+                SELECT 2, s.prefix || format('(%s)', s.options), s.column_name FROM column_settings s WHERE s.options IS NOT NULL
+                UNION ALL
+                SELECT 3, format('REVOKE ALL ON %s FROM %s', v.full_name,
+                    CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_catalog.pg_get_userbyid(g.grantee)) END), NULL
+                FROM v CROSS JOIN revokes g
+                UNION ALL
+                SELECT 4, format('GRANT %s%s ON %s TO %s%s', g.privilege_type, g.column_list, g.full_name,
                     CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_catalog.pg_get_userbyid(g.grantee)) END,
                     CASE WHEN g.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END), g.column_name
                 FROM grants g
                 UNION ALL
-                SELECT 4, CASE WHEN c.attname IS NULL THEN format('COMMENT ON %s %s IS %L', v.kind, v.full_name, d.description)
+                SELECT 5, CASE WHEN c.attname IS NULL THEN format('COMMENT ON %s %s IS %L', v.kind, v.full_name, d.description)
                     ELSE format('COMMENT ON COLUMN %s.%I IS %L', v.full_name, c.attname, d.description) END, c.attname
                 FROM v INNER JOIN pg_catalog.pg_description d ON d.objoid = v.oid AND d.classoid = 'pg_catalog.pg_class'::regclass
                     LEFT JOIN pg_catalog.pg_attribute c ON d.objsubid > 0 AND c.attrelid = v.oid AND c.attnum = d.objsubid
                 UNION ALL
-                SELECT 5, regexp_replace(pg_catalog.pg_get_indexdef(i.indexrelid), 'INDEX ', 'INDEX IF NOT EXISTS '), (
-                    SELECT string_agg(DISTINCT c.attname::text, chr(10))
-                    FROM pg_catalog.pg_depend d
-                        INNER JOIN pg_catalog.pg_attribute c ON c.attrelid = d.refobjid AND c.attnum = d.refobjsubid
-                    WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = i.indexrelid
-                        AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = v.oid
-                )
-                FROM v INNER JOIN pg_catalog.pg_index i ON i.indrelid = v.oid
+                SELECT 6, regexp_replace(pg_catalog.pg_get_indexdef(i.indexrelid), 'INDEX ', 'INDEX IF NOT EXISTS '), i.columns
+                FROM indexes i
                 UNION ALL
-                SELECT 6, pg_catalog.pg_get_triggerdef(t.oid), NULL
+                SELECT 7, format('COMMENT ON INDEX %s IS %L', i.full_index_name, pg_catalog.obj_description(i.indexrelid, 'pg_class')), i.columns
+                FROM indexes i WHERE pg_catalog.obj_description(i.indexrelid, 'pg_class') IS NOT NULL
+                UNION ALL
+                SELECT 6, pg_catalog.pg_get_statisticsobjdef(x.oid), x.columns FROM statistics_objects x
+                UNION ALL
+                SELECT 7, format('ALTER STATISTICS %s SET STATISTICS %s', x.full_statistics_name, x.target), x.columns
+                FROM statistics_objects x WHERE x.target >= 0
+                UNION ALL
+                SELECT 7, format('COMMENT ON STATISTICS %s IS %L', x.full_statistics_name, pg_catalog.obj_description(x.oid, 'pg_statistic_ext')), x.columns
+                FROM statistics_objects x WHERE pg_catalog.obj_description(x.oid, 'pg_statistic_ext') IS NOT NULL
+                UNION ALL
+                SELECT 8, format('ALTER STATISTICS %s OWNER TO %I', x.full_statistics_name, x.owner_name), x.columns
+                FROM statistics_objects x WHERE x.owner_name <> current_user
+                UNION ALL
+                SELECT 9, pg_catalog.pg_get_triggerdef(t.oid), NULL
                 FROM v INNER JOIN pg_catalog.pg_trigger t ON t.tgrelid = v.oid AND NOT t.tgisinternal
                 UNION ALL
-                SELECT 7, pg_catalog.pg_get_ruledef(w.oid), NULL
+                SELECT 10, format('COMMENT ON TRIGGER %I ON %s IS %L', t.tgname, v.full_name, pg_catalog.obj_description(t.oid, 'pg_trigger')), NULL
+                FROM v INNER JOIN pg_catalog.pg_trigger t ON t.tgrelid = v.oid AND NOT t.tgisinternal
+                WHERE pg_catalog.obj_description(t.oid, 'pg_trigger') IS NOT NULL
+                UNION ALL
+                SELECT 9, pg_catalog.pg_get_ruledef(w.oid), NULL
                 FROM v INNER JOIN pg_catalog.pg_rewrite w ON w.ev_class = v.oid AND w.rulename <> '_RETURN'
+                UNION ALL
+                SELECT 10, format('COMMENT ON RULE %I ON %s IS %L', w.rulename, v.full_name, pg_catalog.obj_description(w.oid, 'pg_rewrite')), NULL
+                FROM v INNER JOIN pg_catalog.pg_rewrite w ON w.ev_class = v.oid AND w.rulename <> '_RETURN'
+                WHERE pg_catalog.obj_description(w.oid, 'pg_rewrite') IS NOT NULL
             ) r
             ORDER BY r.place
             """;
@@ -2103,7 +2158,7 @@ public partial class PostgreSqlMethods
     protected virtual (string sql, object parameters) SqlGetViewColumns(string? schemaName, string viewName)
     {
         const string sql = """
-            SELECT c.attname::text
+            SELECT unnest(ARRAY[c.attname::text, c.attname || chr(9) || pg_catalog.format_type(c.atttypid, c.atttypmod)])
             FROM pg_catalog.pg_class v
                 INNER JOIN pg_catalog.pg_namespace s ON s.oid = v.relnamespace
                 INNER JOIN pg_catalog.pg_attribute c ON c.attrelid = v.oid
@@ -2138,9 +2193,26 @@ public partial class PostgreSqlMethods
     #region Sequence Strings
 
     /// <inheritdoc/>
-    protected override (string sql, object parameters) SqlGetSequences(string? schemaName, string? sequenceNameFilter = null)
+    protected override (string sql, object parameters) SqlGetSequences(string? schemaName, string? sequenceNameFilter = null) =>
+        SqlGetSequences(schemaName, sequenceNameFilter, includeOwned: false);
+
+    /// <summary>
+    /// Creates SQL that reads the sequences of a schema.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="sequenceNameFilter">Optional filter for sequence names.</param>
+    /// <param name="includeOwned">Whether to include those that belong to a column, such as that of a <c>serial</c> column.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetSequences(string? schemaName, string? sequenceNameFilter, bool includeOwned)
     {
         var where = string.IsNullOrWhiteSpace(sequenceNameFilter) ? null : ToLikeString(sequenceNameFilter);
+        const string notOwned = """
+            AND NOT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_depend d
+                    WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i')
+                        AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjsubid > 0
+                )
+            """;
 
         // One number in the cache is PostgreSQL's default, and means that there is no cache
         var sql = $"""
@@ -2158,12 +2230,8 @@ public partial class PostgreSqlMethods
                 INNER JOIN pg_catalog.pg_class c ON c.oid = q.seqrelid
                 INNER JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
             WHERE lower(s.nspname) = lower(@schemaName)
-                {(where is null ? string.Empty : "AND lower(c.relname) LIKE lower(@where)")}
-                AND NOT EXISTS (
-                    SELECT 1 FROM pg_catalog.pg_depend d
-                    WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i')
-                        AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjsubid > 0
-                )
+                {(where is null ? string.Empty : "AND lower(c.relname) LIKE lower(@where) ESCAPE '!'")}
+                {(includeOwned ? string.Empty : notOwned)}
             ORDER BY c.relname
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
@@ -2229,6 +2297,11 @@ public partial class PostgreSqlMethods
                 f.proname::text AS "FunctionName",
                 f.prosrc AS "FunctionSource",
                 f.prosecdef AS "IsSecurityDefiner",
+                (
+                    SELECT string_agg(split_part(c, '=', 1), ', ')
+                    FROM unnest(f.proconfig) c WHERE NOT (f.prosecdef AND c LIKE 'search\_path=%')
+                ) AS "FunctionSettings",
+                pg_catalog.obj_description(t.oid, 'pg_trigger') AS "Comment",
                 (SELECT count(*) FROM pg_catalog.pg_trigger o WHERE o.tgfoid = t.tgfoid AND o.tgparentid = 0)::int AS "FunctionUses"
             FROM pg_catalog.pg_trigger t
                 INNER JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
@@ -2237,7 +2310,7 @@ public partial class PostgreSqlMethods
                 INNER JOIN pg_catalog.pg_namespace fs ON fs.oid = f.pronamespace
             WHERE NOT t.tgisinternal AND t.tgparentid = 0
                 AND lower(s.nspname) = lower(@schemaName) AND lower(c.relname) = lower(@tableName)
-                {(where is null ? string.Empty : "AND lower(t.tgname) LIKE lower(@where)")}
+                {(where is null ? string.Empty : "AND lower(t.tgname) LIKE lower(@where) ESCAPE '!'")}
             ORDER BY t.tgname
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName), where });
@@ -2253,6 +2326,7 @@ public partial class PostgreSqlMethods
         var statements = new List<string>();
         if (own.Body is not null)
         {
+            statements.Add(SqlRequireFreeTriggerFunction(schemaName, GetTriggerFunctionName(tableName, own.Name)));
             statements.Add(SqlCreateTriggerFunction(schemaName, function, own));
         }
 
@@ -2311,7 +2385,54 @@ public partial class PostgreSqlMethods
     }
 
     /// <summary>
-    /// Creates SQL that creates the function with the body of a trigger.
+    /// Creates SQL that gives an error when the function of a trigger would take the place of one that is in use, or that DapperMatic
+    /// did not write. One that was left behind is dropped: dropping a table in another way leaves the functions of its triggers. It
+    /// is not replaced, because it would keep its owner, who could change what the trigger does.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRequireFreeTriggerFunction(string? schemaName, string functionName)
+    {
+        var (schema, name) = (NormalizeSchemaName(schemaName) ?? DefaultSchema, NormalizeName(functionName));
+        return $"""
+            DO $dm$
+            DECLARE
+                is_leftover boolean;
+            BEGIN
+                SELECT f.prorettype = 'pg_catalog.trigger'::pg_catalog.regtype
+                    AND f.prosrc LIKE E'\n-- dapper\\_matic%'
+                    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgfoid = f.oid)
+                INTO is_leftover
+                FROM pg_catalog.pg_proc f
+                    INNER JOIN pg_catalog.pg_namespace s ON s.oid = f.pronamespace
+                WHERE s.nspname = '{schema}' AND f.proname = '{name}' AND f.pronargs = 0
+                    AND f.oid::text <> ALL (pg_catalog.string_to_array(COALESCE(pg_catalog.current_setting('{KeptFunctionsSetting}', true), ''), ' '));
+                IF is_leftover THEN
+                    DROP FUNCTION "{schema}"."{name}"();
+                ELSIF NOT is_leftover THEN
+                    RAISE EXCEPTION 'function "{name}" already exists, and is not a leftover of an earlier trigger' USING ERRCODE = 'duplicate_function';
+                END IF;
+            END
+            $dm$
+            """;
+    }
+
+    /// <summary>
+    /// Creates SQL that notes, until the end of the transaction, that the function of a dropped trigger is kept for the next one.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function, exactly as it is stored.</param>
+    /// <param name="functionName">The name of the function, exactly as it is stored.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlKeepTriggerFunction(string schemaName, string functionName)
+    {
+        var function = $"{QuoteStoredName(schemaName)}.{QuoteStoredName(functionName)}()".Replace("'", "''", StringComparison.Ordinal);
+        return $"SELECT pg_catalog.set_config('{KeptFunctionsSetting}', pg_catalog.concat("
+            + $"pg_catalog.current_setting('{KeptFunctionsSetting}', true), ' ', '{function}'::pg_catalog.regprocedure::oid), true)";
+    }
+
+    /// <summary>
+    /// Creates SQL that creates the function with the body of a trigger, or replaces it. It then keeps its owner and permissions.
     /// </summary>
     /// <param name="schemaName">Schema name.</param>
     /// <param name="qualifiedFunctionName">The function, with its schema and in quotes.</param>
@@ -2335,7 +2456,7 @@ public partial class PostgreSqlMethods
         var security = trigger.IsSecurityDefiner
             ? $" SECURITY DEFINER SET search_path = {GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema)}, pg_temp"
             : string.Empty;
-        return $"CREATE FUNCTION {qualifiedFunctionName}() RETURNS trigger LANGUAGE plpgsql{security} AS {tag}{source}{tag}";
+        return $"CREATE OR REPLACE FUNCTION {qualifiedFunctionName}() RETURNS trigger LANGUAGE plpgsql{security} AS {tag}{source}{tag}";
     }
 
     /// <inheritdoc/>
@@ -2346,6 +2467,51 @@ public partial class PostgreSqlMethods
         return stored is DmPostgreSqlTrigger { StoredFunction: { IsOwn: true } function }
             ? [drop, SqlDropTriggerFunction(function.SchemaName, function.FunctionName)]
             : [drop];
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The function stays, so that it keeps its owner, permissions and comment.</remarks>
+    protected override IReadOnlyList<string> SqlReleaseTrigger(
+        string? schemaName,
+        string existingTableName,
+        DmProviderTrigger stored,
+        string tableName,
+        DmProviderTrigger declared
+    )
+    {
+        var drop = SqlDropTrigger(schemaName, existingTableName, stored);
+        if (
+            stored is not DmPostgreSqlTrigger { StoredFunction: { IsOwn: true } function }
+            || declared is not DmPostgreSqlTrigger { Body: not null }
+            || function.SchemaName != (NormalizeSchemaName(schemaName) ?? DefaultSchema)
+        )
+        {
+            return drop;
+        }
+
+        var functionName = GetTriggerFunctionName(tableName, declared.Name);
+        var keep = SqlKeepTriggerFunction(function.SchemaName, function.FunctionName);
+        return function.FunctionName == functionName
+            ? [drop[0], keep]
+            : [drop[0], keep, .. SqlRenameTriggerFunction(function.SchemaName, function.FunctionName, functionName)];
+    }
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlRestoreTrigger(
+        string? schemaName,
+        string tableName,
+        DmProviderTrigger stored,
+        DmProviderTrigger declared
+    )
+    {
+        ArgumentNullException.ThrowIfNull(declared);
+        return stored is DmPostgreSqlTrigger { StoredComment: { } comment }
+            ?
+            [
+                $"COMMENT ON TRIGGER {QuoteName(declared.Name)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+                    + $" IS E'{comment.Replace("\\", @"\\", StringComparison.Ordinal).Replace("'", "''", StringComparison.Ordinal)}'",
+            ]
+            : [];
     }
 
     /// <summary>
@@ -2363,9 +2529,12 @@ public partial class PostgreSqlMethods
     /// <param name="schemaName">The schema of the function, exactly as it is stored.</param>
     /// <param name="functionName">The name of the function, exactly as it is stored.</param>
     /// <param name="newFunctionName">The new name.</param>
-    /// <returns>SQL statement.</returns>
-    protected virtual string SqlRenameTriggerFunction(string schemaName, string functionName, string newFunctionName) =>
-        $"ALTER FUNCTION {QuoteStoredName(schemaName)}.{QuoteStoredName(functionName)}() RENAME TO {QuoteName(newFunctionName)}";
+    /// <returns>SQL statements.</returns>
+    protected virtual IReadOnlyList<string> SqlRenameTriggerFunction(string schemaName, string functionName, string newFunctionName) =>
+        [
+            SqlRequireFreeTriggerFunction(schemaName, newFunctionName),
+            $"ALTER FUNCTION {QuoteStoredName(schemaName)}.{QuoteStoredName(functionName)}() RENAME TO {QuoteName(newFunctionName)}",
+        ];
 
     /// <inheritdoc/>
     protected override IReadOnlyList<string> SqlRenameTrigger(
@@ -2381,7 +2550,7 @@ public partial class PostgreSqlMethods
             + $" RENAME TO {QuoteName(newTriggerName)}";
         var functionName = GetTriggerFunctionName(tableName, newTriggerName);
         return stored is DmPostgreSqlTrigger { StoredFunction: { IsOwn: true } function } && function.FunctionName != functionName
-            ? [rename, SqlRenameTriggerFunction(function.SchemaName, function.FunctionName, functionName)]
+            ? [rename, .. SqlRenameTriggerFunction(function.SchemaName, function.FunctionName, functionName)]
             : [rename];
     }
 
@@ -2446,7 +2615,7 @@ public partial class PostgreSqlMethods
                     LIMIT 1
                 ) n ON true
             WHERE t.typtype = 'e' AND {(isStoredName ? "s.nspname = @schemaName" : "lower(s.nspname) = lower(@schemaName)")}
-                {(where is null ? string.Empty : "AND lower(t.typname) LIKE @where")}
+                {(where is null ? string.Empty : "AND lower(t.typname) LIKE @where ESCAPE '!'")}
             ORDER BY s.nspname, t.typname, e.enumsortorder
             """;
         return (sql, new { schemaName = isStoredName ? schemaName : NormalizeSchemaName(schemaName), where });
@@ -2606,7 +2775,7 @@ public partial class PostgreSqlMethods
         var sql =
             SqlSelectDomains("s.nspname")
             + (isStoredName ? " AND s.nspname = @schemaName" : " AND lower(s.nspname) = lower(@schemaName)")
-            + (where is null ? string.Empty : " AND lower(t.typname) LIKE @where")
+            + (where is null ? string.Empty : " AND lower(t.typname) LIKE @where ESCAPE '!'")
             + " ORDER BY t.typname";
         return (sql, new { schemaName = isStoredName ? schemaName : NormalizeSchemaName(schemaName), where });
     }
@@ -2709,13 +2878,16 @@ public partial class PostgreSqlMethods
             : extensionNameFilter
                 .Trim()
                 .ToLowerInvariant()
-                .Replace("_", "\\_", StringComparison.Ordinal)
-                .Replace('*', '%');
+                .Replace("!", "!!", StringComparison.Ordinal)
+                .Replace("%", "!%", StringComparison.Ordinal)
+                .Replace("_", "!_", StringComparison.Ordinal)
+                .Replace('*', '%')
+                .Replace('?', '_');
         var sql = $"""
             SELECT e.extname::text AS extension_name, s.nspname::text AS schema_name, e.extversion AS version
             FROM pg_catalog.pg_extension e
                 INNER JOIN pg_catalog.pg_namespace s ON s.oid = e.extnamespace
-            {(where is null ? string.Empty : "WHERE lower(e.extname) LIKE @where")}
+            {(where is null ? string.Empty : "WHERE lower(e.extname) LIKE @where ESCAPE '!'")}
             ORDER BY e.extname
             """;
         return (sql, new { where });

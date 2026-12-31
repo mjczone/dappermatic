@@ -33,7 +33,7 @@ public abstract partial class DatabaseMethodsBase
                         SELECT SCHEMA_NAME
                         FROM INFORMATION_SCHEMA.SCHEMATA
                         {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : "WHERE SCHEMA_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : "WHERE SCHEMA_NAME LIKE @where ESCAPE '!'"
             )}
                         ORDER BY SCHEMA_NAME
             """;
@@ -97,7 +97,7 @@ public abstract partial class DatabaseMethodsBase
                                 TABLE_TYPE = 'BASE TABLE'
                                 AND TABLE_SCHEMA = @schemaName
                                 {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                             ORDER BY TABLE_NAME
             """;
@@ -1307,7 +1307,7 @@ public abstract partial class DatabaseMethodsBase
                 string.IsNullOrWhiteSpace(schemaName) ? string.Empty : " AND TABLE_SCHEMA = @schemaName"
             )}
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 TABLE_NAME
@@ -1344,7 +1344,7 @@ public abstract partial class DatabaseMethodsBase
                 string.IsNullOrWhiteSpace(schemaName) ? string.Empty : " AND TABLE_SCHEMA = @schemaName"
             )}
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 TABLE_NAME
@@ -1398,6 +1398,17 @@ public abstract partial class DatabaseMethodsBase
     #endregion // View Strings
 
     #region Sequence Strings
+
+    /// <summary>
+    /// Ends the last line of a part of a statement when it can have a comment, which would hide what comes after it.
+    /// </summary>
+    /// <param name="sql">The part of the statement.</param>
+    /// <returns>The same part, which more can follow.</returns>
+    protected static string EndComment(string sql)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        return sql.Contains("--", StringComparison.Ordinal) || sql.Contains('#', StringComparison.Ordinal) ? $"{sql}\n" : sql;
+    }
 
     /// <summary>
     /// Creates SQL that reads the sequences of a schema.

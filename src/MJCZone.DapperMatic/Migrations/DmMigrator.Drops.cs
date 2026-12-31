@@ -32,7 +32,8 @@ public sealed partial class DmMigrator
     /// <para>
     /// The table is dropped once. The ledger records it, so a table created under the same name later is left alone,
     /// even by a forced run. An
-    /// older version of the application that still has the table's model does not create it again.
+    /// older version of the application that still has the table's model does not create it again, unless this version was
+    /// the first to migrate the schema: its ledger then knows no model of the table.
     /// </para>
     /// <para>
     /// A table that something else still uses, such as another table's foreign key, is not dropped, and the next run

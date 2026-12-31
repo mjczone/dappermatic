@@ -24,7 +24,7 @@ public abstract partial class DatabaseMethodsBase
     )
     {
         return (await GetViewNamesAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false)).Count
-            == 1;
+            > 0;
     }
 
     /// <summary>
@@ -115,9 +115,9 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("View name is required.", nameof(viewName));
         }
 
-        return (
-            await GetViewsAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false)
-        ).SingleOrDefault();
+        // PostgreSQL can have two views whose names differ only in case
+        var views = await GetViewsAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
+        return views.Find(v => v.ViewName == NormalizeName(viewName)) ?? views.FirstOrDefault();
     }
 
     /// <summary>

@@ -283,7 +283,7 @@ public async Task MigrateSchemaAsync(IDbConnection connection, string oldSchema,
         }
 
         // Drop old tables
-        foreach (var table in tables.Reverse())
+        foreach (var table in tables.AsEnumerable().Reverse())
         {
             await connection.DropTableIfExistsAsync(oldSchema, table.TableName, tx: transaction);
         }
@@ -323,7 +323,7 @@ public async Task CleanupTestSchemasAsync(IDbConnection connection)
         {
             // Drop all tables in schema first
             var tables = await connection.GetTablesAsync(schema);
-            foreach (var table in tables.Reverse())
+            foreach (var table in tables.AsEnumerable().Reverse())
             {
                 await connection.DropTableIfExistsAsync(schema, table.TableName);
             }

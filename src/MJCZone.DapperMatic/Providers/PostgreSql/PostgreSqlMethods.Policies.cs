@@ -10,6 +10,9 @@ public partial class PostgreSqlMethods
     /// </summary>
     private const string TemporarySchema = "pg_temp";
 
+    // The functions of dropped triggers that the next trigger takes over, until the end of the transaction
+    private const string KeptFunctionsSetting = "dapper_matic.kept_functions";
+
     /// <inheritdoc/>
     public virtual async Task<bool> DoesPolicyExistAsync(
         IDbConnection db,

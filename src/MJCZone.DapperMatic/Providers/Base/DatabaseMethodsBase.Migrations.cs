@@ -64,6 +64,21 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     ) => Task.CompletedTask;
 
+    /// <inheritdoc/>
+    public virtual async Task RestoreProviderElementsAsync(
+        IDbConnection db,
+        IEnumerable<DmProviderElementChange> released,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(released);
+        foreach (var sql in released.SelectMany(r => r.RestoreStatements))
+        {
+            await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>
     /// Creates the scope of one migration run: its transaction, its lock and its connection settings.
     /// </summary>

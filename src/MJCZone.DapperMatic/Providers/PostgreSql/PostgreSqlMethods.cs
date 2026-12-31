@@ -209,7 +209,7 @@ public partial class PostgreSqlMethods : DatabaseMethodsBase<PostgreSqlProviderT
     /// <param name="text">The text to convert.</param>
     /// <param name="allowedSpecialChars">The allowed special characters.</param>
     /// <returns>The LIKE string.</returns>
-    protected override string ToLikeString(string text, string allowedSpecialChars = "-_.*")
+    protected override string ToLikeString(string text, string allowedSpecialChars = "-_.*?")
     {
         return base.ToLikeString(text, allowedSpecialChars).ToLowerInvariant();
     }

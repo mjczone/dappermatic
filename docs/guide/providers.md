@@ -283,6 +283,8 @@ public class ResilientDbConnection : IDbConnection
                 });
     }
 
+    public IDbConnection InnerConnection => _innerConnection;
+
     // Implement IDbConnection by delegating to _innerConnection
     // with retry policy applied to operations
 }
@@ -465,22 +467,14 @@ public async Task CustomProvider_CreateTable_ShouldWork()
 }
 ```
 
-4. **Handle Provider-Specific Features**: Custom providers may have unique capabilities or limitations.
+4. **Handle Provider-Specific Features**: `IDatabaseMethods` has members that tell what a database can do, such as `SupportsSchemas` and `SupportsComments`. Return the right values in your class.
 
 ```csharp
 public class CustomMethodsFactory : DatabaseMethodsFactoryBase
 {
-    protected override IDatabaseMethods CreateMethodsCore()
-    {
-        var methods = new CustomMethods();
+    public override bool SupportsConnection(IDbConnection db) => db is CustomDbConnection;
 
-        // Configure provider-specific settings
-        methods.SupportsTransactions = true;
-        methods.SupportsSchemas = false;
-        methods.MaxIdentifierLength = 128;
-
-        return methods;
-    }
+    protected override IDatabaseMethods CreateMethodsCore() => new CustomMethods();
 }
 ```
 

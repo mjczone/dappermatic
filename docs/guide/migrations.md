@@ -130,7 +130,7 @@ var migrator = new DmMigrator()
     .DropMaterializedView("app", "old_totals");
 ```
 
-As for tables, each one is dropped once. If something still uses it, the next run tries again. To drop another one with the same name later, use a [hook](#dropping-and-creating-a-view-around-a-run). `result.ObjectDrops` lists what happened. On PostgreSQL, name the types of the parameters if several functions have the name: `DropFunction("app", "total(integer)")`.
+As for tables, each one is dropped once. If something still uses it, the next run tries again. To drop another one with the same name later, use a [hook](#dropping-and-creating-a-view-around-a-run). Do not [reuse the name](#dropping-columns-constraints-indexes-and-tables) while an older version of your application can still run. `result.ObjectDrops` lists what happened. On PostgreSQL, name the types of the parameters if several functions have the name: `DropFunction("app", "total(integer)")`.
 
 ## How the migrator detects changes
 
@@ -329,6 +329,14 @@ var migrator = new DmMigrator()
 
 The migrator drops a table once and saves this in the ledger. If you create a table with the same name later, the migrator does not drop it, even with `force: true`. To drop that one too, call `DropTableIfExistsAsync` in a [hook](#dropping-and-creating-a-view-around-a-run).
 
+::: danger Do not reuse the name of something you dropped
+Give a new table, view or function a name that no earlier version declared as dropped. Otherwise, an older version of your application that is still running can **drop your new table, with its data**.
+
+This happens in a database or schema that the new version migrated first, such as one for a new tenant. The ledger there does not know about the old drop, so the older version does it.
+
+If you must reuse a name, first stop every instance that runs an older version, and do not go back to one.
+:::
+
 You can delete a declaration when every one of your databases has been migrated. Until then, keep it.
 
 ### Rules
@@ -367,6 +375,8 @@ The migrator drops a column on the first run of the new version. During a gradua
 2. When no server runs the old version, release a version that declares the column as dropped.
 
 If an instance of the previous version restarts after the drop, it does not add the column or table back. The migrator recognizes that its model is out of date, as it does [for renames](#when-the-rename-happens), and the outcome is `Superseded`. For the same reason, you cannot undo a drop by going back to the old model. Run the old model once with `force: true` to add the column again. The data is lost.
+
+There is one exception. If the new version was the first to migrate a database or schema, the dropped table was never there, and the ledger knows no model of it. A previous version that runs there afterwards creates the table, and it stays. Drop it yourself when no older version runs any more.
 
 ### Turning drops off
 

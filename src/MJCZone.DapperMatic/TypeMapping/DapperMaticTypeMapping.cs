@@ -140,7 +140,13 @@ public static partial class DapperMaticTypeMapping
         RegisterJsonHandler(typeof(JsonNode));
         RegisterJsonHandler(typeof(JsonObject));
         RegisterJsonHandler(typeof(JsonArray));
+        var keepsJsonValueHandler =
+            _options.HandlerPrecedence == TypeHandlerPrecedence.SkipIfExists && SqlMapper.HasTypeHandler(typeof(JsonValue));
         RegisterJsonHandler(typeof(JsonValue));
+        if (!keepsJsonValueHandler)
+        {
+            RegisterJsonValueTypes();
+        }
 
         // Collections and dictionaries of common element types - JSON on ALL providers. Those of the
         // application's own types are registered from its models.

@@ -114,6 +114,23 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentNullException.ThrowIfNull(view);
+
+        // The model can say that the view is created without rows, but this one had them
+        if (
+            view.WasPopulated
+            && await GetMaterializedViewAsync(db, view.SchemaName, view.ViewName, tx, cancellationToken).ConfigureAwait(false)
+                is { IsPopulated: false }
+        )
+        {
+            await ExecuteAsync(
+                    db,
+                    SqlRefreshMaterializedView(view.SchemaName, view.ViewName, isConcurrent: false),
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
         var (sql, parameters) = SqlGetViewColumns(view.SchemaName, view.ViewName);
         var columns = await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
         foreach (var statement in view.RestoreStatements.Where(s => s.Columns.All(columns.Contains)))
@@ -142,10 +159,12 @@ public partial class PostgreSqlMethods
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
+        var materialized = await GetMaterializedViewAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
         return new DmReleasedView
         {
             SchemaName = schemaName ?? DefaultSchema,
             ViewName = viewName,
+            WasPopulated = materialized is { IsPopulated: true },
             RestoreStatements = [.. statements.Select(s => (s.statement, (IReadOnlyList<string>)(s.columns?.Split('\n') ?? [])))],
         };
     }

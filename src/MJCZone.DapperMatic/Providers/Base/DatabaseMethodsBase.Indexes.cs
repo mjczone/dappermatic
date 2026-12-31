@@ -382,7 +382,7 @@ public abstract partial class DatabaseMethodsBase
 
         var indexes = await GetIndexesAsync(db, schemaName, tableName, indexName, tx, cancellationToken)
             .ConfigureAwait(false);
-        return indexes.SingleOrDefault();
+        return indexes.Find(i => i.IndexName == NormalizeName(indexName)) ?? indexes.FirstOrDefault();
     }
 
     /// <summary>

@@ -31,7 +31,7 @@ public partial class SqliteMethods
         );
         if (!string.IsNullOrWhiteSpace(where))
         {
-            sql.AppendLine(" AND name LIKE @where");
+            sql.AppendLine(" AND name LIKE @where ESCAPE '!'");
         }
 
         sql.AppendLine("ORDER BY name");
@@ -213,10 +213,10 @@ public partial class SqliteMethods
                                 AND ii.key = 1
                                 AND il.origin = 'c'
                                 {(
-                string.IsNullOrWhiteSpace(whereTableLike) ? null : " AND m.name LIKE @whereTableLike"
+                string.IsNullOrWhiteSpace(whereTableLike) ? null : " AND m.name LIKE @whereTableLike ESCAPE '!'"
             )}
                                 {(
-                string.IsNullOrWhiteSpace(whereIndexLike) ? null : " AND il.name LIKE @whereIndexLike"
+                string.IsNullOrWhiteSpace(whereIndexLike) ? null : " AND il.name LIKE @whereIndexLike ESCAPE '!'"
             )}
                             ORDER BY m.name, il.name, ii.seqno
             """;

@@ -544,7 +544,7 @@ public partial class SqlServerMethods
                             AND v.is_ms_shipped = 0
                             AND SCHEMA_NAME(v.schema_id) = @schemaName
                             {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND v.[name] LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND v.[name] LIKE @where ESCAPE '!'"
             )}
                         ORDER BY
                             SCHEMA_NAME(v.schema_id),
@@ -577,7 +577,7 @@ public partial class SqlServerMethods
                             AND v.is_ms_shipped = 0
                             AND SCHEMA_NAME(v.schema_id) = @schemaName
                             {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND v.[name] LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND v.[name] LIKE @where ESCAPE '!'"
             )}
                         ORDER BY
                             SCHEMA_NAME(v.schema_id),
@@ -658,7 +658,7 @@ public partial class SqlServerMethods
             FROM sys.sequences q
                 INNER JOIN sys.schemas s ON s.schema_id = q.schema_id
             WHERE s.name = @schemaName
-                {(where is null ? string.Empty : "AND q.name LIKE @where")}
+                {(where is null ? string.Empty : "AND q.name LIKE @where ESCAPE '!'")}
             ORDER BY q.name
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
@@ -712,7 +712,7 @@ public partial class SqlServerMethods
                 INNER JOIN sys.schemas s ON s.schema_id = o.schema_id
                 INNER JOIN sys.sql_modules m ON m.object_id = o.object_id
             WHERE o.type IN ('FN', 'IF', 'TF') AND o.is_ms_shipped = 0 AND s.name = @schemaName
-                {(where is null ? string.Empty : "AND o.name LIKE @where")}
+                {(where is null ? string.Empty : "AND o.name LIKE @where ESCAPE '!'")}
             ORDER BY o.name
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
@@ -754,8 +754,8 @@ public partial class SqlServerMethods
 
         var body = ReplaceSchemaPlaceholder(schemaName, function.Body!);
         return $"{verb} FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, function.FunctionName)}"
-            + $"({ReplaceSchemaPlaceholder(schemaName, function.Parameters ?? string.Empty)})"
-            + $" RETURNS {ReplaceSchemaPlaceholder(schemaName, function.Returns)}"
+            + $"({EndComment(ReplaceSchemaPlaceholder(schemaName, function.Parameters ?? string.Empty))})"
+            + $" RETURNS {EndComment(ReplaceSchemaPlaceholder(schemaName, function.Returns))}"
             + (options.Count == 0 ? string.Empty : $" WITH {string.Join(", ", options)}")
             + (function.ResultKind == "query" ? $" AS\nRETURN (\n{body}\n)" : $" AS\nBEGIN\n{body}\nEND");
     }
@@ -821,7 +821,7 @@ public partial class SqlServerMethods
                     ON f.object_id = OBJECT_ID(SUBSTRING(p.predicate_definition, 2, CHARINDEX('(', p.predicate_definition, 2) - 2))
                 LEFT JOIN sys.sql_modules m ON m.object_id = f.object_id
             WHERE p.target_object_id = OBJECT_ID(@table)
-                {(where is null ? string.Empty : "AND sp.name LIKE @where")}
+                {(where is null ? string.Empty : "AND sp.name LIKE @where ESCAPE '!'")}
             ORDER BY sp.name, p.security_predicate_id
             """;
         return (sql, new { table = GetSchemaQualifiedIdentifierName(schemaName, tableName), where });
@@ -1052,7 +1052,7 @@ public partial class SqlServerMethods
             FROM sys.database_principals r
                 LEFT JOIN sys.database_principals o ON o.principal_id = r.owning_principal_id
             WHERE r.type = 'R' AND r.is_fixed_role = 0 AND r.principal_id <> 0
-                {(where is null ? string.Empty : "AND r.name LIKE @where")}
+                {(where is null ? string.Empty : "AND r.name LIKE @where ESCAPE '!'")}
             ORDER BY r.name
             """;
         return (sql, new { where });
@@ -1147,7 +1147,7 @@ public partial class SqlServerMethods
                 CAST(1 - l.is_disabled AS bit) AS is_enabled,
                 l.is_policy_checked AS checks_password_policy
             FROM sys.sql_logins l
-            WHERE l.name NOT LIKE '##%' {(where is null ? string.Empty : "AND l.name LIKE @where")}
+            WHERE l.name NOT LIKE '##%' {(where is null ? string.Empty : "AND l.name LIKE @where ESCAPE '!'")}
             ORDER BY l.name
             """;
         return (sql, new { where });
@@ -1233,7 +1233,7 @@ public partial class SqlServerMethods
             FROM sys.database_principals u
                 LEFT JOIN sys.server_principals l ON l.sid = u.sid
             WHERE u.type IN ('S', 'U', 'G', 'E', 'X') AND u.principal_id > 4
-                {(where is null ? string.Empty : "AND u.name LIKE @where")}
+                {(where is null ? string.Empty : "AND u.name LIKE @where ESCAPE '!'")}
             ORDER BY u.name
             """;
         return (sql, new { where });
@@ -1377,7 +1377,7 @@ public partial class SqlServerMethods
                 INNER JOIN sys.objects o ON o.object_id = t.parent_id
                 LEFT JOIN sys.sql_modules m ON m.object_id = t.object_id
             WHERE t.parent_id = OBJECT_ID(@tableName) AND o.type = 'U'
-                {(where is null ? string.Empty : "AND t.name LIKE @where")}
+                {(where is null ? string.Empty : "AND t.name LIKE @where ESCAPE '!'")}
             ORDER BY t.name
             """;
         return (sql, new { tableName = GetSchemaQualifiedIdentifierName(schemaName, tableName), where });

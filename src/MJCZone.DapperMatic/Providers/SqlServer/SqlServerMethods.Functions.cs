@@ -83,14 +83,13 @@ public partial class SqlServerMethods
         }
 
         var bodyEnd = end < tokens.Count ? tokens[end].Index : sql.Length;
-        var options = sql[tokens[returnsEnd].Index..tokens[bodyStart].Index];
         var features = new List<string>();
         if (row.IsNativelyCompiled)
         {
             features.Add("its native compilation");
         }
 
-        if (options.Contains("INLINE", StringComparison.OrdinalIgnoreCase))
+        if (tokens[returnsEnd..bodyStart].Exists(t => t.Value.Equals("INLINE", StringComparison.OrdinalIgnoreCase)))
         {
             features.Add("INLINE");
         }

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Text.RegularExpressions;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Providers.Base;
@@ -206,6 +207,8 @@ public partial class MySqlMethods
             throw new InvalidOperationException($"A function named '{newFunctionName}' exists already.");
         }
 
+        var permissions = await GetFunctionPermissionsAsync(db, function.FunctionName, tx, cancellationToken).ConfigureAwait(false);
+        await GrantOnNewFunctionAsync(db, NormalizeName(newFunctionName), permissions, tx).ConfigureAwait(false);
         await ExecuteAsync(db, SqlDropFunction(schemaName, functionName), tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         return true;
@@ -243,9 +246,14 @@ public partial class MySqlMethods
         CancellationToken cancellationToken
     )
     {
+        ArgumentNullException.ThrowIfNull(stored);
         var own = ((DmMySqlFunction)function).OwnedBy((DmMySqlFunction)stored);
-        await TryFunctionAsync(db, own, tx, cancellationToken).ConfigureAwait(false);
+        var permissions = (await GetFunctionPermissionsAsync(db, stored.FunctionName, tx, cancellationToken).ConfigureAwait(false))
+            .Where(p => !p.StaysAfterDrop)
+            .ToList();
+        await TryFunctionAsync(db, own, permissions, tx, cancellationToken).ConfigureAwait(false);
         await base.ChangeFunctionAsync(db, stored, own, tx, cancellationToken).ConfigureAwait(false);
+        await GrantOnFunctionAsync(db, NormalizeName(own.FunctionName), permissions, tx).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -261,7 +269,12 @@ public partial class MySqlMethods
             (stored as DmMySqlFunction)?.StoredSqlMode,
             async () =>
             {
-                await base.RenameStoredFunctionAsync(db, stored, newFunctionName, tx, cancellationToken).ConfigureAwait(false);
+                // The new one is there before the old one goes
+                var statements = SqlRenameFunction(stored, newFunctionName);
+                var permissions = await GetFunctionPermissionsAsync(db, stored.FunctionName, tx, cancellationToken).ConfigureAwait(false);
+                await ExecuteAsync(db, statements[0], tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await GrantOnNewFunctionAsync(db, NormalizeName(newFunctionName), permissions, tx).ConfigureAwait(false);
+                await ExecuteTogetherAsync(db, [.. statements.Skip(1)], tx, cancellationToken).ConfigureAwait(false);
                 return true;
             },
             tx,
@@ -345,17 +358,96 @@ public partial class MySqlMethods
     private static partial Regex FunctionBlockRegex();
 
     /// <summary>
-    /// Creates a function under a name that nothing uses, and drops it.
+    /// Creates a function under a name that nothing uses, with its permissions, and drops it.
     /// </summary>
     private async Task TryFunctionAsync(
         IDbConnection db,
         DmProviderFunction function,
+        IReadOnlyList<MySqlFunctionPermission> permissions,
         IDbTransaction? tx,
         CancellationToken cancellationToken
     )
     {
         var trial = function.WithName(function.SchemaName, $"dm_{Guid.NewGuid():N}");
         await ExecuteAsync(db, SqlCreateFunction(trial), tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
-        await ExecuteAsync(db, SqlDropFunction(trial), tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await GrantOnNewFunctionAsync(db, trial.FunctionName, permissions, tx).ConfigureAwait(false);
+        await ExecuteAsync(db, SqlDropFunction(trial), tx: tx, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reads which accounts have permissions on a function. A user who cannot read them gets none: most applications cannot, and
+    /// must still be able to change their own functions.
+    /// </summary>
+    private async Task<IReadOnlyList<MySqlFunctionPermission>> GetFunctionPermissionsAsync(
+        IDbConnection db,
+        string functionName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var (sql, parameters) = SqlGetFunctionPermissions(functionName);
+        try
+        {
+            var permissions = await QueryAsync<MySqlFunctionPermission>(
+                    db,
+                    sql,
+                    parameters,
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false);
+            return [.. permissions.Where(p => p.StaysAfterDrop || !p.IsAutomatic)];
+        }
+        catch (DbException ex)
+            when (DmDatabaseErrors.Classify(ex) is DmDatabaseErrorKind.PermissionDenied or DmDatabaseErrorKind.ObjectNotFound)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Gives accounts their permissions on a function that was just created, or drops it when the user may not give them.
+    /// </summary>
+    private async Task GrantOnNewFunctionAsync(
+        IDbConnection db,
+        string functionName,
+        IReadOnlyList<MySqlFunctionPermission> permissions,
+        IDbTransaction? tx
+    )
+    {
+        try
+        {
+            await GrantOnFunctionAsync(db, functionName, permissions, tx).ConfigureAwait(false);
+        }
+        catch (DbException ex)
+        {
+            await ExecuteAsync(db, SqlDropFunction(null, functionName), tx: tx, cancellationToken: CancellationToken.None)
+                .ConfigureAwait(false);
+            throw new ChangeRefusedException(
+                $"The function was not changed, because others have permissions on it that this user cannot give again: {ex.Message}"
+            );
+        }
+    }
+
+    /// <summary>
+    /// Gives accounts their permissions on a function. This cannot be cancelled, because they would be lost.
+    /// </summary>
+    private async Task GrantOnFunctionAsync(
+        IDbConnection db,
+        string functionName,
+        IReadOnlyList<MySqlFunctionPermission> permissions,
+        IDbTransaction? tx
+    )
+    {
+        foreach (var permission in permissions)
+        {
+            await ExecuteAsync(
+                    db,
+                    SqlGrantFunction(functionName, permission.User, permission.Host, permission.Privileges),
+                    tx: tx,
+                    cancellationToken: CancellationToken.None
+                )
+                .ConfigureAwait(false);
+        }
     }
 }

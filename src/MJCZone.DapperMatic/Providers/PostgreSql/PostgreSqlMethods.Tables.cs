@@ -76,11 +76,11 @@ public partial class PostgreSqlMethods
                             left outer join pg_catalog.pg_attrdef as column_defs on columns.attrelid = column_defs.adrelid and columns.attnum = column_defs.adnum
                             left outer join pg_catalog.pg_constraint as primarykeys on columns.attnum=ANY(primarykeys.conkey) AND primarykeys.conrelid = tables.oid and primarykeys.contype = 'p'
                         where
-                            schemas.nspname not like 'pg_%' and schemas.nspname != 'information_schema' and columns.attnum > 0 and not columns.attisdropped
+                            schemas.nspname not like 'pg\_%' and schemas.nspname != 'information_schema' and columns.attnum > 0 and not columns.attisdropped
                             AND lower(schemas.nspname) = @schemaName
                             AND tables.relname NOT IN ('spatial_ref_sys', 'geometry_columns', 'geography_columns', 'raster_columns', 'raster_overviews')
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND lower(tables.relname) LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND lower(tables.relname) LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, column_ordinal;
 
@@ -159,12 +159,12 @@ public partial class PostgreSqlMethods
                             left outer join pg_class as referenced_tables on r.confrelid = referenced_tables.oid
                             left outer join pg_catalog.pg_namespace as referenced_schemas on referenced_tables.relnamespace = referenced_schemas.oid
                         where
-                            schemas.nspname not like 'pg_%'
+                            schemas.nspname not like 'pg\_%'
                             and schemas.nspname != 'information_schema'
                             and r.contype in ('c', 'f', 'p', 'u')
                             and lower(schemas.nspname) = @schemaName
                             {(
-                string.IsNullOrWhiteSpace(where) ? null : " AND lower(tables.relname) LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? null : " AND lower(tables.relname) LIKE @where ESCAPE '!'"
             )}
                         order by schema_name, table_name, constraint_type, constraint_name
 
@@ -208,7 +208,7 @@ public partial class PostgreSqlMethods
                             JOIN pg_catalog.pg_class AS tables ON columns.attrelid = tables.oid and tables.relkind IN ('r', 'p') and tables.relpersistence = 'p'
                             JOIN pg_catalog.pg_namespace AS schemas ON tables.relnamespace = schemas.oid
                         where
-                            schemas.nspname not like 'pg_%' and schemas.nspname != 'information_schema' and columns.attnum > 0 and not columns.attisdropped
+                            schemas.nspname not like 'pg\_%' and schemas.nspname != 'information_schema' and columns.attnum > 0 and not columns.attisdropped
                             AND lower(schemas.nspname) = ANY (@referencedSchemaNames)
                             AND lower(tables.relname) = ANY (@referencedTableNames)
                         order by schema_name, table_name, column_ordinal;
@@ -556,23 +556,23 @@ public partial class PostgreSqlMethods
 
         List<string> filters =
         [
-            "schemas.nspname NOT LIKE 'pg_%' AND schemas.nspname != 'information_schema'",
+            "schemas.nspname NOT LIKE 'pg\\_%' AND schemas.nspname != 'information_schema'",
             // PostgreSQL creates an index for primary key and unique constraints, which are read as constraints
             "NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype IN ('p', 'u', 'x'))",
         ];
         if (whereSchemaLike is not null)
         {
-            filters.Add("lower(schemas.nspname) LIKE @whereSchemaLike");
+            filters.Add("lower(schemas.nspname) LIKE @whereSchemaLike ESCAPE '!'");
         }
 
         if (whereTableLike is not null)
         {
-            filters.Add("lower(tables.relname) LIKE @whereTableLike");
+            filters.Add("lower(tables.relname) LIKE @whereTableLike ESCAPE '!'");
         }
 
         if (whereIndexLike is not null)
         {
-            filters.Add("lower(indexes.relname) LIKE @whereIndexLike");
+            filters.Add("lower(indexes.relname) LIKE @whereIndexLike ESCAPE '!'");
         }
 
         return await ReadIndexesAsync(

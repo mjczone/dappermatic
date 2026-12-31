@@ -301,12 +301,17 @@ public abstract partial class DatabaseMethodsBase
                     cancellationToken
                 )
                 .ConfigureAwait(false);
-            if (difference is not null && applyChanges && match.OtherFeatures is null)
+            if (
+                difference is not null
+                && match.OtherFeatures is null
+                && (applyChanges || await IsTriggerBrokenAsync(db, schema, existingTableName, match, tx, cancellationToken).ConfigureAwait(false))
+            )
             {
                 changes.Add(TriggerChange(declared.Name, DmProviderElementChangeType.Changed, difference));
                 statements.AddRange(
                     SqlChangeTrigger(schema, existingTableName, match, isRenamed ? declared : declared.WithName(match.Name))
                 );
+                NoteTriggerChange(all, match, declared);
                 continue;
             }
 
@@ -335,6 +340,38 @@ public abstract partial class DatabaseMethodsBase
     /// <param name="moved">The trigger.</param>
     /// <param name="newName">Its new name, or null when it is dropped.</param>
     protected virtual void NoteTriggerMove(IReadOnlyList<DmProviderTrigger> stored, DmProviderTrigger moved, string? newName) { }
+
+    /// <summary>
+    /// Notes that a plan changes a trigger, for databases where another trigger names it to keep its place.
+    /// </summary>
+    /// <param name="stored">All triggers of the table, as they were read.</param>
+    /// <param name="changed">The trigger, as it was read.</param>
+    /// <param name="declared">The trigger, as it will be.</param>
+    protected virtual void NoteTriggerChange(
+        IReadOnlyList<DmProviderTrigger> stored,
+        DmProviderTrigger changed,
+        DmProviderTrigger declared
+    ) { }
+
+    /// <summary>
+    /// Determines whether every write that runs a stored trigger fails, because the trigger uses a column that the table no longer
+    /// has. Such a trigger is always changed to what the model declares.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema of the table.</param>
+    /// <param name="tableName">The table, as it is named in the database.</param>
+    /// <param name="stored">The trigger, as it was read.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it is broken; otherwise, <c>false</c>.</returns>
+    protected virtual Task<bool> IsTriggerBrokenAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        DmProviderTrigger stored,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    ) => Task.FromResult(false);
 
     /// <summary>
     /// Compares a declared trigger with the stored one.
@@ -413,7 +450,44 @@ public abstract partial class DatabaseMethodsBase
         string tableName,
         DmProviderTrigger stored,
         DmProviderTrigger trigger
-    ) => [.. SqlDropTrigger(schemaName, tableName, stored), .. SqlCreateTrigger(schemaName, tableName, trigger)];
+    ) =>
+        [
+            .. SqlReleaseTrigger(schemaName, tableName, stored, tableName, trigger),
+            .. SqlCreateTrigger(schemaName, tableName, trigger),
+            .. SqlRestoreTrigger(schemaName, tableName, stored, trigger),
+        ];
+
+    /// <summary>
+    /// Creates the SQL statements that drop a trigger that is about to be created again.
+    /// </summary>
+    /// <param name="schemaName">The schema of the table.</param>
+    /// <param name="existingTableName">The name the table has in the database now.</param>
+    /// <param name="stored">The trigger, as it was read.</param>
+    /// <param name="tableName">The name the table has when the trigger is created again.</param>
+    /// <param name="declared">The trigger, as it will be created.</param>
+    /// <returns>The SQL statements, which run together.</returns>
+    protected virtual IReadOnlyList<string> SqlReleaseTrigger(
+        string? schemaName,
+        string existingTableName,
+        DmProviderTrigger stored,
+        string tableName,
+        DmProviderTrigger declared
+    ) => SqlDropTrigger(schemaName, existingTableName, stored);
+
+    /// <summary>
+    /// Creates the SQL statements that give a trigger that was created again what a model does not have, such as a comment.
+    /// </summary>
+    /// <param name="schemaName">The schema of the table.</param>
+    /// <param name="tableName">The name of the table.</param>
+    /// <param name="stored">The trigger, as it was read before it was dropped.</param>
+    /// <param name="declared">The trigger, as it was created.</param>
+    /// <returns>The SQL statements.</returns>
+    protected virtual IReadOnlyList<string> SqlRestoreTrigger(
+        string? schemaName,
+        string tableName,
+        DmProviderTrigger stored,
+        DmProviderTrigger declared
+    ) => [];
 
     /// <summary>
     /// Creates the SQL statements that rename a trigger.
@@ -469,6 +543,7 @@ public abstract partial class DatabaseMethodsBase
         var stored = await GetTriggersAsync(db, table.SchemaName, existingTableName, null, tx, cancellationToken)
             .ConfigureAwait(false);
         var known = GetKnownTriggers(table, stored, applyDrops);
+        var (declaredTriggers, _) = GetOwnTriggers(table);
         var released = new List<(DmTable Table, DmProviderElementChange Change)>();
         foreach (var trigger in known.Where(t => t.OtherFeatures is null))
         {
@@ -479,14 +554,25 @@ public abstract partial class DatabaseMethodsBase
                 continue;
             }
 
+            var declared = declaredTriggers.Find(d => d.PreviousNames.Prepend(d.Name).Any(n => IsTriggerNamed(trigger, n)));
             await ExecuteTogetherAsync(
                     db,
-                    SqlDropTrigger(table.SchemaName, existingTableName, trigger),
+                    declared is null
+                        ? SqlDropTrigger(table.SchemaName, existingTableName, trigger)
+                        : SqlReleaseTrigger(table.SchemaName, existingTableName, trigger, table.TableName, declared),
                     tx,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
-            released.Add((table, TriggerChange(trigger.Name, DmProviderElementChangeType.Dropped)));
+            released.Add(
+                (
+                    table,
+                    new DmProviderElementChange(ProviderType, "trigger", trigger.Name, DmProviderElementChangeType.Dropped)
+                    {
+                        RestoreStatements = declared is null ? [] : SqlRestoreTrigger(table.SchemaName, table.TableName, trigger, declared),
+                    }
+                )
+            );
         }
 
         return released;

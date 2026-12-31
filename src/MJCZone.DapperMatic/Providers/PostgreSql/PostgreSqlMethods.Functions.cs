@@ -311,6 +311,8 @@ public partial class PostgreSqlMethods
     )
     {
         ArgumentNullException.ThrowIfNull(function);
+        ArgumentNullException.ThrowIfNull(stored);
+        RequireWritableName("Function", stored.SchemaName, stored.FunctionName);
         var own = (DmPostgreSqlFunction)function.WithName(stored.SchemaName, stored.FunctionName);
         var refusal = await TryChangeAsync(
                 db,
@@ -324,17 +326,8 @@ public partial class PostgreSqlMethods
             return;
         }
 
-        var (sql, parameters) = SqlGetFunctionPermissions((DmPostgreSqlFunction)stored);
-        var permissions = await QueryAsync<(string? role_name, bool is_grantable)>(
-                db,
-                sql,
-                parameters,
-                tx: tx,
-                cancellationToken: cancellationToken
-            )
-            .ConfigureAwait(false);
-        var (othersSql, othersParameters) = SqlGetFunctionRestoreStatements((DmPostgreSqlFunction)stored);
-        var others = await QueryAsync<string>(db, othersSql, othersParameters, tx: tx, cancellationToken: cancellationToken)
+        var (sql, parameters) = SqlGetFunctionRestoreStatements((DmPostgreSqlFunction)stored);
+        var statements = await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         await InTransactionAsync(
                 db,
@@ -345,13 +338,7 @@ public partial class PostgreSqlMethods
                         .ConfigureAwait(false);
                     await ExecuteAsync(db, SqlCreateFunction(own), tx: transaction, cancellationToken: cancellationToken)
                         .ConfigureAwait(false);
-                    var created = await FindFunctionAsync(db, own, transaction, cancellationToken).ConfigureAwait(false);
-                    foreach (var statement in others)
-                    {
-                        await ExecuteAsync(db, statement, tx: transaction, cancellationToken: cancellationToken).ConfigureAwait(false);
-                    }
-
-                    foreach (var statement in SqlSetFunctionPermissions((DmPostgreSqlFunction)created!, permissions))
+                    foreach (var statement in statements)
                     {
                         await ExecuteAsync(db, statement, tx: transaction, cancellationToken: cancellationToken).ConfigureAwait(false);
                     }

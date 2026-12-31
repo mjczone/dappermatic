@@ -46,7 +46,7 @@ public class MySqlMethodsFactory : DatabaseMethodsFactoryBase
             1366 or 1292 or 1265 or 1411 => DmDatabaseErrorKind.InvalidValue,
             1213 => DmDatabaseErrorKind.Deadlock,
             1205 or 3024 => DmDatabaseErrorKind.Timeout,
-            1044 or 1045 or 1142 or 1143 or 1227 => DmDatabaseErrorKind.PermissionDenied,
+            1044 or 1045 or 1142 or 1143 or 1227 or 1370 => DmDatabaseErrorKind.PermissionDenied,
             1146 or 1054 or 1049 or 1305 => DmDatabaseErrorKind.ObjectNotFound,
             1040 or 1042 or 1043 or 2002 or 2003 or 2006 or 2013 => DmDatabaseErrorKind.ConnectionFailed,
             _ => DmDatabaseErrors.FromSqlState(error.SqlState),

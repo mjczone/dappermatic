@@ -72,6 +72,11 @@ public sealed class DmMySqlTrigger : DmProviderTrigger
     internal string? StoredSqlMode { get; init; }
 
     /// <summary>
+    /// Gets the SQL mode of the session that read a stored trigger.
+    /// </summary>
+    internal string? SessionSqlMode { get; init; }
+
+    /// <summary>
     /// Gets or sets the trigger that runs right after a stored one, or null when it is the last.
     /// </summary>
     internal string? NextTriggerName { get; set; }

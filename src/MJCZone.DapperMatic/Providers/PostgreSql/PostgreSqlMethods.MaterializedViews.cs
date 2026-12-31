@@ -152,6 +152,7 @@ public partial class PostgreSqlMethods
             return false;
         }
 
+        RequireWritableName("Materialized view", stored.SchemaName, stored.ViewName);
         if (await IsSameMaterializedViewAsync(db, stored, view, tx, cancellationToken).ConfigureAwait(false))
         {
             await InTransactionAsync(
@@ -310,8 +311,13 @@ public partial class PostgreSqlMethods
         CancellationToken cancellationToken
     )
     {
+        // An option without a value is on
         static HashSet<string> Options(DmPostgreSqlMaterializedView v) =>
-            [.. v.Options.Select(o => o.Replace(" ", string.Empty, StringComparison.Ordinal).ToLowerInvariant())];
+            [
+                .. v
+                    .Options.Select(o => o.Replace(" ", string.Empty, StringComparison.Ordinal).ToLowerInvariant())
+                    .Select(o => o.Contains('=', StringComparison.Ordinal) ? o : $"{o}=true"),
+            ];
 
         if ((view.IsPopulated && !stored.IsPopulated) || !Options(stored).SetEquals(Options(view)))
         {

@@ -438,6 +438,21 @@ public interface IDatabaseMigrationMethods
     );
 
     /// <summary>
+    /// Gives elements that stepped aside for a change of a column, and that exist again, what their model does not have.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="released">What <see cref="ReleaseColumnsAsync"/> and <see cref="ReleaseForRenamesAsync"/> dropped.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
+    Task RestoreProviderElementsAsync(
+        IDbConnection db,
+        IEnumerable<DmProviderElementChange> released,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Gives a view that <see cref="ReleaseViewsAsync"/> dropped, and that exists again, what its model does not have.
     /// </summary>
     /// <param name="db">The database connection.</param>

@@ -659,7 +659,7 @@ public async Task CleanupTestTablesAsync(IDbConnection connection, string schema
 
     Console.WriteLine($"Found {testTables.Count} test tables to clean up");
 
-    foreach (var tableName in testTables.Reverse()) // Reverse for foreign key dependencies
+    foreach (var tableName in testTables.AsEnumerable().Reverse()) // Reverse for foreign key dependencies
     {
         bool dropped = await connection.DropTableIfExistsAsync(schema, tableName);
         if (dropped)

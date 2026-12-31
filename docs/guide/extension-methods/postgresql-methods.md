@@ -293,5 +293,5 @@ await pg.RefreshMaterializedViewIfExistsAsync<CustomerTotal>(isConcurrent: true)
 ```
 
 - **A refresh blocks everyone who reads the view.** With `isConcurrent: true`, they can continue. The view then needs a unique index without a condition.
-- **PostgreSQL cannot change the query of a materialized view.** If the query or the options differ, DapperMatic drops the view and creates it again, with its owner, comments and permissions. This runs the query, which can take a while. PostgreSQL refuses it while another view uses this one.
+- **PostgreSQL cannot change the query of a materialized view.** If the query or the options differ, DapperMatic drops the view and creates it again, with its owner, comments, permissions, statistics and column settings. This runs the query, which can take a while. A view that had rows also has rows afterwards. If a role passed its permission on to another role, both keep it, but the owner is then the one who gave it. PostgreSQL refuses it while another view uses this one.
 - **If only the indexes differ, the view stays.** DapperMatic changes only the indexes.

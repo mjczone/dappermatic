@@ -262,4 +262,43 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         Assert.Contains("Add the types", Assert.Single(result.ObjectDrops).Blocked);
         await ResetObjectTablesAsync(db);
     }
+
+    [Fact]
+    protected virtual async Task A_materialized_view_that_steps_aside_keeps_its_rows_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await ResetObjectTablesAsync(db);
+        DmMigrator With(int length) =>
+            CreateObjectMigrator()
+                .AddTable(CreateObjectTable(length))
+                .AddMaterializedView(new DmPostgreSqlMaterializedView(null, "obp_stored", "SELECT id, name FROM obp_items", isPopulated: false));
+        await With(50).MigrateAsync(db);
+        await db.ExecuteAsync("INSERT INTO obp_items (id, name) VALUES (1, 'a'); REFRESH MATERIALIZED VIEW obp_stored");
+        var result = await With(100).MigrateAsync(db);
+        Assert.Equal(DmObjectMigrationOutcome.Recreated, result.Objects.Single().Outcome);
+        Assert.Equal("a", await db.ExecuteScalarAsync<string>("SELECT name FROM obp_stored"));
+        await ResetObjectTablesAsync(db);
+    }
+
+    [Fact]
+    protected virtual async Task Drops_are_tried_in_every_order_and_never_contradict_a_new_function_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await ResetObjectTablesAsync(db);
+        await db.ExecuteAsync("CREATE VIEW obp_v1 AS SELECT 1 AS a; CREATE VIEW obp_v2 AS SELECT a FROM obp_v1; CREATE VIEW obp_v3 AS SELECT a FROM obp_v2");
+        var result = await CreateObjectMigrator().DropView("obp_v1").DropView("obp_v2").DropView("obp_v3").MigrateAsync(db);
+        Assert.Equal([true, true, true], result.ObjectDrops.Select(d => d.Dropped));
+
+        // The function does not exist yet, and "int" and "integer" are one type
+        var ofInt = new DmPostgreSqlFunction(null, "obp_name", "text", "SELECT 'int'", "n int");
+        foreach (var schema in new[] { null, "public" })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => CreateObjectMigrator().AddFunction(ofInt).DropFunction(schema, "obp_name(integer)").MigrateAsync(db)
+            );
+            Assert.False(await db.PostgreSql().DoesFunctionExistAsync(null, "obp_name"));
+        }
+
+        await ResetObjectTablesAsync(db);
+    }
 }

@@ -168,6 +168,11 @@ public sealed class DmPostgreSqlTrigger : DmProviderTrigger
     /// </summary>
     internal PostgreSqlTriggerFunction? StoredFunction { get; init; }
 
+    /// <summary>
+    /// Gets the comment on a stored trigger, which the model does not have.
+    /// </summary>
+    internal string? StoredComment { get; init; }
+
     /// <inheritdoc/>
     internal override string? StoredSql => StoredFunction?.Source ?? Body;
 

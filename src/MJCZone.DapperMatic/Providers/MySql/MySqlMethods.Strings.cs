@@ -284,7 +284,7 @@ public partial class MySqlMethods
             WHERE
                 TABLE_TYPE = 'BASE TABLE'
                 AND TABLE_SCHEMA = DATABASE()
-                {(string.IsNullOrWhiteSpace(where) ? null : " AND TABLE_NAME LIKE @where")}
+                {(string.IsNullOrWhiteSpace(where) ? null : " AND TABLE_NAME LIKE @where ESCAPE '!'")}
             ORDER BY TABLE_NAME
             """;
 
@@ -821,7 +821,7 @@ public partial class MySqlMethods
                                 VIEW_DEFINITION IS NOT NULL
                                 AND TABLE_SCHEMA = DATABASE()
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : " AND TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 TABLE_SCHEMA, TABLE_NAME
@@ -851,7 +851,7 @@ public partial class MySqlMethods
                                 VIEW_DEFINITION IS NOT NULL
                                 AND TABLE_SCHEMA = DATABASE()
                                 {(
-                string.IsNullOrWhiteSpace(where) ? string.Empty : "AND TABLE_NAME LIKE @where"
+                string.IsNullOrWhiteSpace(where) ? string.Empty : "AND TABLE_NAME LIKE @where ESCAPE '!'"
             )}
                             ORDER BY
                                 TABLE_SCHEMA, TABLE_NAME
@@ -875,7 +875,7 @@ public partial class MySqlMethods
             SELECT TABLE_NAME
             FROM INFORMATION_SCHEMA.TABLES
             WHERE TABLE_TYPE = 'SEQUENCE' AND TABLE_SCHEMA = DATABASE()
-                {(where is null ? string.Empty : "AND TABLE_NAME LIKE @where")}
+                {(where is null ? string.Empty : "AND TABLE_NAME LIKE @where ESCAPE '!'")}
             ORDER BY TABLE_NAME
             """;
         return (sql, new { where });
@@ -952,7 +952,7 @@ public partial class MySqlMethods
             SELECT TABLE_NAME AS view_name, VIEW_DEFINITION AS view_definition, SECURITY_TYPE AS security_type, CHECK_OPTION AS check_option
             FROM INFORMATION_SCHEMA.VIEWS
             WHERE TABLE_SCHEMA = DATABASE() AND VIEW_DEFINITION IS NOT NULL
-                {(where is null ? string.Empty : "AND TABLE_NAME LIKE @where")}
+                {(where is null ? string.Empty : "AND TABLE_NAME LIKE @where ESCAPE '!'")}
             ORDER BY TABLE_NAME
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
@@ -1095,7 +1095,7 @@ public partial class MySqlMethods
             SELECT User AS role_name
             FROM mysql.user
             WHERE {isRole}
-                {(where is null ? string.Empty : "AND User LIKE @where")}
+                {(where is null ? string.Empty : "AND User LIKE @where ESCAPE '!'")}
             ORDER BY User
             """;
         return (sql, new { where });
@@ -1200,7 +1200,7 @@ public partial class MySqlMethods
     protected virtual (string sql, object parameters) SqlGetUsers(bool isMariaDb, string? userNameFilter = null)
     {
         var where = string.IsNullOrWhiteSpace(userNameFilter) ? null : ToLikeString(userNameFilter);
-        var filter = where is null ? string.Empty : "AND User LIKE @where";
+        var filter = where is null ? string.Empty : "AND User LIKE @where ESCAPE '!'";
         var sql = isMariaDb
             ? $"""
                 SELECT CONCAT(User, '@', Host) AS user_name, IF(JSON_VALUE(Priv, '$.account_locked') IN ('1', 'true'), 1, 0) AS is_locked
@@ -1287,7 +1287,7 @@ public partial class MySqlMethods
                 AND NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.PARAMETERS p
                     WHERE p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME
                         AND p.ROUTINE_TYPE = 'FUNCTION' AND p.ORDINAL_POSITION > 0)
-                {(where is null ? string.Empty : "AND r.ROUTINE_NAME LIKE @where")}
+                {(where is null ? string.Empty : "AND r.ROUTINE_NAME LIKE @where ESCAPE '!'")}
             ORDER BY r.ROUTINE_NAME
             """;
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
@@ -1356,6 +1356,41 @@ public partial class MySqlMethods
         $"DROP FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}";
 
     /// <summary>
+    /// Creates SQL that reads which accounts have permissions on a function. Dropping the function takes them away.
+    /// </summary>
+    /// <param name="functionName">The name of the function, exactly as it is stored.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetFunctionPermissions(string functionName)
+    {
+        const string sql = """
+            SELECT User, Host, CONCAT(Proc_priv) AS Privileges, CURRENT_USER() AS CurrentAccount,
+                @@automatic_sp_privileges = 0 AS StaysAfterDrop
+            FROM mysql.procs_priv
+            WHERE Db = DATABASE() AND Routine_name = @functionName AND Routine_type = 'FUNCTION'
+            """;
+        return (sql, new { functionName });
+    }
+
+    /// <summary>
+    /// Creates SQL that gives an account its permissions on a function.
+    /// </summary>
+    /// <param name="functionName">The name of the function, exactly as it is stored.</param>
+    /// <param name="user">The name of the account.</param>
+    /// <param name="host">The host of the account, which is empty for a role of MariaDB.</param>
+    /// <param name="privileges">The permissions, as <c>mysql.procs_priv</c> has them.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlGrantFunction(string functionName, string user, string host, string privileges)
+    {
+        ArgumentNullException.ThrowIfNull(privileges);
+        var all = privileges.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var given = all.Where(p => !p.Equals("Grant", StringComparison.OrdinalIgnoreCase)).ToList();
+        return $"GRANT {(given.Count == 0 ? "USAGE" : string.Join(", ", given).ToUpperInvariant())}"
+            + $" ON FUNCTION {QuoteStoredName(functionName)}"
+            + $" TO {QuoteStoredName(user)}{(string.IsNullOrEmpty(host) ? string.Empty : $"@{QuoteStoredName(host)}")}"
+            + (given.Count == all.Length ? string.Empty : " WITH GRANT OPTION");
+    }
+
+    /// <summary>
     /// Creates SQL that gets the names of the functions of the database.
     /// </summary>
     /// <param name="functionNameFilter">Optional filter for function names.</param>
@@ -1367,7 +1402,7 @@ public partial class MySqlMethods
             SELECT ROUTINE_NAME
             FROM INFORMATION_SCHEMA.ROUTINES
             WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'FUNCTION'
-                {(where is null ? string.Empty : "AND ROUTINE_NAME LIKE @where")}
+                {(where is null ? string.Empty : "AND ROUTINE_NAME LIKE @where ESCAPE '!'")}
             ORDER BY ROUTINE_NAME
             """;
         return (sql, new { where });
@@ -1396,8 +1431,8 @@ public partial class MySqlMethods
         var schemaName = own.SchemaName;
         var body = ReplaceSchemaPlaceholder(schemaName, own.Body!);
         return $"CREATE{SqlDefiner(own.StoredDefiner)} FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, own.FunctionName)}"
-            + $"({ReplaceSchemaPlaceholder(schemaName, own.Parameters ?? string.Empty)})"
-            + $" RETURNS {ReplaceSchemaPlaceholder(schemaName, own.Returns)}"
+            + $"({EndComment(ReplaceSchemaPlaceholder(schemaName, own.Parameters ?? string.Empty))})"
+            + $" RETURNS {EndComment(ReplaceSchemaPlaceholder(schemaName, own.Returns))}"
             + (own.IsDeterministic ? " DETERMINISTIC" : string.Empty)
             + access
             + (own.IsSecurityInvoker ? " SQL SECURITY INVOKER" : string.Empty)
@@ -1474,7 +1509,7 @@ public partial class MySqlMethods
             SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION
             FROM INFORMATION_SCHEMA.TRIGGERS
             WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = @tableName
-                {(where is null ? string.Empty : "AND TRIGGER_NAME LIKE @where")}
+                {(where is null ? string.Empty : "AND TRIGGER_NAME LIKE @where ESCAPE '!'")}
             ORDER BY ACTION_TIMING DESC, EVENT_MANIPULATION, ACTION_ORDER
             """;
         return (sql, new { tableName = NormalizeName(tableName), where });
@@ -1543,6 +1578,23 @@ public partial class MySqlMethods
             .. SqlDropTrigger(schemaName, tableName, stored),
             SqlCreateTrigger(schemaName, tableName, declared.OwnedBy(existing), keepsPlace ? existing.NextTriggerName : null),
         ];
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The trigger is created again with the text that it has, which can mean something else in another SQL mode.
+    /// </remarks>
+    protected override IReadOnlyList<string> SqlRenameTrigger(
+        string? schemaName,
+        string tableName,
+        DmProviderTrigger stored,
+        string newTriggerName
+    )
+    {
+        var rename = base.SqlRenameTrigger(schemaName, tableName, stored, newTriggerName);
+        return stored is DmMySqlTrigger { StoredSqlMode: { } mode, SessionSqlMode: { } sessionMode } && mode != sessionMode
+            ? [SqlSetSqlMode(mode), .. rename, SqlSetSqlMode(sessionMode)]
+            : rename;
     }
 
     #endregion // Trigger Strings

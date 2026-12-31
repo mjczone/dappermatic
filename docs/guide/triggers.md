@@ -119,7 +119,7 @@ Give the statements of the body. DapperMatic writes `BEGIN` and `END` around the
 - **The name of a trigger is unique in the database**, not only on its table.
 - **MySQL can refuse to create a trigger** with the error "You do not have the SUPER privilege and binary logging is enabled". Binary logging is on by default since MySQL 8.0. Ask the administrator to turn on `log_bin_trust_function_creators`.
 - **A changed trigger keeps its account.** MySQL runs a trigger with the permissions of the account that created it. If that is another account than yours, you need the privilege `SET_ANY_DEFINER` (`SET_USER_ID` before MySQL 8.2, `SET USER` on MariaDB, `SUPER` on MySQL 5.7). Without it, the change is refused and the old trigger stays.
-- **With MySqlConnector, add `Allow User Variables=true` to the connection string** if a body uses variables such as `@total`.
+- **Add `AllowUserVariables=true` to the connection string** if a body uses variables such as `@total`. MySqlConnector and MySql.Data both need it. Without it, DapperMatic throws an exception before it changes a table that has such a trigger.
 
 ## SQLite
 
@@ -156,8 +156,9 @@ public class Order
 
 - **If you only remove the attribute, the trigger stays.** It is then reported as [drift](./extension-methods/reconciliation-methods#drift), as is every other trigger that your model does not have.
 - **A trigger that the database refuses stops the run with an exception.** On MySQL and MariaDB, the changes before it stay, because these databases cannot undo a schema change.
-- **`ReconcileTableAsync` changes existing triggers only with `applySafeAlterations: true`.** It always creates missing ones.
+- **`ReconcileTableAsync` changes existing triggers only with `applySafeAlterations: true`.** It always creates missing ones. On MySQL and MariaDB, it also changes a trigger that would fail because the same call renames or drops a column.
 - **If you rename or drop a column, change the triggers of the model in the same release.**
+- **On PostgreSQL, a changed trigger keeps its comment**, and the owner, permissions and comment of the function that DapperMatic wrote for it. If someone gave that function other settings, such as `work_mem`, DapperMatic does not change the trigger, because the settings would be lost.
 - **Triggers of the model do not stop a change to a column.** If necessary, the migrator drops them, changes the column, and creates them again. For other triggers, see [what the migrator does](./migrations#dropping-or-renaming-a-column-that-a-trigger-uses).
 
 ## Without a model

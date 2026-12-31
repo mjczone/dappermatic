@@ -16,6 +16,11 @@ public sealed class DmReleasedView
     public required string ViewName { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether this was a materialized view with rows.
+    /// </summary>
+    internal bool WasPopulated { get; init; }
+
+    /// <summary>
     /// Gets the SQL statements that give the view back what its model does not have, such as permissions, each with the columns that
     /// the view must still have for it.
     /// </summary>

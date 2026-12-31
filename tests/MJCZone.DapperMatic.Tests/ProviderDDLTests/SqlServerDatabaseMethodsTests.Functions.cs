@@ -77,4 +77,26 @@ public abstract partial class SqlServerDatabaseMethodsTests<TDatabaseFixture>
         Assert.Equal("OWNER", new DmSqlServerFunction(null, "f", "int", "RETURN 1", executeAs: "owner").ExecuteAs);
         Assert.Null(new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Insert, "RETURN", executeAs: "caller").ExecuteAs);
     }
+
+    [Fact]
+    protected virtual async Task A_comment_in_the_head_of_a_function_is_only_a_comment_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await InitFreshSchemaAsync(db, "my_app");
+        var methods = db.SqlServer();
+        var function = new DmSqlServerFunction("my_app", "fn_comment", "int -- result", "RETURN @n + 1", "@n int -- a number");
+        Assert.True(await methods.CreateFunctionIfNotExistsAsync(function));
+        Assert.Equal(6, await db.ExecuteScalarAsync<int>("SELECT my_app.fn_comment(5)"));
+        Assert.True(await methods.AlterFunctionIfExistsAsync(function));
+
+        // The word INLINE is only an option when it is one
+        await db.ExecuteAsync("CREATE FUNCTION my_app.fn_word() RETURNS int WITH /* not INLINE */ SCHEMABINDING AS BEGIN RETURN 1 END");
+        Assert.Null((await methods.GetFunctionAsync("my_app", "fn_word"))!.OtherFeatures);
+        Assert.True(await methods.RenameFunctionIfExistsAsync("my_app", "fn_word", "fn_word2"));
+        if ((await db.GetDatabaseVersionAsync()).Major >= 15)
+        {
+            await db.ExecuteAsync("CREATE FUNCTION my_app.fn_inline() RETURNS int WITH INLINE = OFF AS BEGIN RETURN 1 END");
+            Assert.Equal("INLINE", (await methods.GetFunctionAsync("my_app", "fn_inline"))!.OtherFeatures);
+        }
+    }
 }

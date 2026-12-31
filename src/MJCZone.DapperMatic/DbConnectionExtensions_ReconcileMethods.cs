@@ -1074,21 +1074,16 @@ public static partial class DbConnectionExtensions
             ReleasedElsewhere = [.. released.Where(r => !ReferenceEquals(r.Table, table))],
         };
         // A table that could not be created or renamed has nothing to apply them to
-        return appliesElements && !blocked.Any(b => b.ElementType == DmSchemaElementType.Table)
-            ? result.With(
-                await methods
-                    .ApplyProviderElementsAsync(
-                        db,
-                        table,
-                        applySafeAlterations,
-                        applySafeAlterations,
-                        applyDrops,
-                        tx,
-                        cancellationToken
-                    )
-                    .ConfigureAwait(false)
-            )
-            : result;
+        if (!appliesElements || blocked.Any(b => b.ElementType == DmSchemaElementType.Table))
+        {
+            return result;
+        }
+
+        var elementPlan = await methods
+            .ApplyProviderElementsAsync(db, table, applySafeAlterations, applySafeAlterations, applyDrops, tx, cancellationToken)
+            .ConfigureAwait(false);
+        await methods.RestoreProviderElementsAsync(db, result.ReleasedProviderElements, tx, cancellationToken).ConfigureAwait(false);
+        return result.With(elementPlan);
     }
 
     /// <summary>

@@ -102,13 +102,26 @@ public partial class MySqlMethods
             return plan;
         }
 
+        List<string> changedTriggers =
+        [
+            .. table
+                .ProviderElements.OfType<DmMySqlTrigger>()
+                .Where(t => plan.Changes.Any(c => c.Name == t.Name))
+                .SelectMany(t => t.PreviousNames.Prepend(t.Name)),
+        ];
+        if (applyDrops && changedTriggers.Count > 0)
+        {
+            // When one of the others is refused, a dropped one has to come back too
+            changedTriggers.AddRange(table.ProviderElements.OfType<DmDroppedTrigger>().Select(t => t.Name));
+        }
+
         return await (
             table.ProviderElements.Exists(e => e is DmMySqlTrigger) && statements.Count > 0
                 ? KeepTriggersAsync(
                     db,
                     table.SchemaName,
                     table.TableName,
-                    [.. table.ProviderElements.OfType<DmMySqlTrigger>().Where(t => plan.Changes.Any(c => c.Name == t.Name)).SelectMany(t => t.PreviousNames.Prepend(t.Name))],
+                    changedTriggers,
                     ExecuteAllAsync,
                     tx,
                     cancellationToken

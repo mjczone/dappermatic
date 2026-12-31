@@ -112,4 +112,87 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
         Assert.True(await methods.DoesFunctionExistAsync(null, "fn_twice(text)"));
         await db.ExecuteAsync("DROP FUNCTION fn_twice2(int), fn_twice(text); REVOKE ALL ON SCHEMA public FROM fn_role; DROP ROLE fn_role");
     }
+
+    [Fact]
+    protected virtual async Task Default_privileges_do_not_give_back_what_was_revoked_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await InitFreshSchemaAsync(db, "my_app");
+        var methods = db.PostgreSql();
+        await db.ExecuteAsync(
+            """
+            DROP ROLE IF EXISTS dp_reader; CREATE ROLE dp_reader;
+            CREATE FUNCTION my_app.dp_open() RETURNS int LANGUAGE sql AS 'SELECT 1';
+            CREATE VIEW my_app.dp_view AS SELECT 1 AS a; CREATE VIEW my_app.dp_plain AS SELECT 1 AS a;
+            CREATE MATERIALIZED VIEW my_app.dp_stored AS SELECT 1 AS a;
+            GRANT SELECT ON my_app.dp_view TO pg_monitor; REVOKE INSERT ON my_app.dp_view FROM CURRENT_USER;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA my_app GRANT SELECT ON TABLES TO dp_reader;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA my_app GRANT EXECUTE ON FUNCTIONS TO dp_reader;
+            CREATE FUNCTION my_app.dp_closed() RETURNS int LANGUAGE sql AS 'SELECT 1';
+            REVOKE ALL ON FUNCTION my_app.dp_closed() FROM PUBLIC, dp_reader
+            """
+        );
+        async Task<List<string>> GetPrivilegesAsync() =>
+            (
+                await db.QueryAsync<string>(
+                    """
+                    SELECT concat_ws(' ', c.relname, a.grantee::regrole, a.privilege_type)
+                    FROM pg_class c CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) a WHERE c.relname LIKE 'dp\_%'
+                    UNION ALL
+                    SELECT concat_ws(' ', f.proname, a.grantee::regrole, a.privilege_type)
+                    FROM pg_proc f CROSS JOIN LATERAL aclexplode(COALESCE(f.proacl, acldefault('f', f.proowner))) a WHERE f.proname LIKE 'dp\_%'
+                    ORDER BY 1
+                    """
+                )
+            ).AsList();
+        var before = await GetPrivilegesAsync();
+
+        foreach (var name in new[] { "dp_open", "dp_closed" })
+        {
+            Assert.True(await methods.AlterFunctionIfExistsAsync(new DmPostgreSqlFunction("my_app", name, "text", "SELECT 'x'")));
+        }
+
+        // Another column first means that the view is dropped
+        Assert.True(await db.UpdateViewIfExistsAsync("my_app", "dp_view", "SELECT 2 AS b, 1 AS a"));
+        Assert.True(await db.UpdateViewIfExistsAsync("my_app", "dp_plain", "SELECT 2 AS b, 1 AS a"));
+        Assert.True(await methods.UpdateMaterializedViewIfExistsAsync("my_app", "dp_stored", "SELECT 2 AS b, 1 AS a"));
+        Assert.Equal(before, await GetPrivilegesAsync());
+        await db.ExecuteAsync("DROP SCHEMA my_app CASCADE; DROP OWNED BY dp_reader; DROP ROLE dp_reader");
+    }
+
+    [Fact]
+    protected virtual async Task Names_with_capitals_do_not_get_a_second_object_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await InitFreshSchemaAsync(db, "my_app");
+        await db.ExecuteAsync(
+            """
+            CREATE VIEW my_app."MyView" AS SELECT 1 AS a; CREATE MATERIALIZED VIEW my_app."MyStored" AS SELECT 1 AS a;
+            CREATE FUNCTION my_app."MyFunc"() RETURNS int LANGUAGE sql AS 'SELECT 1';
+            DROP SCHEMA IF EXISTS "MyCaps", mycaps CASCADE; CREATE SCHEMA "MyCaps"; CREATE SCHEMA mycaps; CREATE VIEW "MyCaps".v AS SELECT 1 AS a
+            """
+        );
+        async Task AssertRefusedAsync(Func<Task> change) =>
+            Assert.Contains("My", (await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(change)).Message);
+        await AssertRefusedAsync(() => db.UpdateViewIfExistsAsync("my_app", "MyView", "SELECT 2 AS a"));
+        await AssertRefusedAsync(() => db.UpdateViewIfExistsAsync("MyCaps", "v", "SELECT 2 AS a"));
+        await db.ExecuteAsync("""DROP SCHEMA "MyCaps", mycaps CASCADE""");
+        await AssertRefusedAsync(() => db.PostgreSql().UpdateMaterializedViewIfExistsAsync("my_app", "MyStored", "SELECT 2 AS a"));
+        await AssertRefusedAsync(() => db.PostgreSql().AlterFunctionIfExistsAsync(new DmPostgreSqlFunction("my_app", "MyFunc", "int", "SELECT 2")));
+        Assert.Equal(["MyView"], await db.GetViewNamesAsync("my_app"));
+        Assert.Equal(["MyFunc"], await db.PostgreSql().GetFunctionNamesAsync("my_app", "my*"));
+        await db.ExecuteAsync("DROP SCHEMA my_app CASCADE");
+    }
+
+    [Fact]
+    protected virtual async Task A_comment_can_end_the_parameters_of_a_function_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await InitFreshSchemaAsync(db, "my_app");
+        var function = new DmPostgreSqlFunction("my_app", "fn_comment", "int -- result", "SELECT n + 1", "n int -- a number");
+        Assert.True(await db.PostgreSql().CreateFunctionIfNotExistsAsync(function));
+        Assert.True(await db.PostgreSql().AlterFunctionIfExistsAsync(function));
+        Assert.Equal(6, await db.ExecuteScalarAsync<int>("SELECT my_app.fn_comment(5)"));
+        await db.ExecuteAsync("DROP SCHEMA my_app CASCADE");
+    }
 }

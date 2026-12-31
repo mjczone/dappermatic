@@ -165,7 +165,7 @@ await connection.CreateTableIfNotExistsAsync(
         new DmColumn("product_name", typeof(string), length: 200, isNullable: false),
         new DmColumn("price", typeof(decimal), precision: 18, scale: 2, isNullable: false),
         // Additional columns...
-    },
+    }
     /* Optional indexes, constraints, etc. */
     // , primaryKey:  new DmPrimaryKeyConstraint(...) { ...},
     // , checkConstraints:  [ new DmCheckConstraint(...) { ... }, ... ],
@@ -185,7 +185,7 @@ await connection.CreateColumnIfNotExistsAsync<Product>(
 );
 // Or using expressions
 await connection.CreateColumnIfNotExistsAsync<Product>(
-    p => p.LastUpdated, 
+    p => p.ShippingTime,
     // Optional additional configuration
     col => 
     {

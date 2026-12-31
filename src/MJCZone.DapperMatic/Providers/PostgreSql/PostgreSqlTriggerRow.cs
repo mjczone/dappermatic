@@ -81,6 +81,16 @@ internal sealed class PostgreSqlTriggerRow
     public bool IsSecurityDefiner { get; set; }
 
     /// <summary>
+    /// Gets or sets the names of the settings of the function that DapperMatic did not give it, or null.
+    /// </summary>
+    public string? FunctionSettings { get; set; }
+
+    /// <summary>
+    /// Gets or sets the comment on the trigger.
+    /// </summary>
+    public string? Comment { get; set; }
+
+    /// <summary>
     /// Gets or sets the number of triggers that use the function.
     /// </summary>
     public int FunctionUses { get; set; }

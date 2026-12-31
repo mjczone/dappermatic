@@ -172,7 +172,7 @@ public partial class PostgreSqlMethods
                 .Where(t => t.StoredFunction!.IsOwn && !changed.Contains(NormalizeName(t.Name)))
                 .Select(t => (Function: t.StoredFunction!, NewName: GetTriggerFunctionName(table.TableName, t.Name)))
                 .Where(f => f.Function.FunctionName != f.NewName)
-                .Select(f => SqlRenameTriggerFunction(f.Function.SchemaName, f.Function.FunctionName, f.NewName)),
+                .SelectMany(f => SqlRenameTriggerFunction(f.Function.SchemaName, f.Function.FunctionName, f.NewName)),
         ];
     }
 
@@ -282,10 +282,13 @@ public partial class PostgreSqlMethods
                 Source = row.FunctionSource,
                 IsOwn = body is not null && row.FunctionUses == 1,
             },
+            StoredComment = row.Comment,
             OtherFeatures = row.Enabled switch
             {
                 "A" => "its firing mode, ENABLE ALWAYS",
                 "R" => "its firing mode, ENABLE REPLICA",
+                _ when body is not null && row.FunctionUses == 1 && row.FunctionSettings is not null =>
+                    $"the settings of its function, {row.FunctionSettings}",
                 _ => null,
             },
         };
