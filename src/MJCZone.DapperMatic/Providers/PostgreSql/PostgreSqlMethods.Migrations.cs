@@ -31,15 +31,22 @@ public partial class PostgreSqlMethods
         }
 
         (schemaName, tableName, _) = NormalizeNames(schemaName, tableName);
-        await ExecuteAsync(
-                db,
-                SqlDropOnlyTable(schemaName, tableName),
-                tx: tx,
-                cancellationToken: cancellationToken
-            )
+        var functions = await GetOwnTriggerFunctionsAsync(db, schemaName, tableName, tx, cancellationToken)
+            .ConfigureAwait(false);
+        await ExecuteTogetherAsync(db, [SqlDropOnlyTable(schemaName, tableName), .. functions], tx, cancellationToken)
             .ConfigureAwait(false);
         return true;
     }
+
+    /// <inheritdoc/>
+    /// <remarks>PostgreSQL does not look into the function of a trigger when a column changes.</remarks>
+    public override Task<DmChangeRefusals> GetChangeRefusalsAsync(
+        IDbConnection db,
+        DmTable table,
+        DmChangeRelease? release = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => AddTriggerRefusalsAsync(DmChangeRefusals.None, db, table, release, tx, cancellationToken);
 
     /// <inheritdoc/>
     /// <remarks>

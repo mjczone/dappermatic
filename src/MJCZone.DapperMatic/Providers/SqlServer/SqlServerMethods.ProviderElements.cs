@@ -65,6 +65,8 @@ public partial class SqlServerMethods
                 );
             }
         }
+
+        await ReadTriggersAsync(db, schemaName, tables, tx, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -171,11 +173,24 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken
     )
     {
-        var released = new List<(DmTable Table, DmProviderElementChange Change)>();
         if (columnNames is { Count: 0 })
         {
-            return released;
+            return [];
         }
+
+        // SQL Server does not mind a trigger when its table gets another name
+        var released = new List<(DmTable Table, DmProviderElementChange Change)>(
+            await ReleaseTriggersAsync(
+                    db,
+                    release.Table,
+                    existingTableName,
+                    columnNames ?? [],
+                    release.AppliesDrops,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false)
+        );
 
         var dependents = (
             await GetDependentsAsync(db, release.Table.SchemaName, existingTableName, tx, cancellationToken).ConfigureAwait(false)
@@ -448,6 +463,20 @@ public partial class SqlServerMethods
             }
         }
 
+        await PlanTriggersAsync(
+                db,
+                table,
+                existingTableName,
+                applyChanges,
+                applyDrops,
+                changes,
+                statements,
+                drift,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
         var plan = new DmProviderElementPlan
         {
             Changes = changes,
@@ -518,6 +547,8 @@ public partial class SqlServerMethods
                         and not DmSqlServerDroppedPolicy
                         and not DmSqlServerGrant
                         and not DmSqlServerNonclusteredPrimaryKey
+                        and not DmSqlServerTrigger
+                        and not DmDroppedTrigger
             ) is
             { } unknown
         )

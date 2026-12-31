@@ -1,6 +1,6 @@
 # SQL Server Methods
 
-`db.SqlServer()` has the methods for features that only SQL Server has: security policies, permissions, roles, logins and users. On any other database it throws `NotSupportedException`.
+`db.SqlServer()` has the methods for features that only SQL Server has: security policies, permissions, roles, logins, users, triggers and functions. On any other database it throws `NotSupportedException`.
 
 ```csharp
 var ms = db.SqlServer();
@@ -132,3 +132,62 @@ Note the following:
 - **SQL Server does not write the password in its traces.** The password is in the SQL statement, so do not log the statements of your application.
 - **When you drop a login, its users stay.** Drop them too.
 - **Your connection needs permission.** For logins, this is `ALTER ANY LOGIN`. For users and roles, it is the role `db_owner`.
+
+## Triggers
+
+| Method | What it does |
+|--------|--------------|
+| `DoesTriggerExistAsync` | Checks whether a trigger exists. |
+| `GetTriggerAsync` | Gets one trigger, or `null`. |
+| `GetTriggersAsync` | Gets the triggers of a table. The name filter accepts `*`. |
+| `GetTriggerNamesAsync` | Gets their names. |
+| `CreateTriggerIfNotExistsAsync` | Creates a trigger. |
+| `AlterTriggerIfExistsAsync` | Changes a trigger to match the one you give. |
+| `RenameTriggerIfExistsAsync` | Renames a trigger. |
+| `DropTriggerIfExistsAsync` | Drops a trigger. |
+
+```csharp
+await ms.CreateTriggerIfNotExistsAsync<Order>(
+    "orders_log",
+    DmSqlServerTriggerTiming.After,
+    DmSqlServerTriggerEvents.Update,
+    "INSERT INTO order_log (order_id) SELECT id FROM inserted;"
+);
+```
+
+Name the table with its model, a `Type`, or a schema and a table name. To learn how triggers differ between databases, and to declare them on your models instead, see [Triggers](../triggers).
+
+## Functions
+
+| Method | What it does |
+|--------|--------------|
+| `DoesFunctionExistAsync` | Checks whether a function exists. |
+| `GetFunctionAsync` | Gets one function, or `null`. |
+| `GetFunctionsAsync` | Gets the functions of a schema. The name filter accepts `*`. |
+| `GetFunctionNamesAsync` | Gets their names. |
+| `CreateFunctionIfNotExistsAsync` | Creates a function. |
+| `AlterFunctionIfExistsAsync` | Changes a function to match the one you give. |
+| `RenameFunctionIfExistsAsync` | Renames a function. |
+| `DropFunctionIfExistsAsync` | Drops a function. |
+
+```csharp
+await ms.CreateFunctionIfNotExistsAsync(new DmSqlServerFunction(
+    "app",
+    "full_name",
+    returns: "nvarchar(200)",
+    body: "RETURN @first + N' ' + @last",
+    parameters: "@first nvarchar(100), @last nvarchar(100)"
+));
+```
+
+DapperMatic does not check the SQL of a function. Never put text from a user in it. `{schema}` in the SQL stands for the schema of the function. You can also declare functions [with attributes](../data-annotations#functions), and let the [migrator](../migrations#views-functions-and-sequences) manage them.
+
+The value of `returns` decides which kind of function you get:
+
+| `returns` | `body` |
+|-----------|--------|
+| A type, such as `int` | The statements, without `BEGIN` and `END` |
+| `TABLE` | One query |
+| `@result TABLE (id int)` | The statements that fill `@result` |
+
+If you change a function that returns a value into one that returns a table, or the other way round, SQL Server cannot alter it. DapperMatic drops it and creates it again, and its permissions are lost.

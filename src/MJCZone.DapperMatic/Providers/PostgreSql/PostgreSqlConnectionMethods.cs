@@ -1,13 +1,15 @@
 using System.Data;
 using System.Runtime.CompilerServices;
+using MJCZone.DapperMatic.DataAnnotations;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 
 namespace MJCZone.DapperMatic.Providers.PostgreSql;
 
 /// <summary>
 /// What only PostgreSQL can do, for one connection. Get it with <c>db.PostgreSql()</c>.
 /// </summary>
-public sealed class PostgreSqlConnectionMethods
+public sealed class PostgreSqlConnectionMethods : DatabaseConnectionMethods<DmPostgreSqlTrigger, DmPostgreSqlFunction>
 {
     private readonly IDbConnection _db;
     private readonly IPostgreSqlMethods _methods;
@@ -18,6 +20,7 @@ public sealed class PostgreSqlConnectionMethods
     /// <param name="db">The database connection.</param>
     /// <param name="methods">The PostgreSQL methods.</param>
     internal PostgreSqlConnectionMethods(IDbConnection db, IPostgreSqlMethods methods)
+        : base(db, methods)
     {
         _db = db;
         _methods = methods;
@@ -2187,4 +2190,542 @@ public sealed class PostgreSqlConnectionMethods
     )
         where TEnum : struct, Enum =>
         _methods.AlterEnumIfExistsAsync(_db, DmPostgreSqlEnum.FromType<TEnum>(), tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a trigger if it does not exist.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="timing">When the trigger runs.</param>
+    /// <param name="events">What the trigger runs for.</param>
+    /// <param name="body">The body, in PL/pgSQL. In a trigger that runs before the change, it returns <c>NEW</c>, or <c>NULL</c> to skip the row.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the trigger was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateTriggerIfNotExistsAsync<T>(
+        string triggerName,
+        DmPostgreSqlTriggerTiming timing,
+        DmPostgreSqlTriggerEvents events,
+        string body,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => CreateTriggerIfNotExistsAsync(typeof(T), triggerName, timing, events, body, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a trigger if it does not exist.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="timing">When the trigger runs.</param>
+    /// <param name="events">What the trigger runs for.</param>
+    /// <param name="body">The body, in PL/pgSQL. In a trigger that runs before the change, it returns <c>NEW</c>, or <c>NULL</c> to skip the row.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the trigger was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateTriggerIfNotExistsAsync(
+        Type type,
+        string triggerName,
+        DmPostgreSqlTriggerTiming timing,
+        DmPostgreSqlTriggerEvents events,
+        string body,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return CreateTriggerIfNotExistsAsync(schemaName, tableName, triggerName, timing, events, body, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates a trigger if it does not exist.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="timing">When the trigger runs.</param>
+    /// <param name="events">What the trigger runs for.</param>
+    /// <param name="body">The body, in PL/pgSQL. In a trigger that runs before the change, it returns <c>NEW</c>, or <c>NULL</c> to skip the row.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the trigger was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateTriggerIfNotExistsAsync(
+        string? schemaName,
+        string tableName,
+        string triggerName,
+        DmPostgreSqlTriggerTiming timing,
+        DmPostgreSqlTriggerEvents events,
+        string body,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        CreateTriggerIfNotExistsAsync(
+            schemaName,
+            tableName,
+            new DmPostgreSqlTrigger(triggerName, timing, events, body),
+            tx,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Creates a function if it does not exist.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function, or null for the default schema.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <param name="returns">The type of the result, such as <c>integer</c>, <c>SETOF app.users</c> or <c>TABLE(id integer)</c>.</param>
+    /// <param name="body">The body, without the quotes around it.</param>
+    /// <param name="parameters">The parameters as SQL, without the parentheses around them.</param>
+    /// <param name="language">The language of the body: <c>sql</c>, <c>plpgsql</c>, or another one that is installed.</param>
+    /// <param name="volatility">What the function promises about its result.</param>
+    /// <param name="isStrict">Whether the result is null as soon as one argument is null, without running the function.</param>
+    /// <param name="isSecurityDefiner">Whether the function runs with the permissions of its owner. Give it a <paramref name="searchPath"/> too.</param>
+    /// <param name="parallel">Whether PostgreSQL can use the function in a parallel query.</param>
+    /// <param name="searchPath">The schemas in which the function finds tables, separated by commas, such as <c>app, pg_temp</c>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the function was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateFunctionIfNotExistsAsync(
+        string? schemaName,
+        string functionName,
+        string returns,
+        string body,
+        string? parameters = null,
+        string language = "sql",
+        DmPostgreSqlFunctionVolatility volatility = DmPostgreSqlFunctionVolatility.Volatile,
+        bool isStrict = false,
+        bool isSecurityDefiner = false,
+        DmPostgreSqlFunctionParallel parallel = DmPostgreSqlFunctionParallel.Unsafe,
+        string? searchPath = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        CreateFunctionIfNotExistsAsync(
+            new DmPostgreSqlFunction(
+                schemaName,
+                functionName,
+                returns,
+                body,
+                parameters,
+                language,
+                volatility,
+                isStrict,
+                isSecurityDefiner,
+                parallel,
+                searchPath
+            ),
+            tx,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Checks whether a materialized view exists.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view, or null for the default schema.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesMaterializedViewExistAsync(
+        string? schemaName,
+        string viewName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.DoesMaterializedViewExistAsync(_db, schemaName, viewName, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a materialized view and its indexes, if the view does not exist.
+    /// </summary>
+    /// <param name="view">The view.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateMaterializedViewIfNotExistsAsync(
+        DmPostgreSqlMaterializedView view,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.CreateMaterializedViewIfNotExistsAsync(_db, view, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a materialized view and its indexes, if the view does not exist.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view, or null for the default schema.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="definition">The query. <c>{schema}</c> stands for the schema of the view.</param>
+    /// <param name="indexes">The indexes. A refresh with <c>CONCURRENTLY</c> needs a unique one.</param>
+    /// <param name="isPopulated">Whether the view gets its rows now. Without them, it cannot be queried before a refresh.</param>
+    /// <param name="options">The storage options, such as <c>fillfactor=70</c>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateMaterializedViewIfNotExistsAsync(
+        string? schemaName,
+        string viewName,
+        string definition,
+        IEnumerable<DmIndex>? indexes = null,
+        bool isPopulated = true,
+        IEnumerable<string>? options = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.CreateMaterializedViewIfNotExistsAsync(_db, schemaName, viewName, definition, indexes, isPopulated, options, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets a materialized view with its indexes.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view, or null for the default schema.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The view, or null when it does not exist.</returns>
+    public Task<DmPostgreSqlMaterializedView?> GetMaterializedViewAsync(
+        string? schemaName,
+        string viewName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.GetMaterializedViewAsync(_db, schemaName, viewName, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the names of the materialized views of a schema.
+    /// </summary>
+    /// <param name="schemaName">The schema, or null for the default schema.</param>
+    /// <param name="viewNameFilter">A name, which can have <c>*</c> and <c>?</c>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The names.</returns>
+    public Task<List<string>> GetMaterializedViewNamesAsync(
+        string? schemaName,
+        string? viewNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.GetMaterializedViewNamesAsync(_db, schemaName, viewNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the materialized views of a schema with their indexes.
+    /// </summary>
+    /// <param name="schemaName">The schema, or null for the default schema.</param>
+    /// <param name="viewNameFilter">A name, which can have <c>*</c> and <c>?</c>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The views.</returns>
+    public Task<List<DmPostgreSqlMaterializedView>> GetMaterializedViewsAsync(
+        string? schemaName,
+        string? viewNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.GetMaterializedViewsAsync(_db, schemaName, viewNameFilter, tx, cancellationToken);
+
+    /// <summary>
+    /// Changes a materialized view. PostgreSQL cannot replace one, so it is dropped and created again, with its permissions and the indexes that the model does not have.
+    /// </summary>
+    /// <param name="view">The view.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view exists and was changed; otherwise, <c>false</c>.</returns>
+    public Task<bool> UpdateMaterializedViewIfExistsAsync(
+        DmPostgreSqlMaterializedView view,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.UpdateMaterializedViewIfExistsAsync(_db, view, tx, cancellationToken);
+
+    /// <summary>
+    /// Changes the query of a materialized view, which keeps its indexes, options and permissions.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view, or null for the default schema.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="definition">The query. <c>{schema}</c> stands for the schema of the view.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view exists and was changed; otherwise, <c>false</c>.</returns>
+    public Task<bool> UpdateMaterializedViewIfExistsAsync(
+        string? schemaName,
+        string viewName,
+        string definition,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.UpdateMaterializedViewIfExistsAsync(_db, schemaName, viewName, definition, tx, cancellationToken);
+
+    /// <summary>
+    /// Runs the query of a materialized view again, and stores its result.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view, or null for the default schema.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="isConcurrent">Whether others can read the view during the refresh. This needs a unique index without a condition.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view exists and was refreshed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RefreshMaterializedViewIfExistsAsync(
+        string? schemaName,
+        string viewName,
+        bool isConcurrent = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.RefreshMaterializedViewIfExistsAsync(_db, schemaName, viewName, isConcurrent, tx, cancellationToken);
+
+    /// <summary>
+    /// Renames a materialized view. Its indexes keep their names.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view, or null for the default schema.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="newViewName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameMaterializedViewIfExistsAsync(
+        string? schemaName,
+        string viewName,
+        string newViewName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.RenameMaterializedViewIfExistsAsync(_db, schemaName, viewName, newViewName, tx, cancellationToken);
+
+    /// <summary>
+    /// Drops a materialized view and its indexes. PostgreSQL refuses while another view uses it.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view, or null for the default schema.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropMaterializedViewIfExistsAsync(
+        string? schemaName,
+        string viewName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        _methods.DropMaterializedViewIfExistsAsync(_db, schemaName, viewName, tx, cancellationToken);
+
+    /// <summary>
+    /// Checks whether the materialized view of a class exists.
+    /// </summary>
+    /// <typeparam name="T">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</typeparam>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesMaterializedViewExistAsync<T>(
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(typeof(T));
+        return DoesMaterializedViewExistAsync(view.SchemaName, view.ViewName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Checks whether the materialized view of a class exists.
+    /// </summary>
+    /// <param name="type">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it exists; otherwise, <c>false</c>.</returns>
+    public Task<bool> DoesMaterializedViewExistAsync(
+        Type type,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(type);
+        return DoesMaterializedViewExistAsync(view.SchemaName, view.ViewName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates the materialized view of a class and its indexes, if the view does not exist.
+    /// </summary>
+    /// <typeparam name="T">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</typeparam>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateMaterializedViewIfNotExistsAsync<T>(
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        CreateMaterializedViewIfNotExistsAsync(DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(typeof(T)), tx, cancellationToken);
+
+    /// <summary>
+    /// Creates the materialized view of a class and its indexes, if the view does not exist.
+    /// </summary>
+    /// <param name="type">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateMaterializedViewIfNotExistsAsync(
+        Type type,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        CreateMaterializedViewIfNotExistsAsync(DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(type), tx, cancellationToken);
+
+    /// <summary>
+    /// Gets the materialized view of a class with its indexes.
+    /// </summary>
+    /// <typeparam name="T">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</typeparam>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The view, or null when it does not exist.</returns>
+    public Task<DmPostgreSqlMaterializedView?> GetMaterializedViewAsync<T>(
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(typeof(T));
+        return GetMaterializedViewAsync(view.SchemaName, view.ViewName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets the materialized view of a class with its indexes.
+    /// </summary>
+    /// <param name="type">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The view, or null when it does not exist.</returns>
+    public Task<DmPostgreSqlMaterializedView?> GetMaterializedViewAsync(
+        Type type,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(type);
+        return GetMaterializedViewAsync(view.SchemaName, view.ViewName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Changes the materialized view of a class. PostgreSQL cannot replace one, so it is dropped and created again, with its permissions and the indexes that the model does not have.
+    /// </summary>
+    /// <typeparam name="T">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</typeparam>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view exists and was changed; otherwise, <c>false</c>.</returns>
+    public Task<bool> UpdateMaterializedViewIfExistsAsync<T>(
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        UpdateMaterializedViewIfExistsAsync(DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(typeof(T)), tx, cancellationToken);
+
+    /// <summary>
+    /// Changes the materialized view of a class. PostgreSQL cannot replace one, so it is dropped and created again, with its permissions and the indexes that the model does not have.
+    /// </summary>
+    /// <param name="type">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view exists and was changed; otherwise, <c>false</c>.</returns>
+    public Task<bool> UpdateMaterializedViewIfExistsAsync(
+        Type type,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        UpdateMaterializedViewIfExistsAsync(DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(type), tx, cancellationToken);
+
+    /// <summary>
+    /// Runs the query of the materialized view of a class again, and stores its result.
+    /// </summary>
+    /// <typeparam name="T">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</typeparam>
+    /// <param name="isConcurrent">Whether others can read the view during the refresh. This needs a unique index without a condition.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view exists and was refreshed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RefreshMaterializedViewIfExistsAsync<T>(
+        bool isConcurrent = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(typeof(T));
+        return RefreshMaterializedViewIfExistsAsync(view.SchemaName, view.ViewName, isConcurrent, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs the query of the materialized view of a class again, and stores its result.
+    /// </summary>
+    /// <param name="type">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</param>
+    /// <param name="isConcurrent">Whether others can read the view during the refresh. This needs a unique index without a condition.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view exists and was refreshed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RefreshMaterializedViewIfExistsAsync(
+        Type type,
+        bool isConcurrent = false,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(type);
+        return RefreshMaterializedViewIfExistsAsync(view.SchemaName, view.ViewName, isConcurrent, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Renames the materialized view of a class. Its indexes keep their names.
+    /// </summary>
+    /// <typeparam name="T">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</typeparam>
+    /// <param name="newViewName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameMaterializedViewIfExistsAsync<T>(
+        string newViewName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(typeof(T));
+        return RenameMaterializedViewIfExistsAsync(view.SchemaName, view.ViewName, newViewName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Renames the materialized view of a class. Its indexes keep their names.
+    /// </summary>
+    /// <param name="type">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</param>
+    /// <param name="newViewName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was renamed; otherwise, <c>false</c>.</returns>
+    public Task<bool> RenameMaterializedViewIfExistsAsync(
+        Type type,
+        string newViewName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(type);
+        return RenameMaterializedViewIfExistsAsync(view.SchemaName, view.ViewName, newViewName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Drops the materialized view of a class and its indexes. PostgreSQL refuses while another view uses it.
+    /// </summary>
+    /// <typeparam name="T">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</typeparam>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropMaterializedViewIfExistsAsync<T>(
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(typeof(T));
+        return DropMaterializedViewIfExistsAsync(view.SchemaName, view.ViewName, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Drops the materialized view of a class and its indexes. PostgreSQL refuses while another view uses it.
+    /// </summary>
+    /// <param name="type">A class with a <see cref="DmPostgreSqlMaterializedViewAttribute"/>.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the view was dropped; otherwise, <c>false</c>.</returns>
+    public Task<bool> DropMaterializedViewIfExistsAsync(
+        Type type,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var view = DmPostgreSqlMaterializedViewFactory.GetRequiredMaterializedView(type);
+        return DropMaterializedViewIfExistsAsync(view.SchemaName, view.ViewName, tx, cancellationToken);
+    }
 }

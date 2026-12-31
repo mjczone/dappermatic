@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 using MJCZone.DapperMatic.Security;
 
 namespace MJCZone.DapperMatic.Providers.SqlServer;
@@ -508,6 +509,17 @@ public partial class SqlServerMethods
 
     #region View Strings
 
+    /// <inheritdoc/>
+    /// <remarks>The view keeps its permissions.</remarks>
+    protected override IReadOnlyList<string> SqlUpdateView(string? schemaName, string viewName, string definition)
+    {
+        SqlExpressionValidator.ValidateViewDefinition(definition, nameof(definition));
+        return
+        [
+            $"ALTER VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} AS {ReplaceSchemaPlaceholder(schemaName, definition)}",
+        ];
+    }
+
     /// <summary>
     /// Generates the SQL to get view names.
     /// </summary>
@@ -625,6 +637,150 @@ public partial class SqlServerMethods
         return definition[(indexOfAs + 3)..].Trim();
     }
     #endregion // View Strings
+
+    #region Sequence Strings
+
+    /// <inheritdoc/>
+    protected override (string sql, object parameters) SqlGetSequences(string? schemaName, string? sequenceNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(sequenceNameFilter) ? null : ToLikeString(sequenceNameFilter);
+        var sql = $"""
+            SELECT
+                s.name AS schema_name,
+                q.name AS sequence_name,
+                TYPE_NAME(q.system_type_id) AS sql_type,
+                TRY_CAST(CAST(q.start_value AS nvarchar(60)) AS bigint) AS start_value,
+                CAST(CAST(q.increment AS nvarchar(60)) AS bigint) AS increment_by,
+                TRY_CAST(CAST(q.minimum_value AS nvarchar(60)) AS bigint) AS min_value,
+                TRY_CAST(CAST(q.maximum_value AS nvarchar(60)) AS bigint) AS max_value,
+                CASE WHEN q.is_cached = 0 THEN 0 ELSE NULLIF(q.cache_size, 0) END AS cache_size,
+                q.is_cycling
+            FROM sys.sequences q
+                INNER JOIN sys.schemas s ON s.schema_id = q.schema_id
+            WHERE s.name = @schemaName
+                {(where is null ? string.Empty : "AND q.name LIKE @where")}
+            ORDER BY q.name
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <inheritdoc/>
+    protected override string SqlAlterSequence(DmSequence stored, DmSequence sequence) =>
+        SqlSequenceType(stored.DotnetType) == SqlSequenceType(sequence.DotnetType)
+            ? base.SqlAlterSequence(stored, sequence)
+            : throw new ChangeRefusedException(
+                $"SQL Server cannot change the type of sequence '{stored.SequenceName}' from {SqlSequenceType(stored.DotnetType)}"
+                    + $" to {SqlSequenceType(sequence.DotnetType)}"
+            );
+
+    /// <inheritdoc/>
+    protected override string SqlRenameSequence(string? schemaName, string sequenceName, string newSequenceName) =>
+        $"EXEC sp_rename '{GetSchemaQualifiedIdentifierName(schemaName, sequenceName)}', '{NormalizeName(newSequenceName)}', 'OBJECT'";
+
+    /// <inheritdoc/>
+    protected override string? SqlSequenceType(Type type) =>
+        type == typeof(byte) ? "tinyint"
+        : type == typeof(decimal) ? "decimal(18,0)"
+        : base.SqlSequenceType(type);
+
+    #endregion // Sequence Strings
+
+    #region Function Strings
+
+    /// <summary>
+    /// Creates SQL that gets the functions of a schema.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="functionNameFilter">Optional filter for function names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetFunctions(string? schemaName, string? functionNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(functionNameFilter) ? null : ToLikeString(functionNameFilter);
+        var sql = $"""
+            SELECT
+                s.name AS SchemaName,
+                o.name AS FunctionName,
+                m.definition AS Definition,
+                m.is_schema_bound AS IsSchemaBound,
+                m.null_on_null_input AS ReturnsNullOnNullInput,
+                m.uses_native_compilation AS IsNativelyCompiled,
+                CASE m.execute_as_principal_id
+                    WHEN -2 THEN 'OWNER'
+                    ELSE USER_NAME(m.execute_as_principal_id)
+                END AS ExecuteAs
+            FROM sys.objects o
+                INNER JOIN sys.schemas s ON s.schema_id = o.schema_id
+                INNER JOIN sys.sql_modules m ON m.object_id = o.object_id
+            WHERE o.type IN ('FN', 'IF', 'TF') AND o.is_ms_shipped = 0 AND s.name = @schemaName
+                {(where is null ? string.Empty : "AND o.name LIKE @where")}
+            ORDER BY o.name
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <inheritdoc/>
+    protected override string SqlCreateFunction(DmProviderFunction function) =>
+        SqlWriteFunction("CREATE", (DmSqlServerFunction)function);
+
+    /// <summary>
+    /// Creates SQL that creates or alters a function.
+    /// </summary>
+    /// <param name="verb"><c>CREATE</c> or <c>ALTER</c>.</param>
+    /// <param name="function">The function.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlWriteFunction(string verb, DmSqlServerFunction function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        var schemaName = function.SchemaName;
+        List<string> options = [];
+        if (function.IsSchemaBound)
+        {
+            options.Add("SCHEMABINDING");
+        }
+
+        if (function.ReturnsNullOnNullInput)
+        {
+            options.Add("RETURNS NULL ON NULL INPUT");
+        }
+
+        if (function.ExecuteAs is { } user)
+        {
+            options.Add(
+                user.Equals("OWNER", StringComparison.OrdinalIgnoreCase)
+                    ? "EXECUTE AS OWNER"
+                    : $"EXECUTE AS N'{user.Replace("'", "''", StringComparison.Ordinal)}'"
+            );
+        }
+
+        var body = ReplaceSchemaPlaceholder(schemaName, function.Body!);
+        return $"{verb} FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, function.FunctionName)}"
+            + $"({ReplaceSchemaPlaceholder(schemaName, function.Parameters ?? string.Empty)})"
+            + $" RETURNS {ReplaceSchemaPlaceholder(schemaName, function.Returns)}"
+            + (options.Count == 0 ? string.Empty : $" WITH {string.Join(", ", options)}")
+            + (function.ResultKind == "query" ? $" AS\nRETURN (\n{body}\n)" : $" AS\nBEGIN\n{body}\nEND");
+    }
+
+    /// <inheritdoc/>
+    /// <remarks><c>sp_rename</c> leaves the old name in the text of the function, so the text is written again.</remarks>
+    protected override IReadOnlyList<string> SqlRenameFunction(DmProviderFunction stored, string newFunctionName)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        if (stored.OtherFeatures is { } features)
+        {
+            throw new ChangeRefusedException(
+                $"Function '{stored.FunctionName}' cannot be renamed, because that would lose {features}."
+            );
+        }
+
+        var name = NormalizeName(newFunctionName);
+        return
+        [
+            $"EXEC sp_rename '{QualifyFunction(stored).Replace("'", "''", StringComparison.Ordinal)}', '{name}', 'OBJECT'",
+            SqlWriteFunction("ALTER", (DmSqlServerFunction)stored.WithName(stored.SchemaName, name)),
+        ];
+    }
+
+    #endregion // Function Strings
 
     #region Policy Strings
 
@@ -1168,6 +1324,163 @@ public partial class SqlServerMethods
     }
 
     #endregion // Dependency Strings
+
+    #region Trigger Strings
+
+    /// <inheritdoc/>
+    protected override (string sql, object parameters) SqlGetTablesWithTriggers(string? schemaName)
+    {
+        const string sql = """
+            SELECT DISTINCT o.name
+            FROM sys.triggers t
+                INNER JOIN sys.objects o ON o.object_id = t.parent_id
+            WHERE o.schema_id = SCHEMA_ID(@schemaName) AND o.type = 'U'
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the triggers on a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="triggerNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetTriggers(
+        string? schemaName,
+        string tableName,
+        string? triggerNameFilter = null
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(triggerNameFilter) ? null : ToLikeString(triggerNameFilter);
+        var sql = $"""
+            SELECT
+                t.name AS Name,
+                m.definition AS Definition,
+                t.is_disabled AS IsDisabled,
+                t.is_instead_of_trigger AS IsInsteadOf,
+                t.is_not_for_replication AS IsNotForReplication,
+                CASE m.execute_as_principal_id
+                    WHEN -2 THEN 'OWNER'
+                    ELSE USER_NAME(m.execute_as_principal_id)
+                END AS ExecuteAs,
+                (SELECT STRING_AGG(e.type_desc, ',') FROM sys.trigger_events e WHERE e.object_id = t.object_id) AS Events,
+                CAST(
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1 FROM sys.trigger_events e WHERE e.object_id = t.object_id AND (e.is_first = 1 OR e.is_last = 1)
+                        ) THEN 1
+                        ELSE 0
+                    END AS bit
+                ) AS HasOrder
+            FROM sys.triggers t
+                INNER JOIN sys.objects o ON o.object_id = t.parent_id
+                LEFT JOIN sys.sql_modules m ON m.object_id = t.object_id
+            WHERE t.parent_id = OBJECT_ID(@tableName) AND o.type = 'U'
+                {(where is null ? string.Empty : "AND t.name LIKE @where")}
+            ORDER BY t.name
+            """;
+        return (sql, new { tableName = GetSchemaQualifiedIdentifierName(schemaName, tableName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the columns that a trigger uses of its own table, also through <c>inserted</c> and <c>deleted</c>.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetTriggerColumns(string? schemaName, string triggerName)
+    {
+        const string sql = """
+            SELECT DISTINCT r.referenced_minor_name
+            FROM sys.dm_sql_referenced_entities(@triggerName, 'OBJECT') r
+            WHERE r.referenced_minor_name IS NOT NULL
+                AND (
+                    r.referenced_entity_name IN ('inserted', 'deleted')
+                    OR r.referenced_id = (SELECT parent_id FROM sys.triggers WHERE object_id = OBJECT_ID(@triggerName))
+                )
+            """;
+        return (sql, new { triggerName = QualifyTrigger(schemaName, triggerName) });
+    }
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlCreateTrigger(string? schemaName, string tableName, DmProviderTrigger trigger) =>
+        SqlWriteTrigger("CREATE", schemaName, tableName, (DmSqlServerTrigger)trigger, isEnabled: true);
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlDropTrigger(string? schemaName, string tableName, DmProviderTrigger stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        return [$"DROP TRIGGER {QualifyTrigger(schemaName, stored.Name)}"];
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Renaming a trigger with <c>sp_rename</c> leaves the old name in its text, so a new one is created.</remarks>
+    protected override IReadOnlyList<string> SqlChangeTrigger(
+        string? schemaName,
+        string tableName,
+        DmProviderTrigger stored,
+        DmProviderTrigger trigger
+    )
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        ArgumentNullException.ThrowIfNull(trigger);
+        return stored.Name == trigger.Name
+            ? SqlWriteTrigger(
+                "ALTER",
+                schemaName,
+                tableName,
+                (DmSqlServerTrigger)trigger,
+                ((DmSqlServerTrigger)stored).IsEnabled
+            )
+            : base.SqlChangeTrigger(schemaName, tableName, stored, trigger);
+    }
+
+    /// <summary>
+    /// Creates the SQL statements that create or alter a trigger, and turn it on or off.
+    /// </summary>
+    /// <param name="verb"><c>CREATE</c> or <c>ALTER</c>.</param>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="trigger">The trigger.</param>
+    /// <param name="isEnabled">Whether the trigger is on after the first statement. Altering a trigger does not turn it on.</param>
+    /// <returns>SQL statements.</returns>
+    protected virtual IReadOnlyList<string> SqlWriteTrigger(
+        string verb,
+        string? schemaName,
+        string tableName,
+        DmSqlServerTrigger trigger,
+        bool isEnabled
+    )
+    {
+        ArgumentNullException.ThrowIfNull(trigger);
+        var body = trigger.Body ?? throw new ArgumentException($"Trigger '{trigger.Name}' has no body.", nameof(trigger));
+        var name = QualifyTrigger(schemaName, trigger.Name);
+        var table = GetSchemaQualifiedIdentifierName(schemaName, tableName);
+        var executeAs =
+            trigger.ExecuteAs is null ? string.Empty
+            : trigger.ExecuteAs.Equals("OWNER", StringComparison.OrdinalIgnoreCase) ? " WITH EXECUTE AS OWNER"
+            : $" WITH EXECUTE AS N'{trigger.ExecuteAs.Replace("'", "''", StringComparison.Ordinal)}'";
+        var write =
+            $"{verb} TRIGGER {name} ON {table}{executeAs}"
+            + $" {(trigger.Timing == DmSqlServerTriggerTiming.After ? "AFTER" : "INSTEAD OF")} {trigger.Events.ToString().ToUpperInvariant()}"
+            + (trigger.IsNotForReplication ? " NOT FOR REPLICATION" : string.Empty)
+            + $" AS\n{ReplaceSchemaPlaceholder(schemaName, body)}";
+        return trigger.IsEnabled == isEnabled
+            ? [write]
+            : [write, $"{(trigger.IsEnabled ? "ENABLE" : "DISABLE")} TRIGGER {name} ON {table}"];
+    }
+
+    /// <summary>
+    /// Writes the name of a trigger, which is in the schema of its table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="triggerName">The name of the trigger, exactly as it is or will be stored.</param>
+    /// <returns>The name, with its schema and in quotes.</returns>
+    protected string QualifyTrigger(string? schemaName, string triggerName) =>
+        $"{QuoteName(NormalizeSchemaName(schemaName) ?? DefaultSchema)}.{QuoteStoredName(triggerName)}";
+
+    #endregion // Trigger Strings
 
     /// <summary>
     /// Refuses a condition that could contain more than a condition.

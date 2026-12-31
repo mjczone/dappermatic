@@ -1,5 +1,6 @@
 using System.Data;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 
 namespace MJCZone.DapperMatic.Providers.PostgreSql;
 
@@ -16,6 +17,63 @@ public partial class PostgreSqlMethods
         [typeof(bool)] = "boolean",
         [typeof(DateOnly)] = "date",
     };
+
+    /// <inheritdoc/>
+    public override async Task<DmProviderFunction?> GetFunctionAsync(
+        IDbConnection db,
+        string? schemaName,
+        string functionName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(functionName);
+        var parenthesis = functionName.IndexOf('(', StringComparison.Ordinal);
+        var name = parenthesis < 0 ? functionName : functionName[..parenthesis].Trim();
+        List<DmPostgreSqlFunction> functions =
+        [
+            .. (await GetFunctionsAsync(db, schemaName, null, tx, cancellationToken).ConfigureAwait(false))
+                .Where(f => IsNameOf(f, name))
+                .Cast<DmPostgreSqlFunction>(),
+        ];
+        if (parenthesis >= 0 && functions.Count > 0)
+        {
+            var (sql, parameters) = SqlGetFunctionId(functions[0], functionName[parenthesis..]);
+            var id = await ExecuteScalarAsync<long?>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            return functions.Find(f => f.StoredId == id);
+        }
+
+        return functions.Count > 1
+            ? throw new ChangeRefusedException(
+                $"There are {functions.Count} functions with the name '{name}'. Add the types of the parameters: "
+                    + string.Join(" or ", functions.Select(f => $"{f.FunctionName}({f.StoredArguments})"))
+                    + "."
+            )
+            : functions.FirstOrDefault();
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Without those of an extension, those that DapperMatic wrote for a trigger or an enum, and those in C.
+    /// </remarks>
+    public override async Task<List<DmProviderFunction>> GetFunctionsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string? functionNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (sql, parameters) = SqlGetFunctions(schemaName, functionNameFilter);
+        return
+        [
+            .. (
+                await QueryAsync<PostgreSqlFunctionRow>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false)
+            ).Select(ReadFunction),
+        ];
+    }
 
     /// <inheritdoc/>
     public virtual async Task<bool> DoesSessionValueFunctionExistAsync(
@@ -193,6 +251,118 @@ public partial class PostgreSqlMethods
         return true;
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The types of the arguments are part of what identifies a function, so PostgreSQL is asked for those of the declared one: it is
+    /// created as a temporary function, which only this connection sees.
+    /// </remarks>
+    protected override async Task<DmProviderFunction?> FindFunctionAsync(
+        IDbConnection db,
+        DmProviderFunction function,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        var own = (DmPostgreSqlFunction)function;
+        List<DmPostgreSqlFunction> functions =
+        [
+            .. (await GetFunctionsAsync(db, own.SchemaName, null, tx, cancellationToken).ConfigureAwait(false))
+                .Where(f => IsNameOf(f, own.FunctionName))
+                .Cast<DmPostgreSqlFunction>(),
+        ];
+        if (functions.Count == 0 || (functions.Count == 1 && functions[0].Parameters is null && own.Parameters is null))
+        {
+            return functions.FirstOrDefault();
+        }
+
+        var id = await InTransactionAsync(
+                db,
+                tx,
+                async transaction =>
+                {
+                    var name = $"dm_{Guid.NewGuid():N}";
+                    await ExecuteAsync(db, SqlCreateComparedFunction(name, own), tx: transaction, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+                    var (sql, parameters) = SqlFindSameFunction(name, functions[0]);
+                    var found = await ExecuteScalarAsync<long?>(db, sql, parameters, tx: transaction, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+                    await ExecuteAsync(db, SqlDropComparedFunction(name), tx: transaction, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+                    return found;
+                },
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        return functions.Find(f => f.StoredId == id);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// PostgreSQL can replace a function while others use it, unless its result or the names of its parameters change. Then it is
+    /// dropped and created again, with its permissions.
+    /// </remarks>
+    protected override async Task ChangeFunctionAsync(
+        IDbConnection db,
+        DmProviderFunction stored,
+        DmProviderFunction function,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        var own = (DmPostgreSqlFunction)function.WithName(stored.SchemaName, stored.FunctionName);
+        var refusal = await TryChangeAsync(
+                db,
+                () => ExecuteAsync(db, SqlWriteFunction("CREATE OR REPLACE", own), tx: tx, cancellationToken: cancellationToken),
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (refusal is null)
+        {
+            return;
+        }
+
+        var (sql, parameters) = SqlGetFunctionPermissions((DmPostgreSqlFunction)stored);
+        var permissions = await QueryAsync<(string? role_name, bool is_grantable)>(
+                db,
+                sql,
+                parameters,
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+        var (othersSql, othersParameters) = SqlGetFunctionRestoreStatements((DmPostgreSqlFunction)stored);
+        var others = await QueryAsync<string>(db, othersSql, othersParameters, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        await InTransactionAsync(
+                db,
+                tx,
+                async transaction =>
+                {
+                    await ExecuteAsync(db, SqlDropFunction(stored), tx: transaction, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+                    await ExecuteAsync(db, SqlCreateFunction(own), tx: transaction, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+                    var created = await FindFunctionAsync(db, own, transaction, cancellationToken).ConfigureAwait(false);
+                    foreach (var statement in others)
+                    {
+                        await ExecuteAsync(db, statement, tx: transaction, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+
+                    foreach (var statement in SqlSetFunctionPermissions((DmPostgreSqlFunction)created!, permissions))
+                    {
+                        await ExecuteAsync(db, statement, tx: transaction, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return true;
+                },
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Gets the PostgreSQL type of a session value.
     /// </summary>
@@ -215,4 +385,34 @@ public partial class PostgreSqlMethods
                 nameof(valueType)
             );
     }
+
+    private static DmPostgreSqlFunction ReadFunction(PostgreSqlFunctionRow row) =>
+        new(
+            row.SchemaName,
+            row.FunctionName,
+            row.Returns,
+            row.Body,
+            row.Parameters,
+            row.Language,
+            row.Volatility switch
+            {
+                "i" => DmPostgreSqlFunctionVolatility.Immutable,
+                "s" => DmPostgreSqlFunctionVolatility.Stable,
+                _ => DmPostgreSqlFunctionVolatility.Volatile,
+            },
+            row.IsStrict,
+            row.IsSecurityDefiner,
+            row.Parallel switch
+            {
+                "s" => DmPostgreSqlFunctionParallel.Safe,
+                "r" => DmPostgreSqlFunctionParallel.Restricted,
+                _ => DmPostgreSqlFunctionParallel.Unsafe,
+            },
+            row.SearchPath
+        )
+        {
+            StoredArguments = row.IdentityArguments,
+            StoredId = row.Id,
+            OtherFeatures = row.OtherFeatures,
+        };
 }

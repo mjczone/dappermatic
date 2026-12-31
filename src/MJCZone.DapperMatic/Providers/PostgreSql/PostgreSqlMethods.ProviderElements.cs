@@ -92,6 +92,8 @@ public partial class PostgreSqlMethods
                 table.ProviderElements.AddRange(grants.Where(g => g.Role != row.owner_name));
             }
         }
+
+        await ReadTriggersAsync(db, schemaName, tables, tx, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -160,7 +162,10 @@ public partial class PostgreSqlMethods
             )
             .ConfigureAwait(false);
 
-        var released = new List<(DmTable Table, DmProviderElementChange Change)>();
+        var released = new List<(DmTable Table, DmProviderElementChange Change)>(
+            await ReleaseTriggersAsync(db, table, table.TableName, columnNames, applyDrops, tx, cancellationToken)
+                .ConfigureAwait(false)
+        );
         foreach (var group in users.GroupBy(u => GetSchemaQualifiedIdentifierName(u.schema_name, u.table_name)))
         {
             // The table itself comes first: the caller can have a copy of the model that is in the list
@@ -399,6 +404,34 @@ public partial class PostgreSqlMethods
                 cancellationToken
             )
             .ConfigureAwait(false);
+
+        var before = changes.Count;
+        await PlanTriggersAsync(
+                db,
+                table,
+                existingTableName,
+                applyChanges,
+                applyDrops,
+                changes,
+                statements,
+                drift,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (existingTableName == table.TableName)
+        {
+            statements.AddRange(
+                await GetTriggerFunctionRenamesAsync(
+                        db,
+                        table,
+                        changes.Skip(before).Select(c => c.Name),
+                        tx,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+            );
+        }
 
         foreach (var group in own.OfType<DmPostgreSqlGrant>().GroupBy(g => IsPublicRole(g.Role) ? "PUBLIC" : g.Role))
         {
@@ -735,6 +768,8 @@ public partial class PostgreSqlMethods
                         and not DmPostgreSqlEnum
                         and not DmPostgreSqlDomain
                         and not DmPostgreSqlExtension
+                        and not DmPostgreSqlTrigger
+                        and not DmDroppedTrigger
             ) is
             { } unknown
         )

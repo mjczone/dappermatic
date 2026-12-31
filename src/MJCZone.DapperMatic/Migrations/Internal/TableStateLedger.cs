@@ -180,11 +180,13 @@ internal sealed partial class TableStateLedger
         CancellationToken cancellationToken
     )
     {
-        var dot = tableKey.IndexOf('.', StringComparison.Ordinal);
+        // The key of a view or function has its kind in front, such as view:public.active_users
+        var start = tableKey.IndexOf(':', StringComparison.Ordinal) + 1;
+        var dot = tableKey.IndexOf('.', start);
         var parameters = new
         {
             TableKey = tableKey,
-            SchemaName = dot < 0 ? null : tableKey[..dot],
+            SchemaName = dot < 0 ? null : tableKey[start..dot],
             TableName = tableName,
             ModelHash = modelHash,
             RenameHistory = renameHistory,

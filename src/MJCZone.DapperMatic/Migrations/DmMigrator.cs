@@ -144,6 +144,8 @@ public sealed partial class DmMigrator
                 LedgerExists = exists,
                 Tables = Classify(db, fingerprints, rows, force: false),
                 TablesToDrop = [.. PendingDrops(db, ledger, fingerprints, rows).Select(d => d.TableKey)],
+                Objects = [.. ClassifyObjects(db, rows, force: false).Select(o => o.State)],
+                ObjectsToDrop = [.. PendingObjectDrops(db, rows).Select(d => d.Key)],
             };
         }
         finally
@@ -327,7 +329,28 @@ public sealed partial class DmMigrator
             var rows = await ledger.ReadAsync(db, null, cancellationToken).ConfigureAwait(false);
             var states = Classify(db, fingerprints, rows, force: false);
             var drops = PendingDrops(db, ledger, fingerprints, rows);
-            return drops.Count > 0 || states.Any(s => s.NeedsReconcile) ? null : new DmMigrationResult { Tables = [.. states.Select(s => NotReconciled(s))] };
+            var objects = ClassifyObjects(db, rows, force: false).ConvertAll(o => o.State);
+            return
+                drops.Count > 0
+                || states.Any(s => s.NeedsReconcile)
+                || objects.Any(o => o.NeedsApply)
+                || PendingObjectDrops(db, rows).Count > 0
+                ? null
+                : new DmMigrationResult
+                {
+                    Tables = [.. states.Select(s => NotReconciled(s))],
+                    Objects =
+                    [
+                        .. objects.Select(o => new DmObjectMigrationResult
+                        {
+                            State = o,
+                            Outcome =
+                                o.Status == DmTableStatus.Superseded
+                                    ? DmObjectMigrationOutcome.Superseded
+                                    : DmObjectMigrationOutcome.Unchanged,
+                        }),
+                    ],
+                };
         }
     }
 
@@ -697,7 +720,10 @@ public sealed partial class DmMigrator
             var rows = await ledger.ReadAsync(db, tx, cancellationToken).ConfigureAwait(false);
             var states = Classify(db, fingerprints, rows, force);
             var drops = PendingDrops(db, ledger, fingerprints, rows);
-            var (results, tableDrops) = await ReconcileAsync(db, tx, ledger, states, drops, rows, prepared, cancellationToken).ConfigureAwait(false);
+            var objectRun = new ObjectRun(this, db, tx, ledger, rows, force);
+            var (results, tableDrops) = await ReconcileAsync(db, tx, ledger, states, drops, rows, prepared, objectRun, cancellationToken)
+                .ConfigureAwait(false);
+            var (objects, objectDrops) = await objectRun.RecordAsync(cancellationToken).ConfigureAwait(false);
 
             // A table blocked outright, such as one found under two previous names, was never created.
             await scope
@@ -720,6 +746,8 @@ public sealed partial class DmMigrator
                 LockTaken = Options.UseLock,
                 Tables = results,
                 TableDrops = tableDrops,
+                Objects = objects,
+                ObjectDrops = objectDrops,
             };
         }
         catch
@@ -750,6 +778,7 @@ public sealed partial class DmMigrator
         List<TableDrop> drops,
         Dictionary<string, LedgerRow> rows,
         List<(DmTable Table, DmProviderElementChange Change)> prepared,
+        ObjectRun objects,
         CancellationToken cancellationToken
     )
     {
@@ -770,6 +799,10 @@ public sealed partial class DmMigrator
             .. states.Where(s => s.Status != DmTableStatus.Superseded && s.Model.ProviderElements.Count > 0).Select(s => s.Model),
         ];
         await RunHooksAsync(before: true, db, tx, changing, null, cancellationToken).ConfigureAwait(false);
+
+        await objects.DropAsync(cancellationToken).ConfigureAwait(false);
+        await objects.ApplyBeforeTablesAsync(cancellationToken).ConfigureAwait(false);
+        await objects.ReleaseViewsAsync(changing.Select(s => s.Model), drops, cancellationToken).ConfigureAwait(false);
 
         var pending = changing.Select(s => s.TableKey).ToHashSet(StringComparer.Ordinal);
         foreach (var state in changing)
@@ -852,6 +885,10 @@ public sealed partial class DmMigrator
         }
 
         var dropped = await DropAsync(db, tx, ledger, drops, changing, withElements, reconciliations, rows, cancellationToken).ConfigureAwait(false);
+
+        // Views need the tables to be as they are declared. What a view used can be dropped only now.
+        await objects.ApplyAfterTablesAsync(cancellationToken).ConfigureAwait(false);
+        await objects.DropAsync(cancellationToken).ConfigureAwait(false);
 
         // Policies come last, because they can query any of the tables. Changes to them are always applied: a policy that
         // stays as it was, against the model, is a security problem.
@@ -1344,19 +1381,28 @@ public sealed partial class DmMigrator
             }
         }
 
+        LogObjects(result);
+
         Emit(
             DmMigrationEventKind.Completed,
             DmMigrationEventLevel.Information,
             $"Migration finished: {result.Reconciled.Count} reconciled, {result.Pending.Count} pending, "
                 + $"{result.Superseded.Count} superseded, "
                 + $"{result.Tables.Count(t => t.Outcome == DmTableMigrationOutcome.Unchanged)} unchanged."
+                + (
+                    result.Objects.Count == 0
+                        ? string.Empty
+                        : $" Sequences, functions and views: {string.Join(", ", result.Objects.GroupBy(o => o.Outcome).Select(g => $"{g.Count()} {g.Key.ToString().ToLowerInvariant()}"))}."
+                )
         );
 
         if (Options.ThrowOnBlocked && !result.IsComplete)
         {
             throw new DmMigrationException(
-                "Tables were left with blocked elements: " + string.Join(", ", result.Pending.Select(t => t.State.TableKey)
-                        .Concat(result.TableDrops.Where(d => d.Blocked is not null).Select(d => d.TableKey))),
+                "The database refused a part of these: " + string.Join(", ", result.Pending.Select(t => t.State.TableKey)
+                        .Concat(result.TableDrops.Where(d => d.Blocked is not null).Select(d => d.TableKey))
+                        .Concat(result.Objects.Where(o => o.Outcome == DmObjectMigrationOutcome.Pending).Select(o => o.State.ObjectKey))
+                        .Concat(result.ObjectDrops.Where(d => d.Blocked is not null).Select(d => d.ObjectKey))),
                 result
             );
         }

@@ -1128,6 +1128,26 @@ Task<List<DmView>> GetViewsAsync(string? schemaName, string? viewNameFilter = nu
 Task<List<string>> GetViewNamesAsync(string? schemaName, string? viewNameFilter = null, ...)
 Task<bool> DropViewIfExistsAsync(string? schemaName, string viewName, ...)
 Task<bool> RenameViewIfExistsAsync(string? schemaName, string oldViewName, string newViewName, ...)
+Task<bool> CreateViewIfNotExistsAsync(DmView view, ...)
+Task<bool> UpdateViewIfExistsAsync(DmView view, ...)
+// With a class that has [DmView("SELECT id FROM {schema}.users", viewName: "user_ids")]
+Task<bool> CreateViewIfNotExistsAsync<T>(...)
+Task<bool> UpdateViewIfExistsAsync<T>(...)
+```
+
+### Sequence Methods (PostgreSQL, SQL Server, MariaDB)
+
+```csharp
+Task<bool> SupportsSequencesAsync(...)
+Task<bool> DoesSequenceExistAsync(string? schemaName, string sequenceName, ...)
+Task<bool> CreateSequenceIfNotExistsAsync(DmSequence sequence, ...)
+Task<bool> CreateSequenceIfNotExistsAsync<T>(...) // a class with [DmSequence]
+Task<bool> AlterSequenceIfExistsAsync(DmSequence sequence, ...)
+Task<DmSequence?> GetSequenceAsync(string? schemaName, string sequenceName, ...)
+Task<List<DmSequence>> GetSequencesAsync(string? schemaName, string? sequenceNameFilter = null, ...)
+Task<List<string>> GetSequenceNamesAsync(string? schemaName, string? sequenceNameFilter = null, ...)
+Task<bool> RenameSequenceIfExistsAsync(string? schemaName, string sequenceName, string newSequenceName, ...)
+Task<bool> DropSequenceIfExistsAsync(string? schemaName, string sequenceName, ...)
 ```
 
 ### Database Methods
@@ -1822,7 +1842,8 @@ foreach (var table in result.Pending)
 - It saves a hash of each model in the table `dm_table_state`, and skips tables whose models did not change. `MigrateAsync(connection, force: true)` checks all of them.
 - It takes a lock, so several instances of an application can start at the same time.
 - `GetPlanAsync(connection)` shows the changes without making them.
-- `BeforeChanges` and `AfterChanges` register hooks for your own SQL, for example to drop and create a view.
+- `AddView<T>()`, `AddFunction<T>()`, `AddSequence<T>()` and, on PostgreSQL, `AddMaterializedView<T>()` let it manage those too. On PostgreSQL, it drops and creates a registered view again when a column that the view uses changes. `DropView("app", "old_view")` and the like drop them, once for each name.
+- `BeforeChanges` and `AfterChanges` register hooks for your own SQL.
 - `MigrateSchemasAsync(() => new NpgsqlConnection(connectionString), schemas)` does the same for one schema per tenant.
 - It does not change data, and it does not drop what you only remove from a model.
 
@@ -1887,10 +1908,10 @@ Other databases ignore them.
 
 | Database | Attributes |
 |----------|------------|
-| PostgreSQL | `DmPostgreSqlIndex`, `DmPostgreSqlPolicy`, `DmPostgreSqlRowSecurity`, `DmPostgreSqlGrant`, `DmPostgreSqlExclusionConstraint`, `DmPostgreSqlEnum` (on the .NET enum), `DmPostgreSqlDomain`, `DmPostgreSqlExtension` |
-| SQL Server | `DmSqlServerIndex`, `DmSqlServerPolicy`, `DmSqlServerGrant`, `DmSqlServerNonclusteredPrimaryKey` |
-| MySQL, MariaDB | `DmMySqlIndex`, `DmMySqlFilteredView`, `DmMySqlGrant` |
-| SQLite | `DmSqliteIndex` |
+| PostgreSQL | `DmPostgreSqlIndex`, `DmPostgreSqlPolicy`, `DmPostgreSqlRowSecurity`, `DmPostgreSqlGrant`, `DmPostgreSqlExclusionConstraint`, `DmPostgreSqlEnum` (on the .NET enum), `DmPostgreSqlDomain`, `DmPostgreSqlExtension`, `DmPostgreSqlTrigger`, `DmPostgreSqlFunction`, `DmPostgreSqlMaterializedView` |
+| SQL Server | `DmSqlServerIndex`, `DmSqlServerPolicy`, `DmSqlServerGrant`, `DmSqlServerNonclusteredPrimaryKey`, `DmSqlServerTrigger`, `DmSqlServerFunction` |
+| MySQL, MariaDB | `DmMySqlIndex`, `DmMySqlFilteredView`, `DmMySqlGrant`, `DmMySqlTrigger`, `DmMySqlFunction` |
+| SQLite | `DmSqliteIndex`, `DmSqliteTrigger` |
 
 ```csharp
 using MJCZone.DapperMatic.Providers.PostgreSql;
@@ -1920,7 +1941,9 @@ public class Order
 
 ### Methods for One Database
 
-`connection.PostgreSql()`, `connection.SqlServer()` and `connection.MySql()` have the methods for policies or filtered views, grants, roles and users. PostgreSQL also has enums, domains, extensions, exclusion constraints and security-invoker views. Each kind has methods to check, get, list, create, alter, rename and drop, where the database supports it.
+`connection.PostgreSql()`, `connection.SqlServer()` and `connection.MySql()` have the methods for policies or filtered views, grants, roles, users, triggers and functions. `connection.Sqlite()` has triggers. PostgreSQL also has enums, domains, extensions, exclusion constraints, materialized views and security-invoker views.
+
+There is no shared trigger attribute, because triggers do not work alike: `NEW` and `OLD` are one row, but `inserted` and `deleted` on SQL Server are tables with all rows of the statement. Each kind has methods to check, get, list, create, alter, rename and drop, where the database supports it.
 
 ```csharp
 var pg = connection.PostgreSql();

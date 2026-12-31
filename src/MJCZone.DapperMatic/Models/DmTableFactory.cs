@@ -303,12 +303,59 @@ public static class DmTableFactory
         _customMappingAction = null;
     }
 
+    /// <summary>
+    /// Gets the indexes that the attributes of a class describe, for something other than its table.
+    /// </summary>
+    /// <param name="type">The class.</param>
+    /// <param name="schemaName">The schema of what the indexes are on.</param>
+    /// <param name="tableName">The name of what the indexes are on.</param>
+    /// <returns>The indexes.</returns>
+    internal static IEnumerable<DmIndex> GetIndexes(Type type, string? schemaName, string tableName) =>
+        ReadIndexes(type, schemaName, tableName, GetTable(type).Columns.Select(c => c.ColumnName)).Select(i => i.Index);
+
     // Null when both tables are in the same schema, so that the foreign key follows a table that is copied to another one.
     // An empty string is the default schema, which a referenced model without a schema of its own is in.
     private static string? GetReferencedSchemaName(string? schemaName, string? referencedSchemaName) =>
         string.Equals(schemaName ?? string.Empty, referencedSchemaName ?? string.Empty, StringComparison.OrdinalIgnoreCase)
             ? null
             : referencedSchemaName ?? string.Empty;
+
+    /// <summary>
+    /// Reads the index attributes of a class.
+    /// </summary>
+    private static IEnumerable<(DmIndex Index, DmIndexAttribute Attribute)> ReadIndexes(
+        Type type,
+        string? schemaName,
+        string tableName,
+        IEnumerable<string> columnNames
+    )
+    {
+        var cias = type.GetCustomAttributes<DmIndexAttribute>();
+        foreach (var cia in cias)
+        {
+            if (cia.Columns is not { Length: > 0 } && !cia.CanBeWithoutColumns)
+            {
+                // If no columns are specified, skip this index
+                // This is to prevent creating an index with no columns, which is not valid
+                continue;
+            }
+
+            var written = cia.Columns ?? [];
+            var keys = DmOrderedColumn.ToIndexKeys(
+                written.Select(DmOrderedColumn.Parse),
+                columnNames
+            );
+            var indexName = !string.IsNullOrWhiteSpace(cia.IndexName)
+                ? cia.IndexName
+                : DbProviderUtils.GenerateIndexName(
+                    tableName,
+                    [.. keys.Zip(written, (key, text) => key.Expression is null ? text : key.NamePart)]
+                );
+
+            var index = cia.ToIndex(schemaName, tableName, indexName, [.. keys]);
+            yield return (index, cia);
+        }
+    }
 
     /// <summary>
     /// Generates a DmTable instance for the given type, including all column mappings and constraints.
@@ -810,29 +857,9 @@ public static class DmTableFactory
             }
         }
 
-        var cias = type.GetCustomAttributes<DmIndexAttribute>();
-        foreach (var cia in cias)
+        foreach (var (index, cia) in ReadIndexes(type, schemaName, tableName, columns.Select(c => c.ColumnName)))
         {
-            if (cia.Columns is not { Length: > 0 } && !cia.CanBeWithoutColumns)
-            {
-                // If no columns are specified, skip this index
-                // This is to prevent creating an index with no columns, which is not valid
-                continue;
-            }
-
             var written = cia.Columns ?? [];
-            var keys = DmOrderedColumn.ToIndexKeys(
-                written.Select(DmOrderedColumn.Parse),
-                columns.Select(c => c.ColumnName)
-            );
-            var indexName = !string.IsNullOrWhiteSpace(cia.IndexName)
-                ? cia.IndexName
-                : DbProviderUtils.GenerateIndexName(
-                    tableName,
-                    [.. keys.Zip(written, (key, text) => key.Expression is null ? text : key.NamePart)]
-                );
-
-            var index = cia.ToIndex(schemaName, tableName, indexName, [.. keys]);
             indexes.Add(index);
 
             if (written.Length == 1 && index.ProviderType is null)

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Reflection;
+using MJCZone.DapperMatic.DataAnnotations;
 using MJCZone.DapperMatic.Migrations.Internal;
 using MJCZone.DapperMatic.Models;
 
@@ -60,7 +61,12 @@ public sealed partial class DmMigrator
             defaultSchema = TableStateLedger.GetTableKey(probe, null, "t").Split('.')[0];
         }
 
-        var sharedTables = new HashSet<DmTable>(DmSchemaLayout.SharedModels.Select(DmTableFactory.GetTable), ReferenceEqualityComparer.Instance);
+        var sharedTables = new HashSet<DmTable>(
+            DmSchemaLayout.SharedModels.Where(t => !IsObjectType(t)).Select(DmTableFactory.GetTable),
+            ReferenceEqualityComparer.Instance
+        );
+        var sharedObjects = _objects.Where(o => o.ModelType is not null && DmSchemaLayout.IsShared(o.ModelType)).ToList();
+        var perSchemaObjects = _objects.Except(sharedObjects).ToList();
         var shared = _tables.Where(t => sharedTables.Contains(t) || sharedTables.Any(s => Same(s.TableName, t.TableName))).ToList();
         var perSchema = _tables.Except(shared).ToList();
         List<DmTable> allShared = [.. shared.Union(sharedTables)];
@@ -73,16 +79,35 @@ public sealed partial class DmMigrator
             );
         }
 
+        if (_objectDrops.Find(d => d.SchemaName is not null && !listed.Append(sharedSchema).Any(s => Same(s, d.SchemaName))) is { } strayObject)
+        {
+            throw new InvalidOperationException(
+                $"The {strayObject.Kind} '{strayObject.Name}' is declared as dropped from schema '{strayObject.SchemaName}', which is not being migrated."
+            );
+        }
+
         var sharedListed = sharedSchema is not null && listed.Contains(sharedSchema, StringComparer.OrdinalIgnoreCase);
         var outcomes = new List<DmSchemaMigrationOutcome>();
-        if (shared.Count > 0 || sharedListed || _drops.Any(d => sharedSchema is not null && Same(d.SchemaName, sharedSchema)))
+        if (
+            shared.Count > 0
+            || sharedObjects.Count > 0
+            || sharedListed
+            || _drops.Select(d => d.SchemaName).Concat(_objectDrops.Select(d => d.SchemaName)).Any(s => sharedSchema is not null && Same(s, sharedSchema))
+        )
         {
             List<(DmTable Copy, DmTable Model)> tables =
             [
                 .. shared.Select(t => (sharedSchema is null ? t : InSchema(t, sharedSchema, SchemaOf), t)),
                 .. sharedListed ? perSchema.Select(t => (InSchema(t, sharedSchema!, SchemaOf), t)) : [],
             ];
-            outcomes.Add(await RunSchemaAsync(sharedSchema ?? Options.SchemaName, tables, isShared: true, cancellationToken).ConfigureAwait(false));
+            List<MigratedObject> objects =
+            [
+                .. sharedObjects.Select(o => sharedSchema is null ? o : o.InSchema(sharedSchema)),
+                .. sharedListed ? perSchemaObjects.Select(o => o.InSchema(sharedSchema!)) : [],
+            ];
+            outcomes.Add(
+                await RunSchemaAsync(sharedSchema ?? Options.SchemaName, tables, objects, isShared: true, cancellationToken).ConfigureAwait(false)
+            );
         }
 
         var others = listed.Where(s => !sharedListed || !Same(s, sharedSchema!)).ToList();
@@ -92,7 +117,13 @@ public sealed partial class DmMigrator
                 Enumerable.Range(0, others.Count),
                 new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken },
                 async (i, token) =>
-                    results[i] = await RunSchemaAsync(others[i], [.. perSchema.Select(t => (InSchema(t, others[i], SchemaOf), t))], isShared: false, token)
+                    results[i] = await RunSchemaAsync(
+                            others[i],
+                            [.. perSchema.Select(t => (InSchema(t, others[i], SchemaOf), t))],
+                            perSchemaObjects.ConvertAll(o => o.InSchema(others[i])),
+                            isShared: false,
+                            token
+                        )
                         .ConfigureAwait(false)
             )
             .ConfigureAwait(false);
@@ -113,7 +144,13 @@ public sealed partial class DmMigrator
             return Same(found, schema) ? null : found;
         }
 
-        async Task<DmSchemaMigrationOutcome> RunSchemaAsync(string? schema, List<(DmTable Copy, DmTable Model)> tables, bool isShared, CancellationToken token)
+        async Task<DmSchemaMigrationOutcome> RunSchemaAsync(
+            string? schema,
+            List<(DmTable Copy, DmTable Model)> tables,
+            List<MigratedObject> objects,
+            bool isShared,
+            CancellationToken token
+        )
         {
             try
             {
@@ -127,6 +164,16 @@ public sealed partial class DmMigrator
                     _drops
                         .Where(d => d.SchemaName is null ? isListed && !(isShared && shared.Any(t => Same(t.TableName, d.TableName))) : Same(d.SchemaName, schema))
                         .Select(d => (schema, d.TableName))
+                );
+                migrator._objects.AddRange(objects);
+                migrator._objectDrops.AddRange(
+                    _objectDrops
+                        .Where(d =>
+                            d.SchemaName is null
+                                ? isListed && !(isShared && sharedObjects.Exists(o => o.Kind == d.Kind && Same(o.Name, d.Name)))
+                                : Same(d.SchemaName, schema)
+                        )
+                        .Select(d => new ObjectDrop(d.Kind, schema, d.Name, d.ProviderType, d.Run))
                 );
                 foreach (var (copy, model) in tables)
                 {
@@ -143,6 +190,16 @@ public sealed partial class DmMigrator
             }
         }
     }
+
+    // A shared class can describe a view, function or sequence, and is no table then
+    private static bool IsObjectType(Type type) =>
+        type.GetCustomAttribute<DmTableAttribute>() is null
+        && (
+            type.GetCustomAttribute<DmViewAttribute>() is not null
+            || type.GetCustomAttribute<DmSequenceAttribute>() is not null
+            || type.GetCustomAttribute<DmProviderObjectAttribute>() is not null
+            || type.GetCustomAttributes<DmProviderFunctionAttribute>().Any()
+        );
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 

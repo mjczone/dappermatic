@@ -43,7 +43,15 @@ public partial class SqlServerMethods
             .ConfigureAwait(false);
         if (dependents.Count == 0)
         {
-            return new SqlServerChangeRefusals(table, [], [], statistics, referenced);
+            return await AddTriggerRefusalsAsync(
+                    new SqlServerChangeRefusals(table, [], [], statistics, referenced),
+                    db,
+                    table,
+                    release,
+                    tx,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
         }
 
         // The policies of the models step aside for a change, and those of the table go along with it when it is dropped
@@ -57,13 +65,14 @@ public partial class SqlServerMethods
         var stored = await GetStoredPoliciesAsync(db, table.SchemaName, table.TableName, null, tx, cancellationToken)
             .ConfigureAwait(false);
         var dropped = stored.Where(p => !p.CoversOtherTables).SelectMany(GetObjectIds).ToHashSet();
-        return new SqlServerChangeRefusals(
+        var refusals = new SqlServerChangeRefusals(
             table,
             [.. dependents.Where(d => !released.Contains(d.DependentId))],
             [.. dependents.Where(d => !dropped.Contains(d.DependentId))],
             statistics,
             referenced
         );
+        return await AddTriggerRefusalsAsync(refusals, db, table, release, tx, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

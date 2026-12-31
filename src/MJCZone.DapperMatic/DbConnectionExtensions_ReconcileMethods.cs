@@ -528,9 +528,10 @@ public static partial class DbConnectionExtensions
                 : new DmProviderElementPlan();
 
         // A policy keeps the database from dropping a column it uses, or changing its type. Those of the models step aside,
-        // and are created again below, or by the migrator.
+        // and are created again below, or by the migrator. MySQL has no transaction for that. When the change fails there, the
+        // next run creates them.
         var release =
-            (tx is not null || inTransaction)
+            (tx is not null || inTransaction || !methods.HasTransactionalSchemaChanges)
             && (ownsElements || relatedTables is { Count: > 0 })
             && (appliesElements || providerElementsFollow)
                 ? new DmChangeRelease(table, relatedTables ?? [], applyDrops)

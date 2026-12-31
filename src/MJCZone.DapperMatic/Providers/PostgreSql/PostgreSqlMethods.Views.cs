@@ -104,59 +104,50 @@ public partial class PostgreSqlMethods
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
-        var (permissionsSql, permissionsParameters) = SqlGetViewPermissions(schemaName, viewName);
-        var permissions = await QueryAsync<(string? role_name, string privilege, bool is_grantable)>(
-                db,
-                permissionsSql,
-                permissionsParameters,
-                tx: tx,
-                cancellationToken: cancellationToken
-            )
-            .ConfigureAwait(false);
 
-        await ExecuteTogetherAsync(
+        // Replacing it leaves the views that use it alone, but PostgreSQL then accepts only new columns at the end
+        var refusal = await TryChangeAsync(
                 db,
-                [
-                    SqlDropView(schemaName, viewName),
-                    SqlCreateView(schemaName, viewName, definition),
-                    .. options.Select(o => SqlSetViewOption(schemaName, viewName, o.name, o.value)),
-                    .. permissions.Select(p =>
-                        SqlGrantOnView(schemaName, viewName, p.role_name, p.privilege, p.is_grantable)
+                () =>
+                    ExecuteTogetherAsync(
+                        db,
+                        [
+                            SqlReplaceView(schemaName, viewName, definition),
+                            .. options.Select(o => SqlSetViewOption(schemaName, viewName, o.name, o.value)),
+                        ],
+                        tx,
+                        cancellationToken
                     ),
-                ],
                 tx,
                 cancellationToken
             )
             .ConfigureAwait(false);
-        return true;
-    }
-
-    /// <inheritdoc/>
-    public override async Task<bool> RenameViewIfExistsAsync(
-        IDbConnection db,
-        string? schemaName,
-        string viewName,
-        string newViewName,
-        IDbTransaction? tx = null,
-        CancellationToken cancellationToken = default
-    )
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(newViewName);
-        RequireSupportedName("view", newViewName);
-
-        if (!await DoesViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
+        if (refusal is null)
         {
-            return false;
+            return true;
         }
 
-        await ExecuteAsync(
+        var dropped = await ReadReleasedViewAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
+        return await InTransactionAsync(
                 db,
-                SqlRenameView(schemaName, viewName, newViewName),
-                tx: tx,
+                tx,
+                async transaction =>
+                {
+                    await ExecuteAsync(db, SqlDropView(schemaName, viewName), tx: transaction, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+                    await ExecuteAsync(
+                            db,
+                            SqlCreateView(schemaName, viewName, definition),
+                            tx: transaction,
+                            cancellationToken: cancellationToken
+                        )
+                        .ConfigureAwait(false);
+                    await RestoreViewAsync(db, dropped, transaction, cancellationToken).ConfigureAwait(false);
+                    return true;
+                },
                 cancellationToken: cancellationToken
             )
             .ConfigureAwait(false);
-        return true;
     }
 
     private async Task RequireSecurityInvokerAsync(IDbConnection db, IDbTransaction? tx, CancellationToken cancellationToken)

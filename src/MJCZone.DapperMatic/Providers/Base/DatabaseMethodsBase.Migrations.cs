@@ -8,10 +8,61 @@ namespace MJCZone.DapperMatic.Providers.Base;
 
 public abstract partial class DatabaseMethodsBase
 {
+    /// <inheritdoc/>
+    public virtual bool RefusesChangesUnderViews => false;
+
+    /// <inheritdoc/>
+    public virtual bool HasTransactionalSchemaChanges => true;
+
     /// <summary>
     /// Gets a value indicating whether a refused schema change leaves the connection usable without a savepoint.
     /// </summary>
     protected virtual bool SurvivesRefusalWithoutSavepoint => false;
+
+    /// <inheritdoc/>
+    public virtual Task<bool> CreateProviderObjectIfNotExistsAsync(
+        IDbConnection db,
+        DmProviderObject providerObject,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => throw new NotSupportedException($"{ProviderType} has no {providerObject?.Kind}.");
+
+    /// <inheritdoc/>
+    public virtual Task<bool> UpdateProviderObjectIfExistsAsync(
+        IDbConnection db,
+        DmProviderObject providerObject,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => throw new NotSupportedException($"{ProviderType} has no {providerObject?.Kind}.");
+
+    /// <inheritdoc/>
+    public virtual Task<bool> DropProviderObjectIfExistsAsync(
+        IDbConnection db,
+        string kind,
+        string? schemaName,
+        string objectName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => throw new NotSupportedException($"{ProviderType} has no {kind}.");
+
+    /// <inheritdoc/>
+    public virtual Task<IReadOnlyList<DmReleasedView>> ReleaseViewsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string relationName,
+        IReadOnlyCollection<string>? columnNames,
+        IReadOnlyCollection<(string? SchemaName, string ViewName)> views,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult<IReadOnlyList<DmReleasedView>>([]);
+
+    /// <inheritdoc/>
+    public virtual Task RestoreViewAsync(
+        IDbConnection db,
+        DmReleasedView view,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => Task.CompletedTask;
 
     /// <summary>
     /// Creates the scope of one migration run: its transaction, its lock and its connection settings.
@@ -55,7 +106,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        var savepoint = tx is null ? null : GetSavepointSql("dm_reconcile_alter");
+        var savepoint = tx is null ? null : NewSavepoint();
         var canRecover = tx is null || savepoint is not null || SurvivesRefusalWithoutSavepoint;
 
         async Task RunAsync(string? sql)
@@ -245,7 +296,7 @@ public abstract partial class DatabaseMethodsBase
         bool applyDrops,
         IDbTransaction? tx,
         CancellationToken cancellationToken = default
-    ) => Task.FromResult<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>>([]);
+    ) => ReleaseTriggersAsync(db, table, existingTableName, columnNames, applyDrops, tx, cancellationToken);
 
     /// <inheritdoc/>
     public virtual Task<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>> ReleaseColumnsAsync(
@@ -256,7 +307,11 @@ public abstract partial class DatabaseMethodsBase
         bool applyDrops,
         IDbTransaction? tx,
         CancellationToken cancellationToken = default
-    ) => Task.FromResult<IReadOnlyList<(DmTable Table, DmProviderElementChange Change)>>([]);
+    )
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return ReleaseTriggersAsync(db, table, table.TableName, columnNames, applyDrops, tx, cancellationToken);
+    }
 
     /// <summary>
     /// Runs work in the caller's transaction, or in one of its own when the caller has none. Work that fails is undone, where
@@ -444,6 +499,9 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken
     ) => Task.FromResult(true);
 
+    // A database goes back to the last savepoint of a name, and one can have others inside it, so each has its own
+    private (string Save, string Rollback, string? Release)? NewSavepoint() => GetSavepointSql($"dm_{Guid.NewGuid().ToString("N")[..24]}");
+
     /// <summary>
     /// Runs work in a transaction of the caller, and undoes it when it fails. SQL Server keeps the transaction open then, so a
     /// caller that commits would otherwise keep half of the work, such as a table that lost its policy.
@@ -455,8 +513,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken
     )
     {
-        // SQL Server goes back to the last savepoint of a name, and this one can have others inside it
-        if (GetSavepointSql($"dm_{Guid.NewGuid().ToString("N")[..24]}") is not { } savepoint)
+        if (NewSavepoint() is not { } savepoint)
         {
             return await work().ConfigureAwait(false);
         }

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Text;
 using MJCZone.DapperMatic.Models;
 
@@ -107,16 +108,27 @@ public abstract partial class DatabaseMethodsBase
                         return false;
                     }
 
-                    await ApplyProviderElementsAsync(
-                            db,
-                            table,
-                            applyChanges: true,
-                            applySharedChanges: false,
-                            applyDrops: false,
-                            own,
-                            cancellationToken
-                        )
-                        .ConfigureAwait(false);
+                    try
+                    {
+                        await ApplyProviderElementsAsync(
+                                db,
+                                table,
+                                applyChanges: true,
+                                applySharedChanges: false,
+                                applyDrops: false,
+                                own,
+                                cancellationToken
+                            )
+                            .ConfigureAwait(false);
+                    }
+                    catch (DbException) when (!HasTransactionalSchemaChanges)
+                    {
+                        // Nothing else undoes it, and the next call would leave a table that exists as it is
+                        await DropOnlyTableIfExistsAsync(db, table.SchemaName, table.TableName, own, cancellationToken)
+                            .ConfigureAwait(false);
+                        throw;
+                    }
+
                     return true;
                 },
                 cancellationToken: cancellationToken

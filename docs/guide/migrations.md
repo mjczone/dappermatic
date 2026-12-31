@@ -26,13 +26,15 @@ The migrator compares each model with its table and makes these changes:
 - It [replaces an index](#changing-an-index) when you change it in the model.
 - It [updates a generated column](#changing-a-generated-column) when you change its expression in the model.
 - It drops what you [declare as dropped](#dropping-columns-constraints-indexes-and-tables).
+- It creates and updates the [triggers](./triggers) on your models.
+- It creates and updates the [views, functions and sequences that you register](#views-functions-and-sequences).
 - It creates and updates the [row-level security policies and permissions on your models](./row-level-security#policies-on-models). On MySQL and MariaDB, filtered views take the place of policies.
 
 It does not do the following:
 
 - **It does not drop anything that you only remove from a model.** The column, index or constraint stays in the database until you [declare it as dropped](#dropping-columns-constraints-indexes-and-tables).
 - **It does not change your data.** Write your own code to fill a new column, split a column or insert seed data. Run that code after `MigrateAsync`.
-- **It does not manage views.**
+- **It does not touch views, functions and sequences that you do not register.** They can still [stop a change, or stop working after it](#views-triggers-functions-and-procedures).
 - **It does not change a collation**, unless you [turn that on](#changing-a-collation).
 
 This comparison is called *reconciliation*. You can also reconcile a single table without the migrator. See [Reconciliation Methods](./extension-methods/reconciliation-methods) for the full rules.
@@ -60,6 +62,75 @@ You can register tables in any order. The migrator adds foreign keys last, so tw
 You cannot register two models for the same table.
 
 If you publish a trimmed application, use `AddTable<T>()`. Trimming can remove classes that an assembly scan would otherwise find.
+
+## Views, functions and sequences
+
+The migrator can also manage your views, functions and sequences. Describe them [with classes](./data-annotations#dmviewattribute) and register them:
+
+```csharp
+var migrator = new DmMigrator()
+    .AddTable<Customer>()
+    .AddView<ActiveCustomer>()
+    .AddFunction<FullName>()
+    .AddSequence<InvoiceNumbers>()
+    .AddMaterializedView<CustomerTotal>(); // only PostgreSQL has these
+```
+
+You can also pass a `DmView`, a `DmSequence`, or a function such as `DmPostgreSqlFunction`. To register every class in an assembly that describes one of these, use `AddObjectsFromAssembly`. For tables, `AddTablesFromAssembly` stays the method to use.
+
+On each run, the migrator creates what is missing and updates what you changed in your code. As for tables, it saves a fingerprint and does nothing if the fingerprint is the same.
+
+The order in which you register them does not matter. The migrator works in this order:
+
+1. Sequences and functions, because tables can use them
+2. Tables
+3. Functions that use a new table, views and materialized views, in the order in which they need each other
+4. Policies and triggers
+
+### When a column changes under a view
+
+PostgreSQL refuses to change or drop a column that a view uses. If all the views that use it are registered, the migrator drops them, changes the column, and creates them again. Their outcome is `Recreated`. Views that use only other columns of the table stay as they are.
+
+- **If a view that you did not register also uses the column, nothing is dropped.** The change is `Blocked`, as before.
+- **If a view cannot be created again, the run fails and nothing changes.** For example, the view still reads a column that you dropped.
+- **The new view keeps what your code does not describe:** its owner, permissions, comments, options, defaults, triggers and rules. The user who runs the migrator must be allowed to give the view to its owner.
+- **A materialized view runs its query again.** This can take a while.
+
+The other databases do not refuse the change. If you rename or drop a column that a view uses, change the SQL of the view in the same release.
+
+### What a database does not have
+
+- A function for another database is ignored, and so is a materialized view on SQL Server, MySQL, MariaDB and SQLite.
+- A sequence on MySQL or SQLite gets the outcome `NotSupported`. This is not an error.
+
+### Checking what happened
+
+`result.Objects` has an entry for each one, with its `State`, its `Outcome` and, if the database refused it, the reason in `Blocked`:
+
+| Outcome | Meaning |
+|---------|---------|
+| `Unchanged` | Your code has not changed. |
+| `Created`, `Updated` | The migrator created or changed it. |
+| `Recreated` | The view had to be dropped for a change to something that it uses, and was created again. |
+| `NotSupported` | The database cannot have it. |
+| `Pending` | The database refused it. The old one stays, and the next run tries again. |
+| `Superseded` | A newer version of the application changed it. The migrator left it alone. |
+
+`Superseded` protects you when the old and new versions of your application run at the same time: the old version does not put the old view back. For the same reason, going back to an earlier definition does nothing by itself. Run the migrator once with `force: true`.
+
+### Dropping
+
+If you only stop registering a view, it stays in the database. Declare it as dropped:
+
+```csharp
+var migrator = new DmMigrator()
+    .DropView("app", "old_customers")
+    .DropFunction("app", "old_total")
+    .DropSequence("app", "old_numbers")
+    .DropMaterializedView("app", "old_totals");
+```
+
+As for tables, each one is dropped once. If something still uses it, the next run tries again. To drop another one with the same name later, use a [hook](#dropping-and-creating-a-view-around-a-run). `result.ObjectDrops` lists what happened. On PostgreSQL, name the types of the parameters if several functions have the name: `DropFunction("app", "total(integer)")`.
 
 ## How the migrator detects changes
 
@@ -256,7 +327,7 @@ var migrator = new DmMigrator()
     .DropTable("app", "old_orders");
 ```
 
-The migrator drops a table once and saves this in the ledger. If you create a table with the same name later, the migrator does not drop it, even with `force: true`.
+The migrator drops a table once and saves this in the ledger. If you create a table with the same name later, the migrator does not drop it, even with `force: true`. To drop that one too, call `DropTableIfExistsAsync` in a [hook](#dropping-and-creating-a-view-around-a-run).
 
 You can delete a declaration when every one of your databases has been migrated. Until then, keep it.
 
@@ -280,7 +351,13 @@ If something still uses a column or table, the migrator does not drop it. It rep
 | MySQL, MariaDB | Nothing else. A view that uses the column or table fails when you query it. |
 | SQLite | For a column, a trigger on the same table that uses it. Views, and triggers on other tables, fail when you use them. |
 
-To drop a view first, use a [hook](#dropping-and-creating-a-view-around-a-run). Hooks run for the tables in your models, and not for a table that you drop.
+A view that you [registered](#views-functions-and-sequences) does not stop a drop: the migrator creates it again afterwards. If the view no longer uses the column, change it in the same release.
+
+#### Dropping or renaming a column that a trigger uses
+
+On SQL Server, MySQL and MariaDB, the database lets you drop or rename a column that a trigger uses. After that, every write that runs the trigger fails. The migrator therefore looks at the triggers first. If a trigger that is not in your model names the column, it does not make the change, and lists the trigger in `Blocked`. Change or drop the trigger, or [declare it on your model](./triggers).
+
+The migrator looks only at the triggers of the table itself. It does not find a trigger on another table that uses the column.
 
 ### When to drop
 
@@ -330,8 +407,9 @@ The result itself has these properties:
 |----------|----------|
 | `Tables` | Every entry |
 | `Reconciled`, `Pending`, `Superseded` | The entries with that outcome |
+| `Objects`, `ObjectDrops` | The [views, functions and sequences](#views-functions-and-sequences) that you registered, or declared as dropped |
 | `TableDrops` | The tables that you [declared as dropped](#dropping-columns-constraints-indexes-and-tables) |
-| `IsComplete` | `true` if no table is `Pending` |
+| `IsComplete` | `true` if nothing is `Pending`, and nothing that you declared as dropped is blocked |
 | `LedgerCreated` | `true` if this run created the ledger |
 | `LockTaken` | `false` if no model had changed, so that the run did not need the lock |
 
@@ -390,7 +468,7 @@ Each table has a `Status`:
 
 `plan.HasChanges` is `true` if a run would do anything.
 
-`plan.TablesToDrop` lists the tables that you declared with `DropTable` and that no run has dropped yet.
+`plan.TablesToDrop` lists the tables that you declared with `DropTable` and that no run has dropped yet. `plan.Objects` and `plan.ObjectsToDrop` do the same for views, functions and sequences.
 
 The plan lists tables, not individual changes. To see the changes for one table, use [`GetTableReconciliationPlanAsync`](./extension-methods/reconciliation-methods#gettablereconciliationplanasync).
 
@@ -421,13 +499,13 @@ If you share the connections of an `NpgsqlDataSource`, open a new connection aft
 
 ## Views, triggers, functions and procedures
 
-DapperMatic does not know which views, triggers, functions and procedures use your tables. They can affect a migration in two ways: the database refuses the change, or the change succeeds and the object stops working.
+This section is about what you do not register with the migrator or declare on a model. Such views, triggers, functions and procedures can affect a migration in two ways: the database refuses the change, or the change succeeds and the object stops working. To avoid both, [register your views](#views-functions-and-sequences) and [declare your triggers](./triggers).
 
 ### Changing a column
 
 | Database | What happens |
 |----------|--------------|
-| PostgreSQL | The database refuses to change the type of a column that is used by a view, a materialized view, a row-level security policy, or a trigger declared with `UPDATE OF` that column. The table becomes `Pending`. A policy that is [on the model](./row-level-security#policies-on-your-models) does not block the change. |
+| PostgreSQL | The database refuses to change the type of a column that is used by a view, a materialized view, a row-level security policy, or a trigger declared with `UPDATE OF` that column, or whose condition uses it. The table becomes `Pending`. A policy that is [on the model](./row-level-security#policies-on-your-models) does not block the change. |
 | SQL Server | The database refuses to change a column that is used by a computed column, a security policy, the filter of an index, or a view or function created `WITH SCHEMABINDING`. The table becomes `Pending`. A policy in your models does not block the change: the migrator drops it and creates it again. Other views keep the old column length until you run `sp_refreshview`. |
 | MySQL, MariaDB | Views, triggers and procedures do not block the change. |
 | SQLite | Views and triggers do not block the change. |
@@ -447,7 +525,7 @@ If the migrator's user is a member of `db_owner`, you do not need to do anything
 
 ### Dropping and creating a view around a run
 
-The solution is the same in each case: drop the object before the change, and create it again afterwards. Use hooks to do this. `BeforeChanges` runs your code before the first change. `AfterChanges` runs it after the last change.
+If you do not register a view, you can use hooks. The solution is the same in each case: drop the object before the change, and create it again afterwards. `BeforeChanges` runs your code before the first change. `AfterChanges` runs it after the last change.
 
 ```csharp
 var migrator = new DmMigrator()
@@ -469,18 +547,15 @@ These hooks run only when the migrator checks the `customers` table. If the mode
 
 Always pass `hook.Transaction`. The hook then belongs to the migrator's transaction, and other connections do not see the change until the run commits.
 
-DapperMatic has no methods for triggers, functions and procedures. Use `hook.ExecuteAsync` to run your own SQL:
+DapperMatic has no methods for procedures. Use `hook.ExecuteAsync` to run your own SQL:
 
 ```csharp
-migrator
-    .BeforeChanges<Customer>(hook =>
-        hook.ExecuteAsync("DROP TRIGGER IF EXISTS customers_audit ON customers"))
-    .AfterChanges<Customer>(hook =>
-        hook.ExecuteAsync(
-            """
-            CREATE TRIGGER customers_audit AFTER UPDATE OF email ON customers
-            FOR EACH ROW EXECUTE FUNCTION write_audit()
-            """));
+migrator.AfterChanges<Customer>(hook =>
+    hook.ExecuteAsync(
+        """
+        CREATE OR ALTER PROCEDURE clean_customers AS
+        DELETE FROM customers WHERE status = 'closed'
+        """));
 ```
 
 `CreateViewIfNotExistsAsync` cannot create a view `WITH SCHEMABINDING`. Use `hook.ExecuteAsync` for these views too.
@@ -528,7 +603,7 @@ Note these points:
 
 - **A hook can run more than once.** The migrator runs hooks again after a deadlock, and on every run while a table is `Pending`. Use `IfExists` and `IfNotExists` methods.
 - **If a hook throws an exception, the run fails.** PostgreSQL, SQL Server and SQLite roll back everything, including your hooks' changes. MySQL and MariaDB do not roll back, so a dropped view stays dropped until the next successful run creates it.
-- **A change to the view's SQL alone does not run the hooks.** The migrator compares only the table models. To apply it, run the migrator once with `force: true`.
+- **A change to the view's SQL alone does not run the hooks.** The migrator compares only what you registered. Register the view, or run the migrator once with `force: true`.
 - **If you rename a column**, update the view's SQL in the same release.
 - **If a view uses two tables**, add the hooks for both, because either table can change alone.
 
@@ -630,6 +705,7 @@ This has two consequences:
 
 - The migrator updates the shared schema first. It then updates up to `maxParallelism` schemas at the same time.
 - It creates any schema that does not exist.
+- Views, functions and sequences follow the same rule as tables: those declared with `Shared` go to the shared schema, and all others to every schema in the list. Write `{schema}` before each name in their SQL. A view in a tenant's schema that uses a shared table blocks changes to the columns that it uses, because the run of the shared schema does not know it.
 - Hooks run in each schema. `hook.SchemaName` is the schema that the migrator is updating. DapperMatic does not change your own SQL, so put the schema name before each table name. This includes the `SELECT` of a view: `$"SELECT id, email FROM {hook.SchemaName}.customers"`.
 - Each schema has its own ledger, lock and transaction. If one schema fails, the others continue.
 - A tenant can use the shared schema for its own tables. To allow this, include the shared schema in the list.
@@ -671,7 +747,7 @@ You do not need to edit the ledger, but you can read it to see when the migrator
 
 | Column | Contents |
 |--------|----------|
-| `table_key` | The schema and table name in lowercase. This is the primary key. |
+| `table_key` | The schema and table name in lowercase. For a view, function or sequence, the kind comes first, such as `view:public.active_customers`. This is the primary key. |
 | `schema_name` | The schema name. |
 | `table_name` | The table name. |
 | `model_hash` | The fingerprint of the last model that the migrator applied, `pending` if there is none yet, or `dropped` for a table that the migrator dropped. |

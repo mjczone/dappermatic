@@ -42,11 +42,12 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentNullException.ThrowIfNull(view);
         return await CreateViewIfNotExistsAsync(
                 db,
                 view.SchemaName,
                 view.ViewName,
-                view.Definition,
+                view.GetDefinition(ProviderType),
                 tx,
                 cancellationToken
             )
@@ -181,13 +182,34 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        if (!await DropViewIfExistsAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
+        if (!await DoesViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
 
-        return await CreateViewIfNotExistsAsync(db, schemaName, viewName, definition, tx, cancellationToken)
+        // Together, so that the view stays as it was when the database refuses the new definition
+        await ExecuteTogetherAsync(db, SqlUpdateView(schemaName, viewName, definition), tx, cancellationToken)
             .ConfigureAwait(false);
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public virtual Task<bool> UpdateViewIfExistsAsync(
+        IDbConnection db,
+        DmView view,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        return UpdateViewIfExistsAsync(
+            db,
+            view.SchemaName,
+            view.ViewName,
+            view.GetDefinition(ProviderType),
+            tx,
+            cancellationToken
+        );
     }
 
     /// <summary>
@@ -247,11 +269,13 @@ public abstract partial class DatabaseMethodsBase
             return false;
         }
 
-        await DropViewIfExistsAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
-
-        await CreateViewIfNotExistsAsync(db, schemaName, newViewName, view.Definition, tx, cancellationToken)
+        await ExecuteTogetherAsync(
+                db,
+                SqlRenameView(schemaName, viewName, newViewName, view.Definition),
+                tx,
+                cancellationToken
+            )
             .ConfigureAwait(false);
-
         return true;
     }
 }

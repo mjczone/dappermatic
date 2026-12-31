@@ -1,13 +1,14 @@
 using System.Data;
 using System.Runtime.CompilerServices;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 
 namespace MJCZone.DapperMatic.Providers.SqlServer;
 
 /// <summary>
 /// What only SQL Server can do, for one connection. Get it with <c>db.SqlServer()</c>.
 /// </summary>
-public sealed class SqlServerConnectionMethods
+public sealed class SqlServerConnectionMethods : DatabaseConnectionMethods<DmSqlServerTrigger, DmSqlServerFunction>
 {
     private readonly IDbConnection _db;
     private readonly ISqlServerMethods _methods;
@@ -18,6 +19,7 @@ public sealed class SqlServerConnectionMethods
     /// <param name="db">The database connection.</param>
     /// <param name="methods">The SQL Server methods.</param>
     internal SqlServerConnectionMethods(IDbConnection db, ISqlServerMethods methods)
+        : base(db, methods)
     {
         _db = db;
         _methods = methods;
@@ -1477,4 +1479,120 @@ public sealed class SqlServerConnectionMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => _methods.DropUserIfExistsAsync(_db, userName, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a trigger if it does not exist.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="timing">When the trigger runs.</param>
+    /// <param name="events">What the trigger runs for.</param>
+    /// <param name="body">The body, in Transact-SQL.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the trigger was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateTriggerIfNotExistsAsync<T>(
+        string triggerName,
+        DmSqlServerTriggerTiming timing,
+        DmSqlServerTriggerEvents events,
+        string body,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => CreateTriggerIfNotExistsAsync(typeof(T), triggerName, timing, events, body, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a trigger if it does not exist.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="timing">When the trigger runs.</param>
+    /// <param name="events">What the trigger runs for.</param>
+    /// <param name="body">The body, in Transact-SQL.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the trigger was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateTriggerIfNotExistsAsync(
+        Type type,
+        string triggerName,
+        DmSqlServerTriggerTiming timing,
+        DmSqlServerTriggerEvents events,
+        string body,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return CreateTriggerIfNotExistsAsync(schemaName, tableName, triggerName, timing, events, body, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates a trigger if it does not exist.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="timing">When the trigger runs.</param>
+    /// <param name="events">What the trigger runs for.</param>
+    /// <param name="body">The body, in Transact-SQL.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the trigger was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateTriggerIfNotExistsAsync(
+        string? schemaName,
+        string tableName,
+        string triggerName,
+        DmSqlServerTriggerTiming timing,
+        DmSqlServerTriggerEvents events,
+        string body,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        CreateTriggerIfNotExistsAsync(
+            schemaName,
+            tableName,
+            new DmSqlServerTrigger(triggerName, timing, events, body),
+            tx,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Creates a function if it does not exist.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function, or null for the default schema.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <param name="returns">The type of the result, such as <c>int</c>. <c>TABLE</c> is for a function that is one query, and <c>@result TABLE (id int)</c> for one with several statements.</param>
+    /// <param name="body">The statements of the function, without <c>BEGIN</c> and <c>END</c>. With <c>TABLE</c>, only the query.</param>
+    /// <param name="parameters">The parameters as SQL, without the parentheses around them.</param>
+    /// <param name="isSchemaBound">Whether SQL Server refuses to change what the function uses.</param>
+    /// <param name="returnsNullOnNullInput">Whether the result is null as soon as one argument is null, without running the function.</param>
+    /// <param name="executeAs">Whose permissions the function uses: <c>OWNER</c> or the name of a user. The default is the caller.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the function was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateFunctionIfNotExistsAsync(
+        string? schemaName,
+        string functionName,
+        string returns,
+        string body,
+        string? parameters = null,
+        bool isSchemaBound = false,
+        bool returnsNullOnNullInput = false,
+        string? executeAs = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        CreateFunctionIfNotExistsAsync(
+            new DmSqlServerFunction(
+                schemaName,
+                functionName,
+                returns,
+                body,
+                parameters,
+                isSchemaBound,
+                returnsNullOnNullInput,
+                executeAs
+            ),
+            tx,
+            cancellationToken
+        );
 }

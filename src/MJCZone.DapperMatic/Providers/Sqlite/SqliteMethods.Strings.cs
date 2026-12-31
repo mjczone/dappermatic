@@ -363,4 +363,62 @@ public partial class SqliteMethods
         return viewDefinition;
     }
     #endregion // View Strings
+
+    #region Trigger Strings
+
+    /// <inheritdoc/>
+    protected override (string sql, object parameters) SqlGetTablesWithTriggers(string? schemaName) =>
+        ("SELECT DISTINCT tbl_name FROM sqlite_master WHERE type = 'trigger'", new { });
+
+    /// <summary>
+    /// Creates SQL that gets the triggers on a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="triggerNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetTriggers(
+        string? schemaName,
+        string tableName,
+        string? triggerNameFilter = null
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(triggerNameFilter) ? null : ToLikeString(triggerNameFilter);
+        var sql = $"""
+            SELECT name, sql
+            FROM sqlite_master
+            WHERE type = 'trigger' AND tbl_name = @tableName COLLATE NOCASE
+                {(where is null ? string.Empty : "AND name LIKE @where")}
+            ORDER BY name
+            """;
+        return (sql, new { tableName = NormalizeName(tableName), where });
+    }
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlCreateTrigger(string? schemaName, string tableName, DmProviderTrigger trigger)
+    {
+        var own = (DmSqliteTrigger)trigger;
+        if (own.When is not null)
+        {
+            SqlExpressionValidator.ValidateCondition(own.When, nameof(trigger));
+        }
+
+        var columns = own.UpdateOf.Count == 0 ? string.Empty : $" OF {string.Join(", ", own.UpdateOf.Select(QuoteName))}";
+        return
+        [
+            $"CREATE TRIGGER {QuoteName(own.Name)} {own.Timing.ToString().ToUpperInvariant()} {own.Event.ToString().ToUpperInvariant()}{columns}"
+                + $" ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)} FOR EACH ROW"
+                + (own.When is null ? string.Empty : $" WHEN ({ReplaceSchemaPlaceholder(schemaName, own.When)})")
+                + $" BEGIN\n{ReplaceSchemaPlaceholder(schemaName, own.Body!)}\nEND",
+        ];
+    }
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlDropTrigger(string? schemaName, string tableName, DmProviderTrigger stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        return [$"DROP TRIGGER {QuoteStoredName(stored.Name)}"];
+    }
+
+    #endregion // Trigger Strings
 }

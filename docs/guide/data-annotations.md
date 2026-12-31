@@ -46,8 +46,8 @@ await connection.CreateTableIfNotExistsAsync(userTable);
         u.email,
         u.full_name,
         COUNT(o.order_id) as OrderCount
-    FROM {0}.app_users u
-    LEFT JOIN {0}.orders o ON u.user_id = o.user_id
+    FROM {schema}.app_users u
+    LEFT JOIN {schema}.orders o ON u.user_id = o.user_id
     WHERE u.created_at >= DATEADD(month, -1, GETDATE())
     GROUP BY u.user_id, u.email, u.full_name",
     schemaName: "dbo",
@@ -430,7 +430,7 @@ Defines a database view with its SQL definition.
         u.Username,
         u.Email,
         u.CreatedAt
-    FROM {0}.Users u 
+    FROM {schema}.Users u
     WHERE u.IsActive = 1", 
     schemaName: "dbo", 
     viewName: "ActiveUsers")]
@@ -447,9 +447,39 @@ DmView view = DmViewFactory.GetView(typeof(ActiveUserView));
 ```
 
 **Parameters:**
-- `definition` (required) - SQL definition for the view (use `{0}` for schema placeholder)
+- `definition` (required) - SQL definition for the view (`{schema}` stands for the schema of the view)
 - `schemaName` (optional) - The database schema name
 - `viewName` (optional) - The view name (defaults to class name)
+
+Do not use SQL comments in the definition. DapperMatic refuses them.
+
+The view methods accept the class directly, such as `CreateViewIfNotExistsAsync<ActiveUserView>()`. To let the migrator create and update the view, [register it](./migrations#views-functions-and-sequences).
+
+### DmSequenceAttribute
+
+Describes a [sequence](./extension-methods/sequence-methods) with a class:
+
+```csharp
+[DmSequence("app", "invoice_numbers", startValue: 1000)]
+public class InvoiceNumbers { }
+```
+
+### Functions
+
+Describes a function with a class. Functions differ too much between databases to share one description, so each database has its own attribute. Put more than one on a class to create the same function on several databases:
+
+```csharp
+[DmPostgreSqlFunction("full_name", "text", "SELECT a || ' ' || b", parameters: "a text, b text")]
+[DmSqlServerFunction("full_name", "nvarchar(200)", "RETURN @a + N' ' + @b", parameters: "@a nvarchar(99), @b nvarchar(99)")]
+[DmMySqlFunction("full_name", "varchar(200)", "RETURN CONCAT(a, ' ', b)", parameters: "a varchar(99), b varchar(99)", isDeterministic: true)]
+public class FullName { }
+```
+
+See the methods for [PostgreSQL](./extension-methods/postgresql-methods#functions), [SQL Server](./extension-methods/sql-server-methods#functions) and [MySQL](./extension-methods/mysql-methods#functions) for the details. SQLite has no functions in the database.
+
+### Materialized Views on PostgreSQL
+
+`[DmPostgreSqlMaterializedView]` describes a view that stores its rows. See [Materialized views](./extension-methods/postgresql-methods#materialized-views).
 
 ## Column Annotations
 
@@ -1071,6 +1101,10 @@ Some attributes are for one database only. For example, the attributes for Postg
 | `[DmPostgreSqlPolicy]` | A row-level security policy |
 | `[DmPostgreSqlRowSecurity]` | Row-level security without a policy, or for the owner too |
 | `[DmPostgreSqlGrant]` | Permissions for a role |
+| `[DmPostgreSqlTrigger]`, `[DmSqlServerTrigger]`, `[DmMySqlTrigger]`, `[DmSqliteTrigger]` | A [trigger](./triggers) on the table |
+| `[DmPostgreSqlDroppedTriggers]`, `[DmSqlServerDroppedTriggers]`, `[DmMySqlDroppedTriggers]`, `[DmSqliteDroppedTriggers]` | Triggers to drop |
+| `[DmPostgreSqlFunction]`, `[DmSqlServerFunction]`, `[DmMySqlFunction]` | A [function](#functions), on a class of its own |
+| `[DmPostgreSqlMaterializedView]` | A [materialized view](#materialized-views-on-postgresql), on a class of its own |
 | `[DmPostgreSqlExclusionConstraint]` | An [exclusion constraint](#exclusion-constraints-on-postgresql) |
 | `[DmPostgreSqlDroppedExclusionConstraints]` | Exclusion constraints to drop |
 | `[DmPostgreSqlDroppedPolicies]` | Policies to drop |

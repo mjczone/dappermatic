@@ -62,6 +62,8 @@ public partial class MySqlMethods
                 );
             }
         }
+
+        await ReadTriggersAsync(db, schemaName, tables, tx, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -90,12 +92,29 @@ public partial class MySqlMethods
                 cancellationToken
             )
             .ConfigureAwait(false);
-        foreach (var sql in statements)
+        async Task<DmProviderElementPlan> ExecuteAllAsync()
         {
-            await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+            foreach (var sql in statements)
+            {
+                await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            return plan;
         }
 
-        return plan;
+        return await (
+            table.ProviderElements.Exists(e => e is DmMySqlTrigger) && statements.Count > 0
+                ? KeepTriggersAsync(
+                    db,
+                    table.SchemaName,
+                    table.TableName,
+                    [.. table.ProviderElements.OfType<DmMySqlTrigger>().Where(t => plan.Changes.Any(c => c.Name == t.Name)).SelectMany(t => t.PreviousNames.Prepend(t.Name))],
+                    ExecuteAllAsync,
+                    tx,
+                    cancellationToken
+                )
+                : ExecuteAllAsync()
+        ).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -300,6 +319,21 @@ public partial class MySqlMethods
             }
         }
 
+        await RequireTriggerSupportAsync(db, own.OfType<DmProviderTrigger>(), tx, cancellationToken).ConfigureAwait(false);
+        await PlanTriggersAsync(
+                db,
+                table,
+                existingTableName,
+                applyChanges,
+                applyDrops,
+                changes,
+                statements,
+                drift,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
         var plan = new DmProviderElementPlan
         {
             Changes = changes,
@@ -366,7 +400,14 @@ public partial class MySqlMethods
         InvalidOperationException Refuse(string reason) => new($"The model for table '{table.TableName}' {reason}.");
 
         if (
-            own.Find(e => e is not DmMySqlFilteredView and not DmMySqlDroppedFilteredView and not DmMySqlGrant)
+            own.Find(e =>
+                e
+                    is not DmMySqlFilteredView
+                        and not DmMySqlDroppedFilteredView
+                        and not DmMySqlGrant
+                        and not DmMySqlTrigger
+                        and not DmDroppedTrigger
+            )
             is { } unknown
         )
         {

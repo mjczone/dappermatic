@@ -1049,11 +1049,7 @@ public partial class PostgreSqlMethods
         string Condition(string condition)
         {
             SqlExpressionValidator.ValidateCondition(condition, nameof(policy));
-            return condition.Replace(
-                "{schema}",
-                GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema),
-                StringComparison.Ordinal
-            );
+            return ReplaceSchemaPlaceholder(schemaName, condition);
         }
 
         var roles = policy.Roles.Count == 0 ? "PUBLIC" : string.Join(", ", policy.Roles.Select(QuoteRole));
@@ -1455,6 +1451,271 @@ public partial class PostgreSqlMethods
             + $" LANGUAGE sql STABLE AS $dm$ SELECT {body} $dm$";
     }
 
+    /// <summary>
+    /// Creates SQL that gets the functions of a schema.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="functionNameFilter">Optional filter for function names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetFunctions(string? schemaName, string? functionNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(functionNameFilter) ? null : ToLikeString(functionNameFilter);
+        var sql = $"""
+            SELECT
+                f.oid::bigint AS "Id",
+                s.nspname::text AS "SchemaName",
+                f.proname::text AS "FunctionName",
+                pg_catalog.pg_get_function_identity_arguments(f.oid) AS "IdentityArguments",
+                pg_catalog.pg_get_function_arguments(f.oid) AS "Parameters",
+                pg_catalog.pg_get_function_result(f.oid) AS "Returns",
+                COALESCE(pg_catalog.pg_get_function_sqlbody(f.oid), f.prosrc) AS "Body",
+                l.lanname::text AS "Language",
+                f.provolatile::text AS "Volatility",
+                f.proparallel::text AS "Parallel",
+                f.proisstrict AS "IsStrict",
+                f.prosecdef AS "IsSecurityDefiner",
+                (SELECT substr(c, 13) FROM unnest(f.proconfig) c WHERE c LIKE 'search\_path=%') AS "SearchPath",
+                NULLIF(
+                    concat_ws(
+                        ', ',
+                        CASE WHEN f.procost <> 100 THEN 'COST' END,
+                        CASE WHEN f.proretset AND f.prorows <> 1000 THEN 'ROWS' END,
+                        CASE WHEN f.proleakproof THEN 'LEAKPROOF' END,
+                        CASE WHEN f.prosupport::oid <> 0 THEN 'SUPPORT' END,
+                        CASE WHEN f.protrftypes IS NOT NULL THEN 'TRANSFORM' END,
+                        (SELECT string_agg('SET ' || split_part(c, '=', 1), ', ')
+                            FROM unnest(f.proconfig) c WHERE c NOT LIKE 'search\_path=%')
+                    ),
+                    ''
+                ) AS "OtherFeatures"
+            FROM pg_catalog.pg_proc f
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = f.pronamespace
+                INNER JOIN pg_catalog.pg_language l ON l.oid = f.prolang
+            WHERE lower(s.nspname) = lower(@schemaName) AND f.prokind = 'f' AND l.lanname NOT IN ('c', 'internal')
+                {(where is null ? string.Empty : "AND lower(f.proname) LIKE lower(@where)")}
+                AND f.prosrc NOT LIKE E'\n-- dapper\\_matic%'
+                AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_cast c WHERE c.castfunc = f.oid)
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_depend d
+                    WHERE d.classid = 'pg_catalog.pg_proc'::regclass AND d.objid = f.oid AND d.deptype = 'e'
+                )
+            ORDER BY f.proname, pg_catalog.pg_get_function_identity_arguments(f.oid)
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that finds the function with a name that has some types of parameters.
+    /// </summary>
+    /// <param name="named">A function that has the name.</param>
+    /// <param name="parameterTypes">The types of the parameters, with the parentheses around them.</param>
+    /// <returns>SQL query and parameters. The result is the number of the function, or null.</returns>
+    protected virtual (string sql, object parameters) SqlGetFunctionId(DmPostgreSqlFunction named, string parameterTypes) =>
+        (
+            "SELECT pg_catalog.to_regprocedure(@signature)::oid::bigint",
+            new { signature = $"{QualifyFunction(named)}{parameterTypes}" }
+        );
+
+    /// <inheritdoc/>
+    protected override string SqlCreateFunction(DmProviderFunction function) =>
+        SqlWriteFunction("CREATE", (DmPostgreSqlFunction)function);
+
+    /// <summary>
+    /// Creates SQL that creates or replaces a function.
+    /// </summary>
+    /// <param name="verb"><c>CREATE</c> or <c>CREATE OR REPLACE</c>.</param>
+    /// <param name="function">The function.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlWriteFunction(string verb, DmPostgreSqlFunction function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        var schemaName = function.SchemaName;
+        var options =
+            (function.Volatility == DmPostgreSqlFunctionVolatility.Volatile ? string.Empty : $" {function.Volatility.ToString().ToUpperInvariant()}")
+            + (function.IsStrict ? " STRICT" : string.Empty)
+            + (function.IsSecurityDefiner ? " SECURITY DEFINER" : string.Empty)
+            + (function.Parallel == DmPostgreSqlFunctionParallel.Unsafe ? string.Empty : $" PARALLEL {function.Parallel.ToString().ToUpperInvariant()}")
+            + (function.SearchPath is null ? string.Empty : $" SET search_path = {SqlSearchPath(ReplaceSchemaPlaceholder(schemaName, function.SearchPath))}");
+        return $"{verb} FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, function.FunctionName)}"
+            + $"({ReplaceSchemaPlaceholder(schemaName, function.Parameters ?? string.Empty)})"
+            + $" RETURNS {ReplaceSchemaPlaceholder(schemaName, function.Returns)}"
+            + $" LANGUAGE {QuoteStoredName(function.Language.ToLowerInvariant())}{options}"
+            + SqlFunctionBody(function, ReplaceSchemaPlaceholder(schemaName, function.Body!));
+    }
+
+    /// <summary>
+    /// Creates SQL for a temporary function with the parameters and the result of a declared one, but without its body.
+    /// </summary>
+    /// <param name="temporaryName">The name of the temporary function.</param>
+    /// <param name="function">The declared function.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateComparedFunction(string temporaryName, DmPostgreSqlFunction function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        return $"CREATE FUNCTION {TemporarySchema}.{temporaryName}"
+            + $"({ReplaceSchemaPlaceholder(function.SchemaName, function.Parameters ?? string.Empty)})"
+            + $" RETURNS {ReplaceSchemaPlaceholder(function.SchemaName, function.Returns)} LANGUAGE plpgsql AS 'begin end'";
+    }
+
+    /// <summary>
+    /// Creates SQL that finds the function that has the same name as a stored one, and the types of the parameters of a temporary one.
+    /// </summary>
+    /// <param name="temporaryName">The name of the temporary function.</param>
+    /// <param name="named">A stored function that has the name.</param>
+    /// <returns>SQL query and parameters. The result is the number of the function, or null.</returns>
+    protected virtual (string sql, object parameters) SqlFindSameFunction(string temporaryName, DmPostgreSqlFunction named)
+    {
+        ArgumentNullException.ThrowIfNull(named);
+        const string sql = """
+            SELECT f.oid::bigint
+            FROM pg_catalog.pg_proc f
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = f.pronamespace
+                INNER JOIN pg_catalog.pg_proc t ON t.proargtypes = f.proargtypes
+            WHERE s.nspname = @schemaName AND f.proname = @functionName AND t.proname = @temporaryName
+            """;
+        return (sql, new { schemaName = named.SchemaName, functionName = named.FunctionName, temporaryName });
+    }
+
+    /// <summary>
+    /// Creates SQL that drops the temporary function of a comparison.
+    /// </summary>
+    /// <param name="temporaryName">The name of the temporary function.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropComparedFunction(string temporaryName) => $"DROP FUNCTION {TemporarySchema}.{temporaryName}";
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlRenameFunction(DmProviderFunction stored, string newFunctionName) =>
+        [$"ALTER FUNCTION {QualifyWithArguments((DmPostgreSqlFunction)stored)} RENAME TO {QuoteName(newFunctionName)}"];
+
+    /// <inheritdoc/>
+    protected override string SqlDropFunction(DmProviderFunction stored) =>
+        $"DROP FUNCTION {QualifyWithArguments((DmPostgreSqlFunction)stored)}";
+
+    /// <summary>
+    /// Creates SQL that reads who can run a function, except its owner. It gives nothing when the permissions are the default ones.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <returns>SQL query and parameters. The role is null for everyone, and empty when nobody else can run the function.</returns>
+    protected virtual (string sql, object parameters) SqlGetFunctionPermissions(DmPostgreSqlFunction stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        const string sql = """
+            SELECT CASE WHEN a.grantee = f.proowner THEN '' ELSE r.rolname::text END AS role_name, bool_or(a.is_grantable) AS is_grantable
+            FROM pg_catalog.pg_proc f
+                CROSS JOIN LATERAL pg_catalog.aclexplode(f.proacl) a
+                LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+            WHERE f.oid = @id::bigint::oid
+            GROUP BY 1
+            ORDER BY 1
+            """;
+        return (sql, new { id = stored.StoredId });
+    }
+
+    /// <summary>
+    /// Creates SQL that writes the statements that give a function its owner and comment again, once it exists again.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <returns>SQL query and parameters. Each row is a statement.</returns>
+    protected virtual (string sql, object parameters) SqlGetFunctionRestoreStatements(DmPostgreSqlFunction stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        const string sql = """
+            WITH f AS (
+                SELECT p.oid, pg_catalog.pg_get_userbyid(p.proowner) AS owner_name,
+                    format('%I.%I(%s)', s.nspname, p.proname, pg_catalog.oidvectortypes(p.proargtypes)) AS full_name
+                FROM pg_catalog.pg_proc p
+                    INNER JOIN pg_catalog.pg_namespace s ON s.oid = p.pronamespace
+                WHERE p.oid = @id::bigint::oid
+            )
+            SELECT format('ALTER FUNCTION %s OWNER TO %I', f.full_name, f.owner_name) FROM f WHERE f.owner_name <> current_user
+            UNION ALL
+            SELECT format('COMMENT ON FUNCTION %s IS %L', f.full_name, pg_catalog.obj_description(f.oid, 'pg_proc'))
+            FROM f WHERE pg_catalog.obj_description(f.oid, 'pg_proc') IS NOT NULL
+            """;
+        return (sql, new { id = stored.StoredId });
+    }
+
+    /// <summary>
+    /// Creates the SQL statements that give a function the permissions it had.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <param name="permissions">What <see cref="SqlGetFunctionPermissions"/> has read.</param>
+    /// <returns>SQL statements.</returns>
+    protected virtual IReadOnlyList<string> SqlSetFunctionPermissions(
+        DmPostgreSqlFunction stored,
+        IReadOnlyCollection<(string? Role, bool IsGrantable)> permissions
+    )
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        ArgumentNullException.ThrowIfNull(permissions);
+        if (permissions.Count == 0)
+        {
+            return [];
+        }
+
+        var name = QualifyWithArguments(stored);
+        return
+        [
+            $"REVOKE ALL ON FUNCTION {name} FROM PUBLIC",
+            .. permissions
+                .Where(p => p.Role != string.Empty)
+                .Select(p =>
+                    $"GRANT EXECUTE ON FUNCTION {name} TO {(p.Role is null ? "PUBLIC" : QuoteStoredName(p.Role))}"
+                    + (p.IsGrantable ? " WITH GRANT OPTION" : string.Empty)
+                ),
+        ];
+    }
+
+    /// <summary>
+    /// Writes a search path. PostgreSQL gives an empty one as <c>""</c>, and does not accept that itself.
+    /// </summary>
+    /// <param name="searchPath">The search path.</param>
+    /// <returns>The value for <c>SET search_path</c>.</returns>
+    protected static string SqlSearchPath(string searchPath) => searchPath == "\"\"" ? "''" : searchPath;
+
+    /// <summary>
+    /// Writes the body of a function.
+    /// </summary>
+    /// <param name="function">The function.</param>
+    /// <param name="body">The body, with its schema filled in.</param>
+    /// <returns>The end of a <c>CREATE FUNCTION</c> statement.</returns>
+    protected static string SqlFunctionBody(DmPostgreSqlFunction function, string body)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        ArgumentNullException.ThrowIfNull(body);
+
+        // A body that is not a text: PostgreSQL has parsed it, and knows what it uses
+        if (
+            function.Language.Equals("sql", StringComparison.OrdinalIgnoreCase)
+            && (
+                body.StartsWith("RETURN ", StringComparison.OrdinalIgnoreCase)
+                || body.StartsWith("BEGIN ATOMIC", StringComparison.OrdinalIgnoreCase)
+            )
+        )
+        {
+            return $" {body}";
+        }
+
+        var tag = "$dm$";
+        for (var i = 1; body.Contains(tag, StringComparison.Ordinal); i++)
+        {
+            tag = FormattableString.Invariant($"$dm{i}$");
+        }
+
+        return $" AS {tag}{body}{tag}";
+    }
+
+    /// <summary>
+    /// Writes the name of a function that exists, with the types of its arguments.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <returns>The name, with its schema, in quotes.</returns>
+    protected string QualifyWithArguments(DmPostgreSqlFunction stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        return $"{QualifyFunction(stored)}({stored.StoredArguments})";
+    }
+
     #endregion // Function Strings
 
     #region View Strings
@@ -1509,47 +1770,6 @@ public partial class PostgreSqlMethods
         + $" SET ({QuoteStoredName(name)} = '{value.Replace("'", "''", StringComparison.Ordinal)}')";
 
     /// <summary>
-    /// Creates SQL that reads the permissions on a view, except those of its owner.
-    /// </summary>
-    /// <param name="schemaName">Schema name.</param>
-    /// <param name="viewName">View name.</param>
-    /// <returns>SQL query and parameters. The role of a permission for everyone is null.</returns>
-    protected virtual (string sql, object parameters) SqlGetViewPermissions(string? schemaName, string viewName)
-    {
-        const string sql = """
-            SELECT r.rolname::text AS role_name, a.privilege_type::text AS privilege, bool_or(a.is_grantable) AS is_grantable
-            FROM pg_catalog.pg_class v
-                INNER JOIN pg_catalog.pg_namespace s ON s.oid = v.relnamespace
-                CROSS JOIN LATERAL pg_catalog.aclexplode(v.relacl) a
-                LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
-            WHERE v.relkind = 'v' AND lower(s.nspname) = lower(@schemaName) AND lower(v.relname) = lower(@viewName)
-                AND a.grantee <> v.relowner
-            GROUP BY r.rolname, a.privilege_type
-            ORDER BY r.rolname, a.privilege_type
-            """;
-        return (sql, new { schemaName = NormalizeSchemaName(schemaName), viewName = NormalizeName(viewName) });
-    }
-
-    /// <summary>
-    /// Creates SQL that gives a permission on a view, as it was read from the database.
-    /// </summary>
-    /// <param name="schemaName">Schema name.</param>
-    /// <param name="viewName">View name.</param>
-    /// <param name="role">The role, or null for everyone.</param>
-    /// <param name="privilege">The permission.</param>
-    /// <param name="isGrantable">Whether the role can pass it on.</param>
-    /// <returns>SQL statement.</returns>
-    protected virtual string SqlGrantOnView(
-        string? schemaName,
-        string viewName,
-        string? role,
-        string privilege,
-        bool isGrantable
-    ) =>
-        $"GRANT {privilege} ON {GetSchemaQualifiedIdentifierName(schemaName, viewName)}"
-        + $" TO {(role is null ? "PUBLIC" : QuoteStoredName(role))}{(isGrantable ? " WITH GRANT OPTION" : string.Empty)}";
-
-    /// <summary>
     /// Creates SQL that makes a view use the permissions of the role that queries it, or those of its owner.
     /// </summary>
     /// <param name="schemaName">Schema name.</param>
@@ -1561,14 +1781,27 @@ public partial class PostgreSqlMethods
         + $" SET (security_invoker = {(isSecurityInvoker ? "true" : "false")})";
 
     /// <summary>
-    /// Creates SQL that renames a view. It keeps its options and permissions.
+    /// Creates SQL that replaces the query of a view.
     /// </summary>
     /// <param name="schemaName">Schema name.</param>
     /// <param name="viewName">View name.</param>
-    /// <param name="newViewName">The new name.</param>
+    /// <param name="definition">The query of the view.</param>
     /// <returns>SQL statement.</returns>
-    protected virtual string SqlRenameView(string? schemaName, string viewName, string newViewName) =>
-        $"ALTER VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} RENAME TO {QuoteName(newViewName)}";
+    protected virtual string SqlReplaceView(string? schemaName, string viewName, string definition)
+    {
+        SqlExpressionValidator.ValidateViewDefinition(definition, nameof(definition));
+        return $"CREATE OR REPLACE VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)}"
+            + $" AS {ReplaceSchemaPlaceholder(schemaName, definition)}";
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The view keeps its options and permissions.</remarks>
+    protected override IReadOnlyList<string> SqlRenameView(
+        string? schemaName,
+        string viewName,
+        string newViewName,
+        string definition
+    ) => [$"ALTER VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} RENAME TO {QuoteName(newViewName)}"];
 
     /// <summary>
     /// Creates SQL for a view that reads its tables with the permissions and policies of the role that queries it.
@@ -1581,7 +1814,7 @@ public partial class PostgreSqlMethods
     {
         SqlExpressionValidator.ValidateViewDefinition(definition, nameof(definition));
         return $"CREATE VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)}"
-            + $" WITH (security_invoker = true) AS {definition}";
+            + $" WITH (security_invoker = true) AS {ReplaceSchemaPlaceholder(schemaName, definition)}";
     }
 
     /// <summary>
@@ -1655,6 +1888,513 @@ public partial class PostgreSqlMethods
         );
     }
     #endregion // View Strings
+
+    #region Materialized View Strings
+
+    /// <summary>
+    /// Creates SQL that gets the materialized views of a schema.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewNameFilter">Optional filter for view names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetMaterializedViews(string? schemaName, string? viewNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(viewNameFilter) ? null : ToLikeString(viewNameFilter);
+        var sql = $"""
+            SELECT
+                s.nspname::text AS "SchemaName",
+                v.relname::text AS "ViewName",
+                pg_catalog.pg_get_viewdef(v.oid) AS "Definition",
+                v.relispopulated AS "IsPopulated",
+                array_to_string(v.reloptions, ', ') AS "Options",
+                NULLIF(
+                    concat_ws(
+                        ' and ',
+                        CASE WHEN v.reltablespace <> 0 THEN 'its tablespace' END,
+                        CASE WHEN am.amname <> current_setting('default_table_access_method') THEN 'its access method' END
+                    ),
+                    ''
+                ) AS "OtherFeatures"
+            FROM pg_catalog.pg_class v
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = v.relnamespace
+                LEFT JOIN pg_catalog.pg_am am ON am.oid = v.relam
+            WHERE v.relkind = 'm' AND lower(s.nspname) = lower(@schemaName)
+                {(where is null ? string.Empty : "AND lower(v.relname) LIKE lower(@where)")}
+            ORDER BY v.relname
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that creates a materialized view, without its indexes.
+    /// </summary>
+    /// <param name="view">The view.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateMaterializedView(DmPostgreSqlMaterializedView view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        SqlExpressionValidator.ValidateViewDefinition(view.Definition, nameof(view));
+        foreach (var option in view.Options.Where(o => !IndexOption().IsMatch(o.Trim())))
+        {
+            throw new ArgumentException($"'{option}' is not a valid option of a view. Write it as fillfactor=70.", nameof(view));
+        }
+
+        return $"CREATE MATERIALIZED VIEW {GetSchemaQualifiedIdentifierName(view.SchemaName, view.ViewName)}"
+            + (view.Options.Count == 0 ? string.Empty : $" WITH ({string.Join(", ", view.Options)})")
+            + $" AS {ReplaceSchemaPlaceholder(view.SchemaName, view.Definition).Trim().TrimEnd(';')}"
+            + (view.IsPopulated ? string.Empty : "\nWITH NO DATA");
+    }
+
+    /// <summary>
+    /// Creates SQL that runs the query of a materialized view again.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <param name="isConcurrent">Whether others can read the view during the refresh.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRefreshMaterializedView(string? schemaName, string viewName, bool isConcurrent) =>
+        $"REFRESH MATERIALIZED VIEW {(isConcurrent ? "CONCURRENTLY " : string.Empty)}"
+        + GetSchemaQualifiedIdentifierName(schemaName, viewName);
+
+    /// <summary>
+    /// Creates SQL that renames a materialized view.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <param name="newViewName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameMaterializedView(string? schemaName, string viewName, string newViewName) =>
+        $"ALTER MATERIALIZED VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} RENAME TO {QuoteName(newViewName)}";
+
+    /// <summary>
+    /// Creates SQL that drops a materialized view, but nothing that uses it.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropMaterializedView(string? schemaName, string viewName) =>
+        $"DROP MATERIALIZED VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)}";
+
+    /// <summary>
+    /// Creates SQL that finds the views that use a table or a view, and the views that use those. A view comes after the views that
+    /// use it.
+    /// </summary>
+    /// <param name="schemaName">The schema of the table or view.</param>
+    /// <param name="relationName">The name of the table or view.</param>
+    /// <param name="columnNames">Only the views that use one of these columns, and the views that use those. Null for all.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetDependentViews(
+        string? schemaName,
+        string relationName,
+        IReadOnlyCollection<string>? columnNames
+    )
+    {
+        const string sql = """
+            WITH RECURSIVE dependents AS (
+                SELECT t.oid, 0 AS depth
+                FROM pg_catalog.pg_class t
+                    INNER JOIN pg_catalog.pg_namespace s ON s.oid = t.relnamespace
+                WHERE s.nspname = @schemaName AND t.relname = @relationName
+                UNION
+                SELECT r.ev_class, u.depth + 1
+                FROM dependents u
+                    INNER JOIN pg_catalog.pg_depend d ON d.refobjid = u.oid AND d.refclassid = 'pg_catalog.pg_class'::regclass
+                        AND (u.depth > 0 OR @columnNames::text IS NULL OR d.refobjsubid = 0 OR d.refobjsubid IN (
+                            SELECT c.attnum FROM pg_catalog.pg_attribute c
+                            WHERE c.attrelid = u.oid AND c.attname = ANY (string_to_array(@columnNames::text, chr(10)))
+                        ))
+                        AND d.classid = 'pg_catalog.pg_rewrite'::regclass
+                    INNER JOIN pg_catalog.pg_rewrite r ON r.oid = d.objid AND r.ev_class <> u.oid
+            )
+            SELECT s.nspname::text AS schema_name, v.relname::text AS view_name, v.relkind::text AS kind
+            FROM dependents u
+                INNER JOIN pg_catalog.pg_class v ON v.oid = u.oid
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = v.relnamespace
+            WHERE u.depth > 0
+            GROUP BY s.nspname, v.relname, v.relkind
+            ORDER BY max(u.depth) DESC, s.nspname, v.relname
+            """;
+        return (
+            sql,
+            new
+            {
+                schemaName = NormalizeSchemaName(schemaName),
+                relationName = NormalizeName(relationName),
+                columnNames = columnNames is null ? null : string.Join('\n', columnNames.Select(NormalizeName)),
+            }
+        );
+    }
+
+    /// <summary>
+    /// Creates SQL that writes the statements that give a view everything that its query does not say again: its owner, options, column
+    /// defaults, permissions, comments, indexes, triggers and rules.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <returns>SQL query and parameters. Each row is a statement, and the columns it needs on lines of their own.</returns>
+    protected virtual (string sql, object parameters) SqlGetViewRestoreStatements(string? schemaName, string viewName)
+    {
+        const string sql = """
+            WITH v AS (
+                SELECT c.oid, c.relkind, c.relowner, c.relacl, c.reloptions, format('%I.%I', s.nspname, c.relname) AS full_name,
+                    CASE c.relkind WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'VIEW' END AS kind
+                FROM pg_catalog.pg_class c
+                    INNER JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+                WHERE s.nspname = @schemaName AND c.relname = @viewName AND c.relkind IN ('v', 'm')
+            ), grants AS (
+                SELECT v.full_name, a.privilege_type, '' AS column_list, NULL::text AS column_name, a.grantee, a.is_grantable
+                FROM v CROSS JOIN LATERAL pg_catalog.aclexplode(v.relacl) a
+                WHERE a.grantee <> v.relowner
+                UNION ALL
+                SELECT v.full_name, a.privilege_type, format(' (%I)', c.attname), c.attname::text, a.grantee, a.is_grantable
+                FROM v INNER JOIN pg_catalog.pg_attribute c ON c.attrelid = v.oid
+                    CROSS JOIN LATERAL pg_catalog.aclexplode(c.attacl) a
+                WHERE a.grantee <> v.relowner
+            )
+            SELECT r.statement, r.columns FROM (
+                SELECT 1 AS place, format('ALTER %s %s OWNER TO %I', v.kind, v.full_name, pg_catalog.pg_get_userbyid(v.relowner)) AS statement,
+                    NULL::text AS columns
+                FROM v WHERE pg_catalog.pg_get_userbyid(v.relowner) <> current_user
+                UNION ALL
+                SELECT 2, format('ALTER VIEW %s SET (%I = %L)', v.full_name, o.option_name, o.option_value), NULL
+                FROM v CROSS JOIN LATERAL pg_catalog.pg_options_to_table(v.reloptions) o
+                WHERE v.relkind = 'v'
+                UNION ALL
+                SELECT 2, format('ALTER VIEW %s ALTER COLUMN %I SET DEFAULT %s', v.full_name, c.attname, pg_catalog.pg_get_expr(d.adbin, d.adrelid)), c.attname
+                FROM v INNER JOIN pg_catalog.pg_attrdef d ON d.adrelid = v.oid
+                    INNER JOIN pg_catalog.pg_attribute c ON c.attrelid = d.adrelid AND c.attnum = d.adnum
+                UNION ALL
+                SELECT 3, format('GRANT %s%s ON %s TO %s%s', g.privilege_type, g.column_list, g.full_name,
+                    CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_catalog.pg_get_userbyid(g.grantee)) END,
+                    CASE WHEN g.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END), g.column_name
+                FROM grants g
+                UNION ALL
+                SELECT 4, CASE WHEN c.attname IS NULL THEN format('COMMENT ON %s %s IS %L', v.kind, v.full_name, d.description)
+                    ELSE format('COMMENT ON COLUMN %s.%I IS %L', v.full_name, c.attname, d.description) END, c.attname
+                FROM v INNER JOIN pg_catalog.pg_description d ON d.objoid = v.oid AND d.classoid = 'pg_catalog.pg_class'::regclass
+                    LEFT JOIN pg_catalog.pg_attribute c ON d.objsubid > 0 AND c.attrelid = v.oid AND c.attnum = d.objsubid
+                UNION ALL
+                SELECT 5, regexp_replace(pg_catalog.pg_get_indexdef(i.indexrelid), 'INDEX ', 'INDEX IF NOT EXISTS '), (
+                    SELECT string_agg(DISTINCT c.attname::text, chr(10))
+                    FROM pg_catalog.pg_depend d
+                        INNER JOIN pg_catalog.pg_attribute c ON c.attrelid = d.refobjid AND c.attnum = d.refobjsubid
+                    WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = i.indexrelid
+                        AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = v.oid
+                )
+                FROM v INNER JOIN pg_catalog.pg_index i ON i.indrelid = v.oid
+                UNION ALL
+                SELECT 6, pg_catalog.pg_get_triggerdef(t.oid), NULL
+                FROM v INNER JOIN pg_catalog.pg_trigger t ON t.tgrelid = v.oid AND NOT t.tgisinternal
+                UNION ALL
+                SELECT 7, pg_catalog.pg_get_ruledef(w.oid), NULL
+                FROM v INNER JOIN pg_catalog.pg_rewrite w ON w.ev_class = v.oid AND w.rulename <> '_RETURN'
+            ) r
+            ORDER BY r.place
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), viewName = NormalizeName(viewName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that lists the columns of a view.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="viewName">View name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetViewColumns(string? schemaName, string viewName)
+    {
+        const string sql = """
+            SELECT c.attname::text
+            FROM pg_catalog.pg_class v
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = v.relnamespace
+                INNER JOIN pg_catalog.pg_attribute c ON c.attrelid = v.oid
+            WHERE s.nspname = @schemaName AND v.relname = @viewName AND c.attnum > 0 AND NOT c.attisdropped
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), viewName = NormalizeName(viewName) });
+    }
+
+    /// <summary>
+    /// Creates SQL for a temporary view, which exists only to see how PostgreSQL writes its query.
+    /// </summary>
+    /// <param name="temporaryName">The name of the temporary view.</param>
+    /// <param name="schemaName">The schema of the view that the query is for.</param>
+    /// <param name="definition">The query.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateComparedView(string temporaryName, string? schemaName, string definition)
+    {
+        SqlExpressionValidator.ValidateViewDefinition(definition, nameof(definition));
+        return $"CREATE TEMPORARY VIEW {temporaryName} AS {ReplaceSchemaPlaceholder(schemaName, definition).Trim().TrimEnd(';')}";
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the query of a temporary view, as PostgreSQL has rewritten it.
+    /// </summary>
+    /// <param name="temporaryName">The name of the temporary view.</param>
+    /// <returns>SQL query.</returns>
+    protected virtual string SqlGetComparedView(string temporaryName) =>
+        $"SELECT pg_catalog.pg_get_viewdef('{TemporarySchema}.{temporaryName}'::regclass)";
+
+    #endregion // Materialized View Strings
+
+    #region Sequence Strings
+
+    /// <inheritdoc/>
+    protected override (string sql, object parameters) SqlGetSequences(string? schemaName, string? sequenceNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(sequenceNameFilter) ? null : ToLikeString(sequenceNameFilter);
+
+        // One number in the cache is PostgreSQL's default, and means that there is no cache
+        var sql = $"""
+            SELECT
+                s.nspname::text AS schema_name,
+                c.relname::text AS sequence_name,
+                pg_catalog.format_type(q.seqtypid, NULL) AS sql_type,
+                q.seqstart AS start_value,
+                q.seqincrement AS increment_by,
+                q.seqmin AS min_value,
+                q.seqmax AS max_value,
+                NULLIF(q.seqcache, 1)::int AS cache_size,
+                q.seqcycle AS is_cycling
+            FROM pg_catalog.pg_sequence q
+                INNER JOIN pg_catalog.pg_class c ON c.oid = q.seqrelid
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+            WHERE lower(s.nspname) = lower(@schemaName)
+                {(where is null ? string.Empty : "AND lower(c.relname) LIKE lower(@where)")}
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_depend d
+                    WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i')
+                        AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjsubid > 0
+                )
+            ORDER BY c.relname
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
+    }
+
+    /// <inheritdoc/>
+    protected override string SqlAlterSequence(DmSequence stored, DmSequence sequence) =>
+        $"ALTER SEQUENCE {GetSchemaQualifiedIdentifierName(sequence.SchemaName, stored.SequenceName)}"
+        + $" AS {SqlSequenceType(sequence.DotnetType)}{SqlSequenceStart(sequence)}{SqlSequenceOptions(sequence)}";
+
+    /// <inheritdoc/>
+    protected override string SqlSequenceCache(int cacheSize) => base.SqlSequenceCache(Math.Max(cacheSize, 1));
+
+    #endregion // Sequence Strings
+
+    #region Trigger Strings
+
+    /// <inheritdoc/>
+    protected override (string sql, object parameters) SqlGetTablesWithTriggers(string? schemaName)
+    {
+        const string sql = """
+            SELECT DISTINCT c.relname::text
+            FROM pg_catalog.pg_trigger t
+                INNER JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+            WHERE NOT t.tgisinternal AND t.tgparentid = 0 AND lower(s.nspname) = lower(@schemaName)
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName) });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the triggers on a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="triggerNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetTriggers(
+        string? schemaName,
+        string tableName,
+        string? triggerNameFilter = null
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(triggerNameFilter) ? null : ToLikeString(triggerNameFilter);
+        var sql = $"""
+            SELECT
+                t.tgname::text AS "Name",
+                t.tgtype::int AS "Type",
+                t.tgenabled::text AS "Enabled",
+                t.tgconstraint <> 0 AS "IsConstraint",
+                t.tgdeferrable AS "IsDeferrable",
+                t.tginitdeferred AS "IsInitiallyDeferred",
+                t.tgoldtable::text AS "OldTable",
+                t.tgnewtable::text AS "NewTable",
+                encode(t.tgargs, 'hex') AS "Arguments",
+                (
+                    SELECT string_agg(a.attname::text, ', ' ORDER BY k.position)
+                    FROM unnest(t.tgattr::int2[]) WITH ORDINALITY AS k(number, position)
+                        INNER JOIN pg_catalog.pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = k.number
+                ) AS "Columns",
+                pg_catalog.pg_get_triggerdef(t.oid) AS "Definition",
+                fs.nspname::text AS "FunctionSchema",
+                f.proname::text AS "FunctionName",
+                f.prosrc AS "FunctionSource",
+                f.prosecdef AS "IsSecurityDefiner",
+                (SELECT count(*) FROM pg_catalog.pg_trigger o WHERE o.tgfoid = t.tgfoid AND o.tgparentid = 0)::int AS "FunctionUses"
+            FROM pg_catalog.pg_trigger t
+                INNER JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+                INNER JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+                INNER JOIN pg_catalog.pg_proc f ON f.oid = t.tgfoid
+                INNER JOIN pg_catalog.pg_namespace fs ON fs.oid = f.pronamespace
+            WHERE NOT t.tgisinternal AND t.tgparentid = 0
+                AND lower(s.nspname) = lower(@schemaName) AND lower(c.relname) = lower(@tableName)
+                {(where is null ? string.Empty : "AND lower(t.tgname) LIKE lower(@where)")}
+            ORDER BY t.tgname
+            """;
+        return (sql, new { schemaName = NormalizeSchemaName(schemaName), tableName = NormalizeName(tableName), where });
+    }
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlCreateTrigger(string? schemaName, string tableName, DmProviderTrigger trigger)
+    {
+        var own = (DmPostgreSqlTrigger)trigger;
+        var function = own.Body is null
+            ? QuoteTriggerFunction(schemaName, own.Function!)
+            : GetSchemaQualifiedIdentifierName(schemaName, GetTriggerFunctionName(tableName, own.Name));
+        var statements = new List<string>();
+        if (own.Body is not null)
+        {
+            statements.Add(SqlCreateTriggerFunction(schemaName, function, own));
+        }
+
+        statements.Add(SqlCreateTrigger(schemaName, tableName, own, function));
+        if (!own.IsEnabled)
+        {
+            statements.Add(
+                $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} DISABLE TRIGGER {QuoteName(own.Name)}"
+            );
+        }
+
+        return statements;
+    }
+
+    /// <summary>
+    /// Creates SQL that creates a trigger for a function that exists.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="trigger">The trigger.</param>
+    /// <param name="qualifiedFunctionName">The function, with its schema and in quotes.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateTrigger(
+        string? schemaName,
+        string tableName,
+        DmPostgreSqlTrigger trigger,
+        string qualifiedFunctionName
+    )
+    {
+        ArgumentNullException.ThrowIfNull(trigger);
+        if (trigger.When is not null)
+        {
+            SqlExpressionValidator.ValidateCondition(trigger.When, nameof(trigger));
+        }
+
+        var columns = trigger.UpdateOf.Count == 0 ? string.Empty : $" OF {string.Join(", ", trigger.UpdateOf.Select(QuoteName))}";
+        var events = trigger
+            .Events.ToString()
+            .Split(", ")
+            .Select(e => e == nameof(DmPostgreSqlTriggerEvents.Update) ? $"UPDATE{columns}" : e.ToUpperInvariant());
+        var tables =
+            (trigger.OldTable is null ? string.Empty : $" OLD TABLE AS {QuoteName(trigger.OldTable)}")
+            + (trigger.NewTable is null ? string.Empty : $" NEW TABLE AS {QuoteName(trigger.NewTable)}");
+        var deferral =
+            trigger.IsInitiallyDeferred ? " DEFERRABLE INITIALLY DEFERRED"
+            : trigger.IsDeferrable ? " DEFERRABLE"
+            : string.Empty;
+        var arguments = trigger.Arguments.Select(a => $"'{a.Replace("'", "''", StringComparison.Ordinal)}'");
+        return $"CREATE {(trigger.IsConstraint ? "CONSTRAINT " : string.Empty)}TRIGGER {QuoteName(trigger.Name)}"
+            + $" {trigger.Timing.ToString().ToUpperInvariant()} {string.Join(" OR ", events)}"
+            + $" ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}{deferral}"
+            + (tables.Length == 0 ? string.Empty : $" REFERENCING{tables}")
+            + $" FOR EACH {(trigger.ForEachStatement ? "STATEMENT" : "ROW")}"
+            + (trigger.When is null ? string.Empty : $" WHEN ({ReplaceSchemaPlaceholder(schemaName, trigger.When)})")
+            + $" EXECUTE FUNCTION {qualifiedFunctionName}({string.Join(", ", arguments)})";
+    }
+
+    /// <summary>
+    /// Creates SQL that creates the function with the body of a trigger.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="qualifiedFunctionName">The function, with its schema and in quotes.</param>
+    /// <param name="trigger">The trigger.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateTriggerFunction(
+        string? schemaName,
+        string qualifiedFunctionName,
+        DmPostgreSqlTrigger trigger
+    )
+    {
+        ArgumentNullException.ThrowIfNull(trigger);
+        var source = ReplaceSchemaPlaceholder(schemaName, PostgreSqlTriggerSource.Write(trigger));
+        var tag = "$dm$";
+        for (var i = 1; source.Contains(tag, StringComparison.Ordinal); i++)
+        {
+            tag = FormattableString.Invariant($"$dm{i}$");
+        }
+
+        // Without its own search path, the function could be made to use another table of the same name
+        var security = trigger.IsSecurityDefiner
+            ? $" SECURITY DEFINER SET search_path = {GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema)}, pg_temp"
+            : string.Empty;
+        return $"CREATE FUNCTION {qualifiedFunctionName}() RETURNS trigger LANGUAGE plpgsql{security} AS {tag}{source}{tag}";
+    }
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlDropTrigger(string? schemaName, string tableName, DmProviderTrigger stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        var drop = $"DROP TRIGGER {QuoteStoredName(stored.Name)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}";
+        return stored is DmPostgreSqlTrigger { StoredFunction: { IsOwn: true } function }
+            ? [drop, SqlDropTriggerFunction(function.SchemaName, function.FunctionName)]
+            : [drop];
+    }
+
+    /// <summary>
+    /// Creates SQL that drops the function of a trigger.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function, exactly as it is stored.</param>
+    /// <param name="functionName">The name of the function, exactly as it is stored.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropTriggerFunction(string schemaName, string functionName) =>
+        $"DROP FUNCTION {QuoteStoredName(schemaName)}.{QuoteStoredName(functionName)}()";
+
+    /// <summary>
+    /// Creates SQL that renames the function of a trigger.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function, exactly as it is stored.</param>
+    /// <param name="functionName">The name of the function, exactly as it is stored.</param>
+    /// <param name="newFunctionName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameTriggerFunction(string schemaName, string functionName, string newFunctionName) =>
+        $"ALTER FUNCTION {QuoteStoredName(schemaName)}.{QuoteStoredName(functionName)}() RENAME TO {QuoteName(newFunctionName)}";
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlRenameTrigger(
+        string? schemaName,
+        string tableName,
+        DmProviderTrigger stored,
+        string newTriggerName
+    )
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        var rename =
+            $"ALTER TRIGGER {QuoteStoredName(stored.Name)} ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+            + $" RENAME TO {QuoteName(newTriggerName)}";
+        var functionName = GetTriggerFunctionName(tableName, newTriggerName);
+        return stored is DmPostgreSqlTrigger { StoredFunction: { IsOwn: true } function } && function.FunctionName != functionName
+            ? [rename, SqlRenameTriggerFunction(function.SchemaName, function.FunctionName, functionName)]
+            : [rename];
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the definition of the trigger on a temporary table, as PostgreSQL has rewritten it.
+    /// </summary>
+    /// <param name="temporaryTableName">The name of the temporary table.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlGetComparedTrigger(string temporaryTableName) =>
+        "SELECT pg_catalog.pg_get_triggerdef(oid) FROM pg_catalog.pg_trigger WHERE NOT tgisinternal"
+        + $" AND tgrelid = '{GetSchemaQualifiedIdentifierName(TemporarySchema, temporaryTableName)}'::regclass";
+
+    #endregion // Trigger Strings
 
     #region Type Strings
 

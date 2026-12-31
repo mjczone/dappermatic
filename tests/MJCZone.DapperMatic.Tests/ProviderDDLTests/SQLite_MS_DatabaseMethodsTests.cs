@@ -4,7 +4,7 @@ using Xunit.Abstractions;
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
 public class SQLite_MS_DatabaseMethodsTests(ITestOutputHelper output)
-    : TableRebuildDatabaseMethodsTests(output),
+    : SqliteTriggerDatabaseMethodsTests(output),
         IDisposable
 {
     static SQLite_MS_DatabaseMethodsTests()

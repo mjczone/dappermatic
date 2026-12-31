@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 using MJCZone.DapperMatic.Security;
 
 namespace MJCZone.DapperMatic.Providers.MySql;
@@ -779,6 +780,25 @@ public partial class MySqlMethods
 
     #region View Strings
 
+    /// <inheritdoc/>
+    /// <remarks>One statement, because neither database can undo dropping the view. It keeps its permissions.</remarks>
+    protected override IReadOnlyList<string> SqlUpdateView(string? schemaName, string viewName, string definition)
+    {
+        SqlExpressionValidator.ValidateViewDefinition(definition, nameof(definition));
+        return
+        [
+            $"CREATE OR REPLACE VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} AS {ReplaceSchemaPlaceholder(schemaName, definition)}",
+        ];
+    }
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlRenameView(
+        string? schemaName,
+        string viewName,
+        string newViewName,
+        string definition
+    ) => [SqlRenameFilteredView(schemaName, viewName, newViewName)];
+
     /// <summary>
     /// Generates the SQL string to get view names.
     /// </summary>
@@ -840,6 +860,79 @@ public partial class MySqlMethods
         return (sql, new { schemaName = NormalizeSchemaName(schemaName), where });
     }
     #endregion // View Strings
+
+    #region Sequence Strings
+
+    /// <summary>
+    /// Creates SQL that reads the names of the sequences of a MariaDB database.
+    /// </summary>
+    /// <param name="sequenceNameFilter">Optional filter for sequence names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetSequenceNames(string? sequenceNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(sequenceNameFilter) ? null : ToLikeString(sequenceNameFilter);
+        var sql = $"""
+            SELECT TABLE_NAME
+            FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_TYPE = 'SEQUENCE' AND TABLE_SCHEMA = DATABASE()
+                {(where is null ? string.Empty : "AND TABLE_NAME LIKE @where")}
+            ORDER BY TABLE_NAME
+            """;
+        return (sql, new { where });
+    }
+
+    /// <summary>
+    /// Creates SQL that reads a sequence. A cache of 1000 numbers is MariaDB's default.
+    /// </summary>
+    /// <param name="sequenceName">The name, exactly as the database has it.</param>
+    /// <returns>SQL query.</returns>
+    protected virtual string SqlGetSequence(string sequenceName) =>
+        $"""
+            SELECT
+                '{sequenceName.Replace("'", "''", StringComparison.Ordinal)}' AS sequence_name,
+                start_value,
+                increment AS increment_by,
+                minimum_value AS min_value,
+                maximum_value AS max_value,
+                NULLIF(cache_size, 1000) AS cache_size,
+                cycle_option AS is_cycling
+            FROM {QuoteStoredName(sequenceName)}
+            """;
+
+    /// <summary>
+    /// Creates SQL that finds the columns whose default uses a sequence.
+    /// </summary>
+    /// <param name="sequenceName">Sequence name.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetColumnsWithSequence(string sequenceName)
+    {
+        const string sql = """
+            SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND LOCATE(CONCAT('(`', DATABASE(), '`.`', @sequenceName, '`)'), COLUMN_DEFAULT) > 0
+            """;
+        return (sql, new { sequenceName });
+    }
+
+    /// <inheritdoc/>
+    protected override string SqlRenameSequence(string? schemaName, string sequenceName, string newSequenceName) =>
+        $"RENAME TABLE {QuoteStoredName(sequenceName)} TO {QuoteName(newSequenceName)}";
+
+    /// <inheritdoc/>
+    protected override string SqlSequenceCycle(bool isCycling) => isCycling ? "CYCLE" : "NOCYCLE";
+
+    /// <inheritdoc/>
+    protected override string SqlSequenceCache(int cacheSize) => cacheSize <= 0 ? "NOCACHE" : base.SqlSequenceCache(cacheSize);
+
+    /// <inheritdoc/>
+    /// <remarks>The type is only in the limits, because most versions of MariaDB have no type for a sequence.</remarks>
+    protected override string? SqlSequenceType(Type type)
+    {
+        _ = base.SqlSequenceType(type);
+        return null;
+    }
+
+    #endregion // Sequence Strings
 
     #region Filtered View Strings
 
@@ -1262,7 +1355,197 @@ public partial class MySqlMethods
     protected virtual string SqlDropFunction(string? schemaName, string functionName) =>
         $"DROP FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, functionName)}";
 
+    /// <summary>
+    /// Creates SQL that gets the names of the functions of the database.
+    /// </summary>
+    /// <param name="functionNameFilter">Optional filter for function names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetFunctionNames(string? functionNameFilter = null)
+    {
+        var where = string.IsNullOrWhiteSpace(functionNameFilter) ? null : ToLikeString(functionNameFilter);
+        var sql = $"""
+            SELECT ROUTINE_NAME
+            FROM INFORMATION_SCHEMA.ROUTINES
+            WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'FUNCTION'
+                {(where is null ? string.Empty : "AND ROUTINE_NAME LIKE @where")}
+            ORDER BY ROUTINE_NAME
+            """;
+        return (sql, new { where });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the statement that created a function.
+    /// </summary>
+    /// <param name="functionName">The name of the function, exactly as it is stored.</param>
+    /// <returns>SQL statement.</returns>
+    /// <remarks>MySQL loses the escapes of quotes in <c>INFORMATION_SCHEMA.ROUTINES</c>.</remarks>
+    protected virtual string SqlShowCreateFunction(string functionName) => $"SHOW CREATE FUNCTION {QuoteStoredName(functionName)}";
+
+    /// <inheritdoc/>
+    protected override string SqlCreateFunction(DmProviderFunction function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        var own = (DmMySqlFunction)function;
+        var access = own.DataAccess switch
+        {
+            DmMySqlFunctionDataAccess.NoSql => " NO SQL",
+            DmMySqlFunctionDataAccess.ReadsSqlData => " READS SQL DATA",
+            DmMySqlFunctionDataAccess.ModifiesSqlData => " MODIFIES SQL DATA",
+            _ => string.Empty,
+        };
+        var schemaName = own.SchemaName;
+        var body = ReplaceSchemaPlaceholder(schemaName, own.Body!);
+        return $"CREATE{SqlDefiner(own.StoredDefiner)} FUNCTION {GetSchemaQualifiedIdentifierName(schemaName, own.FunctionName)}"
+            + $"({ReplaceSchemaPlaceholder(schemaName, own.Parameters ?? string.Empty)})"
+            + $" RETURNS {ReplaceSchemaPlaceholder(schemaName, own.Returns)}"
+            + (own.IsDeterministic ? " DETERMINISTIC" : string.Empty)
+            + access
+            + (own.IsSecurityInvoker ? " SQL SECURITY INVOKER" : string.Empty)
+            + (own.Comment is null ? string.Empty : $" COMMENT '{own.Comment.Replace("\\", @"\\", StringComparison.Ordinal).Replace("'", "''", StringComparison.Ordinal)}'")
+            + (FunctionBlockRegex().IsMatch(body) ? $"\n{body}" : $"\nBEGIN\n{body}\nEND");
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>MySQL has no statement for it, so the function is created again under its new name.</remarks>
+    protected override IReadOnlyList<string> SqlRenameFunction(DmProviderFunction stored, string newFunctionName)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        return stored.OtherFeatures is { } features
+            ? throw new ChangeRefusedException(
+                $"Function '{stored.FunctionName}' cannot be renamed, because that would lose {features}."
+            )
+            : [SqlCreateFunction(stored.WithName(stored.SchemaName, newFunctionName)), SqlDropFunction(stored)];
+    }
+
     #endregion // Function Strings
+
+    #region Trigger Strings
+
+    /// <summary>
+    /// Creates SQL that reads the account whose permissions the session has.
+    /// </summary>
+    /// <returns>SQL query.</returns>
+    protected virtual string SqlGetCurrentUser() => "SELECT CURRENT_USER()";
+
+    /// <summary>
+    /// Creates a trigger that does nothing, to find out whether the user can create one for an account.
+    /// </summary>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="tableName">The table.</param>
+    /// <param name="definer">The account, in quotes.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateEmptyTrigger(string triggerName, string tableName, string definer) =>
+        $"CREATE{SqlDefiner(definer)} TRIGGER {QuoteName(triggerName)} AFTER DELETE ON {QuoteName(tableName)} FOR EACH ROW BEGIN END";
+
+    /// <summary>
+    /// Creates SQL that sets the SQL mode of the session.
+    /// </summary>
+    /// <param name="sqlMode">The mode, as the server gave it.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlSetSqlMode(string sqlMode) =>
+        $"SET SESSION sql_mode = '{sqlMode?.Replace("'", "''", StringComparison.Ordinal)}'";
+
+    /// <summary>
+    /// Creates the clause that keeps the account that a trigger or a function belongs to.
+    /// </summary>
+    /// <param name="definer">The account, in quotes, or null for the current one.</param>
+    /// <returns>The clause with a space before it, or nothing.</returns>
+    protected static string SqlDefiner(string? definer) => definer is null ? string.Empty : $" DEFINER={definer}";
+
+    /// <inheritdoc/>
+    protected override (string sql, object parameters) SqlGetTablesWithTriggers(string? schemaName) =>
+        ("SELECT DISTINCT EVENT_OBJECT_TABLE FROM INFORMATION_SCHEMA.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()", new { });
+
+    /// <summary>
+    /// Creates SQL that gets the triggers on a table.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="triggerNameFilter">An optional filter, where <c>*</c> matches any text.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetTriggers(
+        string? schemaName,
+        string tableName,
+        string? triggerNameFilter = null
+    )
+    {
+        var where = string.IsNullOrWhiteSpace(triggerNameFilter) ? null : ToLikeString(triggerNameFilter);
+        var sql = $"""
+            SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION
+            FROM INFORMATION_SCHEMA.TRIGGERS
+            WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = @tableName
+                {(where is null ? string.Empty : "AND TRIGGER_NAME LIKE @where")}
+            ORDER BY ACTION_TIMING DESC, EVENT_MANIPULATION, ACTION_ORDER
+            """;
+        return (sql, new { tableName = NormalizeName(tableName), where });
+    }
+
+    /// <summary>
+    /// Creates SQL that gets the statement that created a trigger.
+    /// </summary>
+    /// <param name="triggerName">The name of the trigger, exactly as it is stored.</param>
+    /// <returns>SQL statement.</returns>
+    /// <remarks>MySQL loses the escapes of quotes in <c>INFORMATION_SCHEMA.TRIGGERS</c>.</remarks>
+    protected virtual string SqlShowCreateTrigger(string triggerName) => $"SHOW CREATE TRIGGER {QuoteStoredName(triggerName)}";
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlCreateTrigger(string? schemaName, string tableName, DmProviderTrigger trigger) =>
+        [SqlCreateTrigger(schemaName, tableName, (DmMySqlTrigger)trigger, nextTriggerName: null)];
+
+    /// <summary>
+    /// Creates SQL that creates a trigger.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="tableName">Table name.</param>
+    /// <param name="trigger">The trigger.</param>
+    /// <param name="nextTriggerName">The trigger to run before, or null to run after all others.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateTrigger(
+        string? schemaName,
+        string tableName,
+        DmMySqlTrigger trigger,
+        string? nextTriggerName
+    )
+    {
+        ArgumentNullException.ThrowIfNull(trigger);
+        var columns = trigger.UpdateOf.Count == 0 ? string.Empty : $" OF {string.Join(", ", trigger.UpdateOf.Select(QuoteName))}";
+        var events = trigger
+            .Events.ToString()
+            .Split(", ")
+            .Select(e => e == nameof(DmMySqlTriggerEvents.Update) ? $"UPDATE{columns}" : e.ToUpperInvariant());
+        var body = ReplaceSchemaPlaceholder(schemaName, trigger.Body!);
+        return $"CREATE{SqlDefiner(trigger.StoredDefiner)} TRIGGER {QuoteName(trigger.Name)} {trigger.Timing.ToString().ToUpperInvariant()} {string.Join(" OR ", events)}"
+            + $" ON {GetSchemaQualifiedIdentifierName(schemaName, tableName)} FOR EACH ROW "
+            + (nextTriggerName is null ? string.Empty : $"PRECEDES {QuoteStoredName(nextTriggerName)} ")
+            + (IsTriggerBlock(body) ? body : $"BEGIN\n{body}\nEND");
+    }
+
+    /// <inheritdoc/>
+    protected override IReadOnlyList<string> SqlDropTrigger(string? schemaName, string tableName, DmProviderTrigger stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        return [$"DROP TRIGGER {QuoteStoredName(stored.Name)}"];
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The trigger keeps its place among those for the same event.</remarks>
+    protected override IReadOnlyList<string> SqlChangeTrigger(
+        string? schemaName,
+        string tableName,
+        DmProviderTrigger stored,
+        DmProviderTrigger trigger
+    )
+    {
+        var (existing, declared) = ((DmMySqlTrigger)stored, (DmMySqlTrigger)trigger);
+        var keepsPlace = existing.Timing == declared.Timing && existing.Events == declared.Events;
+        return
+        [
+            .. SqlDropTrigger(schemaName, tableName, stored),
+            SqlCreateTrigger(schemaName, tableName, declared.OwnedBy(existing), keepsPlace ? existing.NextTriggerName : null),
+        ];
+    }
+
+    #endregion // Trigger Strings
 
     private (string sql, object parameters) SqlSetUser(string command, bool isMariaDb, DmMySqlUser user)
     {

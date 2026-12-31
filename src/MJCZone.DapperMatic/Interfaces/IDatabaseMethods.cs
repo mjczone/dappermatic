@@ -17,6 +17,9 @@ public interface IDatabaseMethods
         IDatabaseForeignKeyConstraintMethods,
         IDatabaseSchemaMethods,
         IDatabaseViewMethods,
+        IDatabaseSequenceMethods,
+        IDatabaseFunctionMethods,
+        IDatabaseTriggerMethods,
         IDatabaseMigrationMethods,
         IDatabaseSessionMethods
 {

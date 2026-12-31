@@ -1,6 +1,6 @@
 # PostgreSQL Methods
 
-`db.PostgreSql()` has the methods for features that only PostgreSQL has: policies, exclusion constraints, enums, domains, extensions, grants, roles, session value functions and security-invoker views. On any other database it throws `NotSupportedException`.
+`db.PostgreSql()` has the methods for features that only PostgreSQL has: policies, exclusion constraints, enums, domains, extensions, grants, roles, session value functions, security-invoker views, triggers, functions and materialized views. On any other database it throws `NotSupportedException`.
 
 ```csharp
 var pg = db.PostgreSql();
@@ -206,3 +206,92 @@ await pg.CreateSecurityInvokerViewIfNotExistsAsync(null, "open_projects", "SELEC
 ```
 
 For everything else, use the normal [view methods](./view-methods). When you update or rename a security-invoker view, it stays one, and it keeps its permissions. `DmView` does not record whether a view is a security-invoker view, so use `CreateSecurityInvokerViewIfNotExistsAsync` to copy one.
+
+## Triggers
+
+| Method | What it does |
+|--------|--------------|
+| `DoesTriggerExistAsync` | Checks whether a trigger exists. |
+| `GetTriggerAsync` | Gets one trigger, or `null`. |
+| `GetTriggersAsync` | Gets the triggers of a table. The name filter accepts `*`. |
+| `GetTriggerNamesAsync` | Gets their names. |
+| `CreateTriggerIfNotExistsAsync` | Creates a trigger. |
+| `AlterTriggerIfExistsAsync` | Changes a trigger to match the one you give. |
+| `RenameTriggerIfExistsAsync` | Renames a trigger. |
+| `DropTriggerIfExistsAsync` | Drops a trigger. |
+
+```csharp
+await pg.CreateTriggerIfNotExistsAsync<Order>(
+    "orders_log",
+    DmPostgreSqlTriggerTiming.After,
+    DmPostgreSqlTriggerEvents.Update,
+    "INSERT INTO order_log (order_id) VALUES (NEW.id);"
+);
+```
+
+DapperMatic also creates, changes and drops the function that PostgreSQL needs for the trigger.
+
+Name the table with its model, a `Type`, or a schema and a table name. To learn how triggers differ between databases, and to declare them on your models instead, see [Triggers](../triggers).
+
+## Functions
+
+| Method | What it does |
+|--------|--------------|
+| `DoesFunctionExistAsync` | Checks whether a function exists. |
+| `GetFunctionAsync` | Gets one function, or `null`. |
+| `GetFunctionsAsync` | Gets the functions of a schema. The name filter accepts `*`. |
+| `GetFunctionNamesAsync` | Gets their names. |
+| `CreateFunctionIfNotExistsAsync` | Creates a function. |
+| `AlterFunctionIfExistsAsync` | Changes a function to match the one you give. |
+| `RenameFunctionIfExistsAsync` | Renames a function. |
+| `DropFunctionIfExistsAsync` | Drops a function. |
+
+```csharp
+await pg.CreateFunctionIfNotExistsAsync(new DmPostgreSqlFunction(
+    "app",
+    "full_name",
+    returns: "text",
+    body: "SELECT first_name || ' ' || last_name",
+    parameters: "first_name text, last_name text",
+    volatility: DmPostgreSqlFunctionVolatility.Immutable
+));
+```
+
+DapperMatic does not check the SQL of a function. Never put text from a user in it. `{schema}` in the SQL stands for the schema of the function. You can also declare functions [with attributes](../data-annotations#functions), and let the [migrator](../migrations#views-functions-and-sequences) manage them.
+
+- **Several functions can have the same name**, with different parameters. Name the one you mean with its types, such as `total(integer)`. Without the types, DapperMatic throws an exception if there are several.
+- **If you change the result or the names of the parameters, PostgreSQL drops the function and creates it again.** DapperMatic does this for you and keeps the owner, the comment and the permissions. PostgreSQL refuses it while something uses the function, such as a view.
+- **The language is `sql`** unless you give another one, such as `plpgsql`.
+- **Give a function with `isSecurityDefiner` a `searchPath` too**, such as `app, pg_temp`. Otherwise, a caller can make it use other tables than you meant.
+
+## Materialized views
+
+A materialized view stores the result of a query. It is fast to read, but it does not follow the tables: it keeps the old rows until you refresh it.
+
+| Method | What it does |
+|--------|--------------|
+| `DoesMaterializedViewExistAsync` | Checks whether a view exists. |
+| `GetMaterializedViewAsync` | Gets one view with its indexes, or `null`. |
+| `GetMaterializedViewsAsync` | Gets the views of a schema. The name filter accepts `*`. |
+| `GetMaterializedViewNamesAsync` | Gets their names. |
+| `CreateMaterializedViewIfNotExistsAsync` | Creates a view and its indexes. |
+| `UpdateMaterializedViewIfExistsAsync` | Changes the query, the indexes and the options. |
+| `RefreshMaterializedViewIfExistsAsync` | Runs the query again and stores the new rows. |
+| `RenameMaterializedViewIfExistsAsync` | Renames a view. |
+| `DropMaterializedViewIfExistsAsync` | Drops a view. |
+
+```csharp
+[DmPostgreSqlMaterializedView(
+    "SELECT customer_id, sum(total) AS total FROM {schema}.orders GROUP BY customer_id",
+    schemaName: "app",
+    viewName: "customer_totals")]
+[DmIndex(isUnique: true, columnNames: ["customer_id"], indexName: "ix_customer_totals")]
+public class CustomerTotal { }
+
+await pg.CreateMaterializedViewIfNotExistsAsync<CustomerTotal>();
+await pg.RefreshMaterializedViewIfExistsAsync<CustomerTotal>(isConcurrent: true);
+```
+
+- **A refresh blocks everyone who reads the view.** With `isConcurrent: true`, they can continue. The view then needs a unique index without a condition.
+- **PostgreSQL cannot change the query of a materialized view.** If the query or the options differ, DapperMatic drops the view and creates it again, with its owner, comments and permissions. This runs the query, which can take a while. PostgreSQL refuses it while another view uses this one.
+- **If only the indexes differ, the view stays.** DapperMatic changes only the indexes.

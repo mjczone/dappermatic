@@ -20,8 +20,7 @@ While we prioritize community feedback, here are the high-level areas we're acti
 
 ### 🔧 Enhanced DDL Capabilities  
 
-- **Stored Procedures & Functions** - Creation, modification, and management
-- **Triggers** - Database trigger lifecycle management
+- **Stored Procedures** - Creation, modification, and management. [Functions](./data-annotations#functions), [triggers](./triggers) and [sequences](./extension-methods/sequence-methods) are available
 - **User-Defined Types** - Available for PostgreSQL [enums and domains](./data-annotations#enums-on-postgresql). Types of other databases are not supported yet
 - **Advanced Partitioning** - Table partitioning across providers
 

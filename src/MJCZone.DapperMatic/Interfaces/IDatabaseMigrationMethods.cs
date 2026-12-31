@@ -10,6 +10,16 @@ namespace MJCZone.DapperMatic.Interfaces;
 public interface IDatabaseMigrationMethods
 {
     /// <summary>
+    /// Gets a value indicating whether the database refuses to change a column that a view uses.
+    /// </summary>
+    bool RefusesChangesUnderViews { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether a transaction can undo changes to tables, triggers and other parts of the schema.
+    /// </summary>
+    bool HasTransactionalSchemaChanges { get; }
+
+    /// <summary>
     /// Creates the scope of one migration run: its transaction, its lock and its connection settings.
     /// </summary>
     /// <param name="db">The database connection.</param>
@@ -352,6 +362,94 @@ public interface IDatabaseMigrationMethods
         IReadOnlyCollection<string> columnNames,
         bool applyDrops,
         IDbTransaction? tx,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Creates something that only this database has and that belongs to no table, if it does not exist.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="providerObject">The object.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it was created; otherwise, <c>false</c>.</returns>
+    Task<bool> CreateProviderObjectIfNotExistsAsync(
+        IDbConnection db,
+        DmProviderObject providerObject,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Changes something that only this database has and that belongs to no table.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="providerObject">The object as it should be.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it exists; otherwise, <c>false</c>.</returns>
+    Task<bool> UpdateProviderObjectIfExistsAsync(
+        IDbConnection db,
+        DmProviderObject providerObject,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Drops something that only this database has and that belongs to no table.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="kind">What it is, as in <see cref="DmProviderObject.Kind"/>.</param>
+    /// <param name="schemaName">Its schema, or null for the default schema.</param>
+    /// <param name="objectName">Its name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if it was dropped; otherwise, <c>false</c>.</returns>
+    Task<bool> DropProviderObjectIfExistsAsync(
+        IDbConnection db,
+        string kind,
+        string? schemaName,
+        string objectName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Drops the views that use a table or a view, when the database refuses to change what a view uses. It drops none unless it can
+    /// drop them all: a view that is not in <paramref name="views"/>, but uses the table too, would stop the change anyway.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema of the table or view, or null for the default schema.</param>
+    /// <param name="relationName">The name of the table or view that is about to change.</param>
+    /// <param name="columnNames">The columns that are about to change, as they are named in the database. Views that use only other
+    /// columns stay. Null when it is not about columns.</param>
+    /// <param name="views">The views that the caller can create again.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The dropped views. None when the database does not need this.</returns>
+    Task<IReadOnlyList<DmReleasedView>> ReleaseViewsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string relationName,
+        IReadOnlyCollection<string>? columnNames,
+        IReadOnlyCollection<(string? SchemaName, string ViewName)> views,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Gives a view that <see cref="ReleaseViewsAsync"/> dropped, and that exists again, what its model does not have.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="view">The view, as it was dropped.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
+    /// <remarks>What belongs to a column that the view no longer has, such as an index, does not come back.</remarks>
+    Task RestoreViewAsync(
+        IDbConnection db,
+        DmReleasedView view,
+        IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
 }

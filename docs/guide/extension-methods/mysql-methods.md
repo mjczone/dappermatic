@@ -1,6 +1,6 @@
 # MySQL Methods
 
-`db.MySql()` has the methods for features that only MySQL and MariaDB have: filtered views, permissions, session value functions, roles and users. On any other database it throws `NotSupportedException`.
+`db.MySql()` has the methods for features that only MySQL and MariaDB have: filtered views, permissions, session value functions, roles, users, triggers and functions. On any other database it throws `NotSupportedException`.
 
 ```csharp
 var my = db.MySql(); // MariaDB too
@@ -130,3 +130,57 @@ Note the following:
 - **The name can contain a host.** If the user name itself contains `@`, always write the host too: `me@example.com@%`.
 - **The password does not appear in the logs of the server.** MySQL hides it. MariaDB does not, so DapperMatic sends it only the hash.
 - **Your connection needs permission.** This is `CREATE USER`, and read access to the `mysql` database.
+
+## Triggers
+
+| Method | What it does |
+|--------|--------------|
+| `DoesTriggerExistAsync` | Checks whether a trigger exists. |
+| `GetTriggerAsync` | Gets one trigger, or `null`. |
+| `GetTriggersAsync` | Gets the triggers of a table. The name filter accepts `*`. |
+| `GetTriggerNamesAsync` | Gets their names. |
+| `CreateTriggerIfNotExistsAsync` | Creates a trigger. |
+| `AlterTriggerIfExistsAsync` | Changes a trigger to match the one you give. |
+| `RenameTriggerIfExistsAsync` | Renames a trigger. |
+| `DropTriggerIfExistsAsync` | Drops a trigger. |
+
+```csharp
+await my.CreateTriggerIfNotExistsAsync<Order>(
+    "orders_log",
+    DmMySqlTriggerTiming.After,
+    DmMySqlTriggerEvents.Update,
+    "INSERT INTO order_log (order_id) VALUES (NEW.id);"
+);
+```
+
+Name the table with its model, a `Type`, or a schema and a table name. To learn how triggers differ between databases, and to declare them on your models instead, see [Triggers](../triggers).
+
+## Functions
+
+| Method | What it does |
+|--------|--------------|
+| `DoesFunctionExistAsync` | Checks whether a function exists. |
+| `GetFunctionAsync` | Gets one function, or `null`. |
+| `GetFunctionsAsync` | Gets the functions of a schema. The name filter accepts `*`. |
+| `GetFunctionNamesAsync` | Gets their names. |
+| `CreateFunctionIfNotExistsAsync` | Creates a function. |
+| `AlterFunctionIfExistsAsync` | Changes a function to match the one you give. |
+| `RenameFunctionIfExistsAsync` | Renames a function. |
+| `DropFunctionIfExistsAsync` | Drops a function. |
+
+```csharp
+await my.CreateFunctionIfNotExistsAsync(new DmMySqlFunction(
+    null,
+    "full_name",
+    returns: "varchar(200)",
+    body: "RETURN CONCAT(first_name, ' ', last_name)",
+    parameters: "first_name varchar(100), last_name varchar(100)",
+    isDeterministic: true
+));
+```
+
+DapperMatic does not check the SQL of a function. Never put text from a user in it. `{schema}` in the SQL stands for the schema of the function. You can also declare functions [with attributes](../data-annotations#functions), and let the [migrator](../migrations#views-functions-and-sequences) manage them.
+
+- **MySQL can refuse a function while binary logging is on.** To prevent this, set `isDeterministic` to `true`, or `dataAccess` to `NoSql` or `ReadsSqlData`, if that is correct for your function. If your user does not have the `SUPER` privilege, the administrator must also turn on `log_bin_trust_function_creators`.
+- **Changing or renaming a function drops it and creates it again.** Permissions that were given on the function itself are lost. DapperMatic creates the new one under a temporary name first, so an error in the SQL does not cost you the old one.
+- **The new function keeps the account of the old one.** If that is another account than yours, you need the privilege `SET_ANY_DEFINER` (`SET_USER_ID` before MySQL 8.2, `SET USER` on MariaDB, `SUPER` on MySQL 5.7).

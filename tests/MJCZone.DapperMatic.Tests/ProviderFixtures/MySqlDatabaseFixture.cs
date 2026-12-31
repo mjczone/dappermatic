@@ -29,6 +29,8 @@ public abstract class MySqlDatabaseFixture(string imageName) : DatabaseFixtureBa
 {
     private readonly MySqlContainer _container = new MySqlBuilder(imageName)
         .WithPassword("Strong_password_123!")
+        // Without it, MySQL lets only a user with SUPER create a trigger
+        .WithCommand("--log-bin-trust-function-creators=1")
         .WithAutoRemove(true)
         .WithCleanUp(true)
         .Build();

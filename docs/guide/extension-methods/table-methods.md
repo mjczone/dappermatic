@@ -316,7 +316,7 @@ A few things look different from the model that you wrote, or are missing:
 - On MySQL and MariaDB, a unique constraint and a unique index are the same thing. An ordinary one is in both `UniqueConstraints` and `Indexes`.
 - A column has a collation in the model only if it would get another one without it. See [Collations](../data-annotations#collations).
 - MySQL, MariaDB and SQLite keep only the next number of an auto-incremented column. `AutoIncrementStart` is that number, so a table that you create from the model continues from there.
-- Features that a model cannot describe are not read. Examples are triggers, partitions, and a `DENY` on SQL Server.
+- Features that a model cannot describe are not read. Examples are partitions and a `DENY` on SQL Server.
 
 #### Copying a table to another kind of database
 
@@ -334,7 +334,7 @@ foreach (DmUntranslatedPart part in copy.NotTranslated)
 await postgreSql.CreateTableIfNotExistsAsync(copy.Table);
 ```
 
-For example, `(getdate())` becomes `(CURRENT_TIMESTAMP)`, and `([status]='b' OR [status]='a')` becomes `"status" IN ('b', 'a')`. The original table does not change. `TranslateTo` needs no connection, and it does not copy rows, views, triggers or functions.
+For example, `(getdate())` becomes `(CURRENT_TIMESTAMP)`, and `([status]='b' OR [status]='a')` becomes `"status" IN ('b', 'a')`. The original table does not change. `TranslateTo` needs no connection. It does not copy rows, views or functions, and it lists the triggers of the table in `NotTranslated`.
 
 DapperMatic does not guess. It leaves out what it does not know for certain, and lists it in `NotTranslated`:
 

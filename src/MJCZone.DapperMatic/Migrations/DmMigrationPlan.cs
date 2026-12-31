@@ -28,7 +28,22 @@ public sealed class DmMigrationPlan
     public IReadOnlyList<string> TablesToDrop { get; init; } = [];
 
     /// <summary>
+    /// Gets every registered sequence, function and view, in the order registered. Those for another kind of database are left out.
+    /// </summary>
+    public IReadOnlyList<DmObjectState> Objects { get; init; } = [];
+
+    /// <summary>
+    /// Gets the ledger keys of the sequences, functions and views declared as dropped that no run has dropped yet.
+    /// </summary>
+    public IReadOnlyList<string> ObjectsToDrop { get; init; } = [];
+
+    /// <summary>
     /// Gets a value indicating whether running the migrator would do anything.
     /// </summary>
-    public bool HasChanges => !LedgerExists || Tables.Any(t => t.NeedsReconcile) || TablesToDrop.Count > 0;
+    public bool HasChanges =>
+        !LedgerExists
+        || Tables.Any(t => t.NeedsReconcile)
+        || TablesToDrop.Count > 0
+        || Objects.Any(o => o.NeedsApply)
+        || ObjectsToDrop.Count > 0;
 }

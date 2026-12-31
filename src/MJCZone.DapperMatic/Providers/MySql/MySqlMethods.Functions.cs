@@ -1,5 +1,7 @@
 using System.Data;
+using System.Text.RegularExpressions;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 
 namespace MJCZone.DapperMatic.Providers.MySql;
 
@@ -15,6 +17,36 @@ public partial class MySqlMethods
         [typeof(decimal)] = "decimal(38,10)",
         [typeof(DateOnly)] = "date",
     };
+
+    /// <inheritdoc/>
+    public override async Task<List<DmProviderFunction>> GetFunctionsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string? functionNameFilter = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (sql, parameters) = SqlGetFunctionNames(functionNameFilter);
+        var names = await QueryAsync<string>(db, sql, parameters, tx: tx, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        var functions = new List<DmProviderFunction>();
+        foreach (var name in names)
+        {
+            var (_, sqlMode, statement) = (
+                await QueryAsync<(string Name, string SqlMode, string? Statement)>(
+                        db,
+                        SqlShowCreateFunction(name),
+                        tx: tx,
+                        cancellationToken: cancellationToken
+                    )
+                    .ConfigureAwait(false)
+            ).Single();
+            functions.Add(ReadFunction(name, statement, sqlMode));
+        }
+
+        return functions;
+    }
 
     /// <inheritdoc/>
     public virtual async Task<bool> DoesSessionValueFunctionExistAsync(
@@ -198,6 +230,44 @@ public partial class MySqlMethods
         return true;
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// MySQL cannot change a function, and cannot undo a drop. The new one is created under another name first, so that the old one
+    /// stays when MySQL refuses it.
+    /// </remarks>
+    protected override async Task ChangeFunctionAsync(
+        IDbConnection db,
+        DmProviderFunction stored,
+        DmProviderFunction function,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var own = ((DmMySqlFunction)function).OwnedBy((DmMySqlFunction)stored);
+        await TryFunctionAsync(db, own, tx, cancellationToken).ConfigureAwait(false);
+        await base.ChangeFunctionAsync(db, stored, own, tx, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    protected override Task RenameStoredFunctionAsync(
+        IDbConnection db,
+        DmProviderFunction stored,
+        string newFunctionName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    ) =>
+        InSqlModeAsync(
+            db,
+            (stored as DmMySqlFunction)?.StoredSqlMode,
+            async () =>
+            {
+                await base.RenameStoredFunctionAsync(db, stored, newFunctionName, tx, cancellationToken).ConfigureAwait(false);
+                return true;
+            },
+            tx,
+            cancellationToken
+        );
+
     /// <summary>
     /// Gets the MySQL type of a session value.
     /// </summary>
@@ -214,5 +284,78 @@ public partial class MySqlMethods
                 $"A session value cannot be a {valueType}. Use Guid, string, short, int, long, decimal or DateOnly.",
                 nameof(valueType)
             );
+    }
+
+    private static DmMySqlFunction ReadFunction(string name, string? statement, string sqlMode)
+    {
+        if (statement is null)
+        {
+            return DmMySqlFunction.Unreadable(null, name, "its text, which this user cannot see");
+        }
+
+        // CREATE [DEFINER=...] [AGGREGATE] FUNCTION name(parameters) RETURNS type, then each option on a line of its own, then the body
+        var tokens = SqlFunctionText.Tokenize(statement, hasBackslashes: true);
+        var function = SqlFunctionText.FindWord(tokens, 0, "FUNCTION");
+        var open = function + 2;
+        var close = SqlFunctionText.FindClosing(tokens, open);
+        var returns = tokens[close + 2].Index;
+        var line = statement.IndexOf('\n', tokens[close + 2].Index + tokens[close + 2].Length);
+        var options = FunctionOptionsRegex().Match(statement, line);
+        var comment = FunctionCommentRegex().Match(options.Value);
+        bool Has(string option) => FunctionLineRegex().Matches(options.Value).Any(m => m.Groups[1].Value == option);
+        return new DmMySqlFunction(
+            null,
+            name,
+            statement[returns..line],
+            statement[(options.Index + options.Length)..],
+            statement[(tokens[open].Index + 1)..tokens[close].Index],
+            Has("DETERMINISTIC"),
+            Has("NO SQL") ? DmMySqlFunctionDataAccess.NoSql
+                : Has("READS SQL DATA") ? DmMySqlFunctionDataAccess.ReadsSqlData
+                : Has("MODIFIES SQL DATA") ? DmMySqlFunctionDataAccess.ModifiesSqlData
+                : DmMySqlFunctionDataAccess.ContainsSql,
+            Has("SQL SECURITY INVOKER"),
+            comment.Success ? comment.Groups[1].Value
+                    .Replace("''", "'", StringComparison.Ordinal)
+                    .Replace(@"\\", "\\", StringComparison.Ordinal)
+                : null
+        )
+        {
+            StoredDefiner = ReadDefiner(statement),
+            StoredSqlMode = sqlMode,
+            OtherFeatures = tokens[function - 1].Value.Equals("AGGREGATE", StringComparison.OrdinalIgnoreCase) ? "AGGREGATE" : null,
+        };
+    }
+
+    // Each option is on a line of its own, after four spaces
+    [GeneratedRegex(
+        @"\G\n(?:    (?:DETERMINISTIC|NO SQL|READS SQL DATA|MODIFIES SQL DATA|SQL SECURITY INVOKER|COMMENT '(?:[^'\\]|''|\\.)*')\n)*",
+        RegexOptions.Singleline | RegexOptions.CultureInvariant
+    )]
+    private static partial Regex FunctionOptionsRegex();
+
+    [GeneratedRegex(@"^    ([A-Z ]+)$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex FunctionLineRegex();
+
+    [GeneratedRegex(@"\n    COMMENT '((?:[^'\\]|''|\\.)*)'\n", RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex FunctionCommentRegex();
+
+    // One statement needs no block
+    [GeneratedRegex(@"^(?:BEGIN|RETURN)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FunctionBlockRegex();
+
+    /// <summary>
+    /// Creates a function under a name that nothing uses, and drops it.
+    /// </summary>
+    private async Task TryFunctionAsync(
+        IDbConnection db,
+        DmProviderFunction function,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        var trial = function.WithName(function.SchemaName, $"dm_{Guid.NewGuid():N}");
+        await ExecuteAsync(db, SqlCreateFunction(trial), tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await ExecuteAsync(db, SqlDropFunction(trial), tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 }

@@ -215,6 +215,13 @@ public abstract partial class DatabaseMethodsTests
                     """,
                     new { pattern = $"%`{tableName}`%" }
                 );
+                var triggers = new List<string>();
+                foreach (var name in await db.QueryAsync<string>("SELECT TRIGGER_NAME FROM INFORMATION_SCHEMA.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = @tableName", new { tableName }))
+                {
+                    var trigger = (IDictionary<string, object>)await db.QuerySingleAsync($"SHOW CREATE TRIGGER `{name}`");
+                    triggers.Add($"trigger {trigger["SQL Original Statement"]}");
+                }
+
                 // MySQL 5.7 adds ON UPDATE by itself to the first timestamp column that is created without a default
                 return
                 [
@@ -223,6 +230,7 @@ public abstract partial class DatabaseMethodsTests
                         .Select(l => l.Trim().TrimEnd(',', ' ').Replace("CHARACTER SET utf8mb4 COLLATE", "COLLATE"))
                         .Select(l => l.Replace(" ON UPDATE CURRENT_TIMESTAMP(6)", string.Empty))
                         .Concat(views)
+                        .Concat(triggers)
                         .Order(StringComparer.Ordinal),
                 ];
             case DbProviderType.Sqlite:
@@ -266,6 +274,8 @@ public abstract partial class DatabaseMethodsTests
                             UNION ALL SELECT 'policy ' || p.polname || ' ' || p.polcmd::text || ' ' || p.polpermissive || ' ' || p.polroles::text || ' '
                                 || coalesce(pg_get_expr(p.polqual, p.polrelid), '') || ' check:' || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')
                                 FROM t JOIN pg_policy p ON p.polrelid = t.oid
+                            UNION ALL SELECT 'trigger ' || pg_get_triggerdef(g.oid) || ' ' || g.tgenabled::text || ' ' || CASE WHEN f.prosrc LIKE '%dapper_matic%' THEN pg_get_functiondef(f.oid) ELSE '' END
+                                FROM t JOIN pg_trigger g ON g.tgrelid = t.oid AND NOT g.tgisinternal JOIN pg_proc f ON f.oid = g.tgfoid
                             UNION ALL SELECT 'security ' || t.relrowsecurity || ' ' || t.relforcerowsecurity FROM t
                             UNION ALL SELECT 'grant ' || a.grantee || ' ' || a.privilege_type FROM t CROSS JOIN LATERAL aclexplode(coalesce(t.relacl, acldefault('r', t.relowner))) a
                         ) x ORDER BY line COLLATE "C"
@@ -291,6 +301,8 @@ public abstract partial class DatabaseMethodsTests
                             UNION ALL SELECT CONCAT('index ', i.name, ' ', i.type_desc COLLATE DATABASE_DEFAULT, ' unique:', i.is_unique, i.is_unique_constraint, ' key:', i.is_primary_key,
                                 ' fill:', i.fill_factor, ' ', i.filter_definition, ' column:', c.key_ordinal, ' ', COL_NAME(@t, c.column_id), ' desc:', c.is_descending_key)
                                 FROM sys.indexes i LEFT JOIN sys.index_columns c ON c.object_id = i.object_id AND c.index_id = i.index_id WHERE i.object_id = @t
+                            UNION ALL SELECT CONCAT('trigger ', g.name, ' ', g.is_disabled, ' ', g.is_not_for_replication, ' ', m.execute_as_principal_id, ' ', m.definition)
+                                FROM sys.triggers g JOIN sys.sql_modules m ON m.object_id = g.object_id WHERE g.parent_id = @t
                             UNION ALL SELECT CONCAT('policy ', s.name, ' ', s.is_enabled, ' ', p.predicate_type_desc COLLATE DATABASE_DEFAULT, ' ', p.operation_desc COLLATE DATABASE_DEFAULT, ' ', p.predicate_definition)
                                 FROM sys.security_predicates p JOIN sys.security_policies s ON s.object_id = p.object_id WHERE p.target_object_id = @t
                             UNION ALL SELECT CONCAT('grant ', state_desc COLLATE DATABASE_DEFAULT, ' ', grantee_principal_id, ' ', permission_name COLLATE DATABASE_DEFAULT) FROM sys.database_permissions WHERE class = 1 AND major_id = @t

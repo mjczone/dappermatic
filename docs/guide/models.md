@@ -258,7 +258,23 @@ var view = new DmView()
 **Properties:**
 
 - `ViewName` - Name of the view
-- `Definition` - SQL definition of the view
+- `Definition` - SQL definition of the view. `{schema}` stands for the schema of the view.
+- `DefinitionFunc` - Gives the definition for each kind of database, when one text does not work everywhere
+
+```csharp
+var recent = new DmView(
+    "app",
+    "recent_users",
+    provider => provider == DbProviderType.SqlServer
+        ? "SELECT TOP 10 id, email FROM {schema}.users ORDER BY id DESC"
+        : "SELECT id, email FROM {schema}.users ORDER BY id DESC LIMIT 10");
+```
+
+`GetDefinition(DbProviderType)` returns the text for one kind of database.
+
+### DmSequence
+
+Represents a [sequence](./extension-methods/sequence-methods#properties).
 
 ## Constraint Models
 
@@ -628,8 +644,10 @@ public class ActiveEmployeeView
 }
 
 // Generate DmView from class
-DmView view = DmViewFactory.GetView(typeof(ActiveEmployeeView));
+DmView view = DmViewFactory.GetView(typeof(ActiveEmployeeView))!;
 ```
+
+`GetView` returns `null` if the class has no `[DmView]` attribute.
 
 ## Complete Example
 

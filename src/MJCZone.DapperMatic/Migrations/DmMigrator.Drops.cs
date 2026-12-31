@@ -120,7 +120,8 @@ public sealed partial class DmMigrator
                 );
             }
 
-            if (Options.ApplyDrops && (!rows.TryGetValue(key, out var row) || row.ModelHash != DroppedMark))
+            // Dropped once, it can have been created again since, by a newer version of the application
+            if (Options.ApplyDrops && !(rows.TryGetValue(key, out var row) && WasDropped(row, "Table")))
             {
                 pending[key] = new TableDrop(schemaName, tableName, key);
             }
@@ -349,9 +350,9 @@ public sealed partial class DmMigrator
     {
         rows.TryGetValue(drop.TableKey, out var row);
         var history = RenameHistory.Parse(row?.RenameHistory);
-        if (row is not null && row.ModelHash is not DroppedMark and not PendingMark)
+        if (row?.ModelHash != DroppedMark)
         {
-            history.Add(new RenameHistoryEntry(row.ModelHash, DateTime.UtcNow, [$"dropped Table '{drop.TableName}'"]));
+            history.Add(new RenameHistoryEntry(RecordedModel(row), DateTime.UtcNow, [$"dropped Table '{drop.TableName}'"]));
         }
 
         var serialized = RenameHistory.Serialize(history);

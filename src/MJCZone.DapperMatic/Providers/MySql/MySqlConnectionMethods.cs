@@ -1,13 +1,14 @@
 using System.Data;
 using System.Runtime.CompilerServices;
 using MJCZone.DapperMatic.Models;
+using MJCZone.DapperMatic.Providers.Base;
 
 namespace MJCZone.DapperMatic.Providers.MySql;
 
 /// <summary>
 /// What only MySQL can do, for one connection. Get it with <c>db.MySql()</c>.
 /// </summary>
-public sealed class MySqlConnectionMethods
+public sealed class MySqlConnectionMethods : DatabaseConnectionMethods<DmMySqlTrigger, DmMySqlFunction>
 {
     private readonly IDbConnection _db;
     private readonly IMySqlMethods _methods;
@@ -18,6 +19,7 @@ public sealed class MySqlConnectionMethods
     /// <param name="db">The database connection.</param>
     /// <param name="methods">The MySQL methods.</param>
     internal MySqlConnectionMethods(IDbConnection db, IMySqlMethods methods)
+        : base(db, methods)
     {
         _db = db;
         _methods = methods;
@@ -1169,4 +1171,123 @@ public sealed class MySqlConnectionMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     ) => _methods.DropSessionValueFunctionIfExistsAsync(_db, schemaName, functionName, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a trigger if it does not exist.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="timing">When the trigger runs.</param>
+    /// <param name="events">What the trigger runs for.</param>
+    /// <param name="body">The body. DapperMatic writes <c>BEGIN</c> and <c>END</c> around it.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the trigger was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateTriggerIfNotExistsAsync<T>(
+        string triggerName,
+        DmMySqlTriggerTiming timing,
+        DmMySqlTriggerEvents events,
+        string body,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => CreateTriggerIfNotExistsAsync(typeof(T), triggerName, timing, events, body, tx, cancellationToken);
+
+    /// <summary>
+    /// Creates a trigger if it does not exist.
+    /// </summary>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="timing">When the trigger runs.</param>
+    /// <param name="events">What the trigger runs for.</param>
+    /// <param name="body">The body. DapperMatic writes <c>BEGIN</c> and <c>END</c> around it.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the trigger was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateTriggerIfNotExistsAsync(
+        Type type,
+        string triggerName,
+        DmMySqlTriggerTiming timing,
+        DmMySqlTriggerEvents events,
+        string body,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return CreateTriggerIfNotExistsAsync(schemaName, tableName, triggerName, timing, events, body, tx, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates a trigger if it does not exist.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <param name="timing">When the trigger runs.</param>
+    /// <param name="events">What the trigger runs for.</param>
+    /// <param name="body">The body. DapperMatic writes <c>BEGIN</c> and <c>END</c> around it.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the trigger was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateTriggerIfNotExistsAsync(
+        string? schemaName,
+        string tableName,
+        string triggerName,
+        DmMySqlTriggerTiming timing,
+        DmMySqlTriggerEvents events,
+        string body,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        CreateTriggerIfNotExistsAsync(
+            schemaName,
+            tableName,
+            new DmMySqlTrigger(triggerName, timing, events, body),
+            tx,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Creates a function if it does not exist.
+    /// </summary>
+    /// <param name="schemaName">The schema of the function, or null for the default schema.</param>
+    /// <param name="functionName">The name of the function.</param>
+    /// <param name="returns">The type of the result, such as <c>varchar(100)</c>.</param>
+    /// <param name="body">The body: a <c>RETURN</c> statement, or several statements.</param>
+    /// <param name="parameters">The parameters as SQL, without the parentheses around them.</param>
+    /// <param name="isDeterministic">Whether the result is always the same for the same arguments.</param>
+    /// <param name="dataAccess">What the function does with data.</param>
+    /// <param name="isSecurityInvoker">Whether the function uses the permissions of the user that calls it. The default is those of the user that created it.</param>
+    /// <param name="comment">A comment.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the function was created; otherwise, <c>false</c>.</returns>
+    public Task<bool> CreateFunctionIfNotExistsAsync(
+        string? schemaName,
+        string functionName,
+        string returns,
+        string body,
+        string? parameters = null,
+        bool isDeterministic = false,
+        DmMySqlFunctionDataAccess dataAccess = DmMySqlFunctionDataAccess.ContainsSql,
+        bool isSecurityInvoker = false,
+        string? comment = null,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) =>
+        CreateFunctionIfNotExistsAsync(
+            new DmMySqlFunction(
+                schemaName,
+                functionName,
+                returns,
+                body,
+                parameters,
+                isDeterministic,
+                dataAccess,
+                isSecurityInvoker,
+                comment
+            ),
+            tx,
+            cancellationToken
+        );
 }

@@ -147,6 +147,52 @@ public class DmTableFingerprintTests
     /// <summary>
     /// Every way in which two provider elements can differ, each one step from the first of its kind.
     /// </summary>
+    private static IEnumerable<DmPostgreSqlTrigger> PostgreSqlTriggers()
+    {
+        const DmPostgreSqlTriggerTiming after = DmPostgreSqlTriggerTiming.After;
+        const DmPostgreSqlTriggerEvents update = DmPostgreSqlTriggerEvents.Update;
+        return
+        [
+            new("t", after, update, "a"),
+            new("t2", after, update, "a"),
+            new("t", DmPostgreSqlTriggerTiming.Before, update, "a"),
+            new("t", after, DmPostgreSqlTriggerEvents.Insert, "a"),
+            new("t", after, update, "b"),
+            new("t", after, update, function: "a"),
+            new("t", after, update, function: "a", arguments: ["b", "c"]),
+            new("t", after, update, function: "a", arguments: ["b, c"]),
+            new("t", after, update, "a", when: "b"),
+            new("t", after, update, "a", updateOf: ["b"]),
+            new("t", after, update, "a", forEachStatement: true),
+            new("t", after, update, "a", oldTable: "b"),
+            new("t", after, update, "a", newTable: "b"),
+            new("t", after, update, "a", isConstraint: true),
+            new("t", after, update, "a", isConstraint: true, isDeferrable: true),
+            new("t", after, update, "a", isConstraint: true, isDeferrable: true, isInitiallyDeferred: true),
+            new("t", after, update, "a", isSecurityDefiner: true),
+            new("t", after, update, "a", isEnabled: false),
+            new("t", after, update, "a", previousNames: ["b"]),
+        ];
+    }
+
+    private static IEnumerable<DmProviderTrigger> OtherTriggers() =>
+        [
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "a"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.InsteadOf, DmSqlServerTriggerEvents.Update, "a"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Insert, "a"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "b"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "a", "OWNER"),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "a", isNotForReplication: true),
+            new DmSqlServerTrigger("t", DmSqlServerTriggerTiming.After, DmSqlServerTriggerEvents.Update, "a", isEnabled: false),
+            new DmMySqlTrigger("t", DmMySqlTriggerTiming.After, DmMySqlTriggerEvents.Update, "a"),
+            new DmMySqlTrigger("t", DmMySqlTriggerTiming.After, DmMySqlTriggerEvents.Update, "a", ["b"]),
+            new DmMySqlTrigger("t", DmMySqlTriggerTiming.Before, DmMySqlTriggerEvents.Update, "a"),
+            new DmSqliteTrigger("t", DmSqliteTriggerTiming.After, DmSqliteTriggerEvent.Update, "a"),
+            new DmSqliteTrigger("t", DmSqliteTriggerTiming.After, DmSqliteTriggerEvent.Update, "a", "b"),
+            new DmSqliteTrigger("t", DmSqliteTriggerTiming.After, DmSqliteTriggerEvent.Update, "a", updateOf: ["b"]),
+            new DmSqliteTrigger("t", DmSqliteTriggerTiming.After, DmSqliteTriggerEvent.Delete, "a"),
+        ];
+
     [Fact]
     public void Every_facet_of_a_provider_element_changes_the_fingerprint()
     {
@@ -174,6 +220,10 @@ public class DmTableFingerprintTests
             new DmPostgreSqlExclusionConstraint("p", "a", ["r"]),
             new DmPostgreSqlDroppedExclusionConstraint("p"),
             new DmSqlServerNonclusteredPrimaryKey(),
+            new DmDroppedTrigger(DbProviderType.PostgreSql, "p"),
+            new DmDroppedTrigger(DbProviderType.Sqlite, "p"),
+            .. PostgreSqlTriggers(),
+            .. OtherTriggers(),
         ];
         var fingerprints = elements.Select(e =>
         {

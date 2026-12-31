@@ -21,6 +21,7 @@ public abstract partial class DatabaseMethodsTests
             (DbProviderType.PostgreSql, () => db.PostgreSql()),
             (DbProviderType.SqlServer, () => db.SqlServer()),
             (DbProviderType.MySql, () => db.MySql()),
+            (DbProviderType.Sqlite, () => db.Sqlite()),
         ];
         foreach (var (other, getMethods) in methods)
         {

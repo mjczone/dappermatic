@@ -60,21 +60,29 @@ Performance optimization through database indexes.
 
 Database view creation, modification, and management.
 
+### [Sequence Methods](./sequence-methods)
+
+Create, change and drop sequences on PostgreSQL, SQL Server and MariaDB.
+
 ### [Reconciliation Methods](./reconciliation-methods)
 
 Update an existing table to match its model. Reconciliation adds missing columns, indexes and constraints, and makes the renames that you declare. It drops only what you declare as dropped, and only if you ask for it. To update all your tables at once, use the [migrator](../migrations).
 
 ### [PostgreSQL Methods](./postgresql-methods)
 
-Manage what only PostgreSQL has: policies, exclusion constraints, enums, domains, extensions, grants, roles, session value functions and security-invoker views.
+Manage what only PostgreSQL has: policies, exclusion constraints, enums, domains, extensions, grants, roles, session value functions, security-invoker views, triggers, functions and materialized views.
 
 ### [SQL Server Methods](./sql-server-methods)
 
-Manage what only SQL Server has: security policies, permissions, roles, logins and users.
+Manage what only SQL Server has: security policies, permissions, roles, logins, users, triggers and functions.
 
 ### [MySQL Methods](./mysql-methods)
 
-Manage what only MySQL and MariaDB have: filtered views, permissions, session value functions, roles and users.
+Manage what only MySQL and MariaDB have: filtered views, permissions, session value functions, roles, users, triggers and functions.
+
+### [SQLite Methods](./sqlite-methods)
+
+Manage triggers on SQLite.
 
 ## Common Usage Patterns
 
@@ -136,11 +144,13 @@ if (!await connection.DoesTableExistAsync("dbo", "Users"))
 | Constraint Methods | ✅         | ✅    | ✅         | ⚠️\*\*\* |
 | Index Methods      | ✅         | ✅    | ✅         | ✅       |
 | View Methods       | ✅         | ✅    | ✅         | ✅       |
+| Sequence Methods   | ✅         | ⚠️†   | ✅         | ❌       |
 
 **Notes:**
 
 - \*SQLite doesn't have schemas but methods work with default schema
 - \*\*SQLite has limited column modification capabilities - DapperMatic overcomes these limitations by automatically recreating tables with data preservation when needed
+- †MariaDB has sequences, MySQL does not
 - \*\*\*SQLite has limited constraint support (no foreign keys by default)
 
 ## Error Handling

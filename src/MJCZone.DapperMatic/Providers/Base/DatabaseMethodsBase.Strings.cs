@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Security;
@@ -1232,13 +1233,53 @@ public abstract partial class DatabaseMethodsBase
     /// </summary>
     /// <param name="schemaName">The name of the schema to contain the new view. Can be null if not specified, indicating the default schema.</param>
     /// <param name="viewName">The desired name for the new view.</param>
-    /// <param name="definition">The SQL statement or expression defining the structure and data of the view.</param>
+    /// <param name="definition">The SELECT statement of the view, where <c>{schema}</c> stands for the schema of the view.</param>
     /// <returns>A SQL statement that creates a new view with the given name and definition in the specified schema.</returns>
     protected virtual string SqlCreateView(string? schemaName, string viewName, string definition)
     {
         SqlExpressionValidator.ValidateViewDefinition(definition, nameof(definition));
-        return $"CREATE VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} AS {definition}";
+        return $"CREATE VIEW {GetSchemaQualifiedIdentifierName(schemaName, viewName)} AS {ReplaceSchemaPlaceholder(schemaName, definition)}";
     }
+
+    /// <summary>
+    /// Generates the SQL statements that replace the definition of a view.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="definition">The new definition.</param>
+    /// <returns>The SQL statements, which run together.</returns>
+    protected virtual IReadOnlyList<string> SqlUpdateView(string? schemaName, string viewName, string definition) =>
+        [SqlDropView(schemaName, viewName), SqlCreateView(schemaName, viewName, definition)];
+
+    /// <summary>
+    /// Generates the SQL statements that rename a view.
+    /// </summary>
+    /// <param name="schemaName">The schema of the view.</param>
+    /// <param name="viewName">The name of the view.</param>
+    /// <param name="newViewName">The new name.</param>
+    /// <param name="definition">The definition of the view, for a database that has to create it again.</param>
+    /// <returns>The SQL statements, which run together.</returns>
+    protected virtual IReadOnlyList<string> SqlRenameView(
+        string? schemaName,
+        string viewName,
+        string newViewName,
+        string definition
+    ) => [SqlDropView(schemaName, viewName), SqlCreateView(schemaName, newViewName, definition)];
+
+    /// <summary>
+    /// Replaces <c>{schema}</c> in SQL that an application wrote. A database without schemas gets the name without it.
+    /// </summary>
+    /// <param name="schemaName">The schema, or null for the default schema.</param>
+    /// <param name="sql">The SQL.</param>
+    /// <returns>The SQL to run.</returns>
+    protected string ReplaceSchemaPlaceholder(string? schemaName, string sql) =>
+        SupportsSchemas
+            ? sql.Replace(
+                "{schema}",
+                GetQuotedIdentifier(NormalizeSchemaName(schemaName) ?? DefaultSchema),
+                StringComparison.Ordinal
+            )
+            : sql.Replace("{schema}.", string.Empty, StringComparison.Ordinal);
 
     /// <summary>
     /// Generates a SQL statement and any required parameters to retrieve a list of view names from the specified schema that match the given filter.
@@ -1355,6 +1396,164 @@ public abstract partial class DatabaseMethodsBase
         return !string.IsNullOrEmpty(functionPart) && functionPart.All(c => char.IsLetterOrDigit(c) || c == '_');
     }
     #endregion // View Strings
+
+    #region Sequence Strings
+
+    /// <summary>
+    /// Creates SQL that reads the sequences of a schema.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="sequenceNameFilter">Optional filter for sequence names.</param>
+    /// <returns>SQL query and parameters.</returns>
+    protected virtual (string sql, object parameters) SqlGetSequences(string? schemaName, string? sequenceNameFilter = null) =>
+        throw new NotSupportedException($"{ProviderType} has no sequences.");
+
+    /// <summary>
+    /// Creates SQL for a sequence. It states every number, because the databases have different defaults.
+    /// </summary>
+    /// <param name="sequence">The sequence.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateSequence(DmSequence sequence)
+    {
+        var type = SqlSequenceType(sequence.DotnetType);
+        return $"CREATE SEQUENCE {GetSchemaQualifiedIdentifierName(sequence.SchemaName, sequence.SequenceName)}"
+            + (type is null ? string.Empty : $" AS {type}")
+            + string.Create(CultureInfo.InvariantCulture, $" START WITH {ResolveSequence(sequence).Start}")
+            + SqlSequenceOptions(sequence);
+    }
+
+    /// <summary>
+    /// Creates SQL that changes a sequence. It goes on from the number it has reached.
+    /// </summary>
+    /// <param name="stored">The sequence as it exists in the database.</param>
+    /// <param name="sequence">The sequence as it must become.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlAlterSequence(DmSequence stored, DmSequence sequence) =>
+        $"ALTER SEQUENCE {GetSchemaQualifiedIdentifierName(sequence.SchemaName, stored.SequenceName)}"
+        + $"{SqlSequenceStart(sequence)}{SqlSequenceOptions(sequence)}";
+
+    /// <summary>
+    /// Creates the clause that gives an existing sequence another first number. The databases refuse a new lowest number that is
+    /// above the first one.
+    /// </summary>
+    /// <param name="sequence">The sequence as it must become.</param>
+    /// <returns>The clause with a space before it, or nothing when the database cannot do this.</returns>
+    protected string SqlSequenceStart(DmSequence sequence) =>
+        CanAlterSequenceStart
+            ? string.Create(CultureInfo.InvariantCulture, $" START WITH {ResolveSequence(sequence).Start}")
+            : string.Empty;
+
+    /// <summary>
+    /// Creates SQL that renames a sequence.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="sequenceName">Sequence name.</param>
+    /// <param name="newSequenceName">The new name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlRenameSequence(string? schemaName, string sequenceName, string newSequenceName) =>
+        $"ALTER SEQUENCE {GetSchemaQualifiedIdentifierName(schemaName, sequenceName)} RENAME TO {QuoteName(newSequenceName)}";
+
+    /// <summary>
+    /// Creates SQL that drops a sequence.
+    /// </summary>
+    /// <param name="schemaName">Schema name.</param>
+    /// <param name="sequenceName">Sequence name.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropSequence(string? schemaName, string sequenceName) =>
+        $"DROP SEQUENCE {GetSchemaQualifiedIdentifierName(schemaName, sequenceName)}";
+
+    /// <summary>
+    /// Creates the part of a statement that sets the step, the limits, the cycle and the cache of a sequence.
+    /// </summary>
+    /// <param name="sequence">The sequence.</param>
+    /// <returns>The clauses, with a space before each.</returns>
+    protected virtual string SqlSequenceOptions(DmSequence sequence)
+    {
+        var (_, min, max) = ResolveSequence(sequence);
+        return string.Create(
+                CultureInfo.InvariantCulture,
+                $" INCREMENT BY {sequence.IncrementBy} MINVALUE {min} MAXVALUE {max}"
+            )
+            + $" {SqlSequenceCycle(sequence.IsCycling)}"
+            + (sequence.CacheSize is { } size ? $" {SqlSequenceCache(size)}" : string.Empty);
+    }
+
+    /// <summary>
+    /// Creates the clause that says whether a sequence starts again after its last number.
+    /// </summary>
+    /// <param name="isCycling">Whether it starts again.</param>
+    /// <returns>SQL clause.</returns>
+    protected virtual string SqlSequenceCycle(bool isCycling) => isCycling ? "CYCLE" : "NO CYCLE";
+
+    /// <summary>
+    /// Creates the clause that sets how many numbers of a sequence the server prepares.
+    /// </summary>
+    /// <param name="cacheSize">How many, where 0 is none.</param>
+    /// <returns>SQL clause.</returns>
+    protected virtual string SqlSequenceCache(int cacheSize) =>
+        cacheSize <= 0 ? "NO CACHE" : string.Create(CultureInfo.InvariantCulture, $"CACHE {cacheSize}");
+
+    /// <summary>
+    /// Gets the SQL type of the numbers of a sequence, or null when a sequence has no type in this database.
+    /// </summary>
+    /// <param name="type">The .NET type.</param>
+    /// <returns>The SQL type, or null.</returns>
+    /// <exception cref="NotSupportedException">A sequence cannot have this type.</exception>
+    protected virtual string? SqlSequenceType(Type type) =>
+        type == typeof(short) ? "smallint"
+        : type == typeof(int) ? "int"
+        : type == typeof(long) ? "bigint"
+        : throw new NotSupportedException(
+            $"A sequence of {ProviderType} cannot have numbers of type '{type?.Name}'. Use short, int or long."
+        );
+
+    #endregion // Sequence Strings
+
+    #region Function Strings
+
+    /// <summary>
+    /// Creates SQL that creates a function.
+    /// </summary>
+    /// <param name="function">The function.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlCreateFunction(DmProviderFunction function) =>
+        throw new NotSupportedException($"{ProviderType} has no functions.");
+
+    /// <summary>
+    /// Creates the SQL statements that rename a function.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <param name="newFunctionName">The new name.</param>
+    /// <returns>SQL statements.</returns>
+    protected virtual IReadOnlyList<string> SqlRenameFunction(DmProviderFunction stored, string newFunctionName) =>
+        throw new NotSupportedException($"{ProviderType} has no functions.");
+
+    /// <summary>
+    /// Creates SQL that drops a function.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropFunction(DmProviderFunction stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        return $"DROP FUNCTION {QualifyFunction(stored)}";
+    }
+
+    /// <summary>
+    /// Writes the name of a function that exists.
+    /// </summary>
+    /// <param name="stored">The function as it exists in the database.</param>
+    /// <returns>The name, with its schema and in quotes.</returns>
+    protected string QualifyFunction(DmProviderFunction stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        var name = QuoteStoredName(stored.FunctionName);
+        return SupportsSchemas && (stored.SchemaName ?? DefaultSchema) is { Length: > 0 } schemaName
+            ? $"{QuoteStoredName(schemaName)}.{name}"
+            : name;
+    }
+
+    #endregion // Function Strings
 
     /// <summary>
     /// Determines whether an unprefixed ("any provider") data type can safely be used by this provider.
