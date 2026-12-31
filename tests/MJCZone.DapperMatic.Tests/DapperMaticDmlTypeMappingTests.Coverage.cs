@@ -317,6 +317,23 @@ public abstract partial class DapperMaticDmlTypeMappingTests
                 return "scalar read: " + Describe(ex);
             }
 
+            try
+            {
+                var parameters = new DynamicParameters();
+                parameters.Add("Id", 3);
+                parameters.Add("Payload", value);
+                await db.ExecuteAsync(insert, parameters);
+                row = (await db.QueryAsync<CoverageRow<T>>(select, new { id = 3 })).Single();
+                if (!Same(value, row.Payload))
+                {
+                    return $"with DynamicParameters read back {Show(row.Payload)}, wrote {Show(value)}";
+                }
+            }
+            catch (Exception ex)
+            {
+                return "write with DynamicParameters: " + Describe(ex);
+            }
+
             if (default(T) is null)
             {
                 try

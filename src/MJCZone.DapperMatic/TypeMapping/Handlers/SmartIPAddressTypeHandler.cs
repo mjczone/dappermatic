@@ -31,7 +31,7 @@ public class SmartIPAddressTypeHandler : SqlMapper.TypeHandler<IPAddress>
         else
         {
             // Other providers: String serialization
-            parameter.Value = value.ToString();
+            ProviderParameter.SetText(parameter, value.ToString());
         }
     }
 

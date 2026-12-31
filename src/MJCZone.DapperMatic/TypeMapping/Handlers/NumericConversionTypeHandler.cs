@@ -37,13 +37,20 @@ internal sealed class NumericConversionTypeHandler<T> : SqlMapper.TypeHandler<T>
             _ => value,
         };
 
-        // Dapper leaves the type of a parameter with a handler at Object, which MySql.Data sends as binary
+        // DynamicParameters leaves the type of a parameter with a handler at Object. MySql.Data sends that as binary, and SQL Server
+        // does not convert it to the type of a column.
         DbType? type = parameter.Value switch
         {
             sbyte => DbType.SByte,
             ushort => DbType.UInt16,
             uint => DbType.UInt32,
             ulong => DbType.UInt64,
+            short => DbType.Int16,
+            int => DbType.Int32,
+            long => DbType.Int64,
+            decimal => DbType.Decimal,
+            float => DbType.Single,
+            string => DbType.String,
             _ => null,
         };
         if (type is not null)

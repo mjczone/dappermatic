@@ -32,7 +32,7 @@ public class SmartPhysicalAddressTypeHandler : SqlMapper.TypeHandler<PhysicalAdd
         {
             // Other providers: String serialization (format: 00:11:22:33:44:55)
             var bytes = value.GetAddressBytes();
-            parameter.Value = BitConverter.ToString(bytes).Replace('-', ':');
+            ProviderParameter.SetText(parameter, BitConverter.ToString(bytes).Replace('-', ':'));
         }
     }
 

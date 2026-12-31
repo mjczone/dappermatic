@@ -26,21 +26,16 @@ public class XDocumentTypeHandler : SqlMapper.TypeHandler<XDocument>
         {
             var xmlString = value.ToString();
 
-            // PostgreSQL requires explicit XML type for xml columns
-            // Use reflection to set NpgsqlDbType.Xml if available (avoid hard dependency on Npgsql)
-            if (parameter.GetType().FullName?.Contains("Npgsql", StringComparison.Ordinal) == true)
+            // PostgreSQL needs the type of the column
+            if (ProviderParameter.IsNpgsql(parameter))
             {
-                var npgsqlDbTypeProperty = parameter.GetType().GetProperty("NpgsqlDbType");
-                if (npgsqlDbTypeProperty != null)
-                {
-                    // Get the NpgsqlDbType enum and set it to Xml
-                    var npgsqlDbTypeEnum = npgsqlDbTypeProperty.PropertyType;
-                    var xmlValue = Enum.Parse(npgsqlDbTypeEnum, "Xml");
-                    npgsqlDbTypeProperty.SetValue(parameter, xmlValue);
-                }
+                ProviderParameter.SetNpgsqlDbType(parameter, "Xml");
+                parameter.Value = xmlString;
             }
-
-            parameter.Value = xmlString;
+            else
+            {
+                ProviderParameter.SetText(parameter, xmlString);
+            }
         }
     }
 

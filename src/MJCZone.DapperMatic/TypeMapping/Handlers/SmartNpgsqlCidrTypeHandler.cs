@@ -32,7 +32,7 @@ public class SmartNpgsqlCidrTypeHandler : SqlMapper.TypeHandler<object>
         else
         {
             // Other providers: String serialization (CIDR notation)
-            parameter.Value = value.ToString() ?? string.Empty;
+            ProviderParameter.SetText(parameter, value.ToString());
         }
     }
 

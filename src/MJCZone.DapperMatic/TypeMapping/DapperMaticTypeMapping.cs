@@ -271,7 +271,9 @@ public static partial class DapperMaticTypeMapping
     private static void RegisterPostgreSqlHandlers()
     {
         // Network types - smart handlers (PostgreSQL native, others as string)
+        // IPAddress.Loopback and the like have a type of their own, which DynamicParameters looks for
         TryAddTypeHandler(new SmartIPAddressTypeHandler());
+        TryAddTypeHandler(new SmartIPAddressTypeHandler(), IPAddress.Loopback.GetType());
         TryAddTypeHandler(new SmartPhysicalAddressTypeHandler());
         TryAddTypeHandler(new SmartIPNetworkTypeHandler());
 

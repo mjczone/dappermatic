@@ -26,12 +26,16 @@ public class JsonTypeHandler<T> : SqlMapper.TypeHandler<T>
             return;
         }
 
+        var json = JsonSerializer.Serialize(value, DapperMaticTypeMapping.JsonOptions);
         if (ProviderParameter.IsNpgsql(parameter))
         {
             ProviderParameter.SetNpgsqlDbType(parameter, "Jsonb");
+            parameter.Value = json;
         }
-
-        parameter.Value = JsonSerializer.Serialize(value, DapperMaticTypeMapping.JsonOptions);
+        else
+        {
+            ProviderParameter.SetText(parameter, json);
+        }
     }
 
     /// <inheritdoc />

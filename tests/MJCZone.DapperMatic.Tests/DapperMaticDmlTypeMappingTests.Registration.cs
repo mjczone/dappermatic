@@ -137,6 +137,14 @@ public abstract partial class DapperMaticDmlTypeMappingTests
             var sent = await db.ExecuteScalarAsync<object>("SELECT @value", parameters);
             Assert.IsNotType<byte[]>(sent);
             Assert.Equal(Convert.ToDecimal(value), Convert.ToDecimal(sent));
+
+            // A column does not accept what SQL Server calls a sql_variant
+            var column = new DmColumn(null, "dml_unsigned", "n", value.GetType());
+            await db.DropTableIfExistsAsync(null, "dml_unsigned");
+            await db.CreateTableIfNotExistsAsync(new DmTable(null, "dml_unsigned", [column]));
+            await db.ExecuteAsync("INSERT INTO dml_unsigned (n) VALUES (@value)", parameters);
+            Assert.Equal(Convert.ToDecimal(value), await db.ExecuteScalarAsync<decimal>("SELECT n FROM dml_unsigned"));
+            await db.DropTableIfExistsAsync(null, "dml_unsigned");
         }
     }
 
