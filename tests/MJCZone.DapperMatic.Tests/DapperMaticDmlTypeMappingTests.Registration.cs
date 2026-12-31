@@ -112,6 +112,41 @@ public abstract partial class DapperMaticDmlTypeMappingTests
     }
 
     /// <summary>
+    /// An enum with unsigned numbers that no model has can be registered by itself.
+    /// </summary>
+    [Fact]
+    protected virtual async Task An_unsigned_enum_can_be_registered_by_itself_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        DapperMaticTypeMapping.Initialize(
+            new DapperMaticMappingOptions { HandlerPrecedence = TypeHandlerPrecedence.OverrideExisting }
+        );
+        DapperMaticTypeMapping.RegisterModels(typeof(LooseEnum));
+
+        Assert.Equal(LooseEnum.Big, await db.ExecuteScalarAsync<LooseEnum>("SELECT @value", new { value = LooseEnum.Big }));
+        Assert.Equal(LooseEnum.Big, await db.ExecuteScalarAsync<LooseEnum>("SELECT @value", new { value = (LooseEnum?)LooseEnum.Big }));
+        var parameters = new DynamicParameters();
+        parameters.Add("value", LooseEnum.Big);
+        Assert.Equal(LooseEnum.Big, await db.QuerySingleAsync<LooseEnum>("SELECT @value", parameters));
+
+        // DynamicParameters sends plain numbers as numbers too
+        foreach (var value in new object[] { (sbyte)-5, (ushort)60_000, 4_000_000_000u, 9_000_000_000_000_000_000ul })
+        {
+            parameters = new DynamicParameters();
+            parameters.Add("value", value);
+            var sent = await db.ExecuteScalarAsync<object>("SELECT @value", parameters);
+            Assert.IsNotType<byte[]>(sent);
+            Assert.Equal(Convert.ToDecimal(value), Convert.ToDecimal(sent));
+        }
+    }
+
+    private enum LooseEnum : uint
+    {
+        None,
+        Big = 4_000_000_000,
+    }
+
+    /// <summary>
     /// A model whose property is a collection of the application's own type gets its handler the first time Dapper
     /// reads it, with nothing registered beforehand, and can be written from then on.
     /// </summary>

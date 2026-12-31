@@ -36,6 +36,20 @@ internal sealed class NumericConversionTypeHandler<T> : SqlMapper.TypeHandler<T>
             IFormattable digits => digits.ToString(null, CultureInfo.InvariantCulture),
             _ => value,
         };
+
+        // Dapper leaves the type of a parameter with a handler at Object, which MySql.Data sends as binary
+        DbType? type = parameter.Value switch
+        {
+            sbyte => DbType.SByte,
+            ushort => DbType.UInt16,
+            uint => DbType.UInt32,
+            ulong => DbType.UInt64,
+            _ => null,
+        };
+        if (type is not null)
+        {
+            parameter.DbType = type.Value;
+        }
     }
 
     /// <inheritdoc />

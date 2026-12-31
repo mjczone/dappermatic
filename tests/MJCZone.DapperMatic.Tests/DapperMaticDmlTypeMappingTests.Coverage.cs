@@ -144,6 +144,10 @@ public abstract partial class DapperMaticDmlTypeMappingTests
         yield return Case(CoverageColor.Green);
         yield return Case(CoverageByteEnum.B);
         yield return Case(CoverageLongEnum.Big);
+        yield return Case(CoverageSByteEnum.Low);
+        yield return Case(CoverageUShortEnum.Big);
+        yield return Case(CoverageUIntEnum.Big);
+        yield return Case(CoverageULongEnum.Big);
         yield return Case(CoverageFlags.A | CoverageFlags.C);
 
         // Binary, text-like and network
@@ -469,6 +473,30 @@ public abstract partial class DapperMaticDmlTypeMappingTests
     {
         A = 1,
         B = 2,
+    }
+
+    public enum CoverageSByteEnum : sbyte
+    {
+        None,
+        Low = -5,
+    }
+
+    public enum CoverageUShortEnum : ushort
+    {
+        None,
+        Big = 60_000,
+    }
+
+    public enum CoverageUIntEnum : uint
+    {
+        None,
+        Big = 4_000_000_000,
+    }
+
+    public enum CoverageULongEnum : ulong
+    {
+        None,
+        Big = 9_000_000_000_000_000_000,
     }
 
     public enum CoverageLongEnum : long
