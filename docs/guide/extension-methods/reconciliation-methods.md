@@ -94,6 +94,27 @@ await connection.ReconcileTableAsync<User>();
 
 You cannot pass a plan to `ReconcileTableAsync`. It always compares the model with the current table, so it never uses an old plan.
 
+### What a plan and a result contain
+
+| In a plan | In a result | Contents |
+|-----------|-------------|----------|
+| `TableMissing` | `TableCreated` | Whether the table does not exist yet, or was created |
+| `Additions` | `Applied` | Missing elements |
+| `Alterations` | `Altered` | [Safe column alterations](#safe-column-alterations) |
+| `Renames` | `Renamed` | [Renames](#renames) |
+| `Drops` | `Dropped` | [Drops](#drops) |
+| `IndexReplacements` | `ReplacedIndexes` | [Replaced indexes](#replacing-indexes) |
+| `GeneratedColumnUpdates` | `UpdatedGeneratedColumns` | [Generated columns](#updating-generated-columns) with another expression |
+| `CollationUpdates` | `UpdatedCollations` | Columns with another [collation](#updating-collations) |
+| `CommentUpdates` | `UpdatedComments` | Changed [comments](#updating-comments) |
+| `ProviderElementChanges` | `ProviderElementChanges` | Changes to what only one database has, such as policies |
+| `ReducedIndexes` | `ReducedIndexes` | Indexes without a part that the database does not support |
+| `IgnoredProviderElements`, `IgnoredIndexes` | `IgnoredProviderElements`, `IgnoredIndexes` | Elements of the model that are for another database |
+| `Blocked` | `Blocked` | [Blocked elements](#blocked-elements) |
+| `Drift` | `Drift` | [Drift](#drift) |
+| `HasChanges` | `Changed` | Whether there is anything to change, or whether anything changed |
+| `HasDrift` | `HasDrift` | Whether there is drift |
+
 ## Drift
 
 *Drift* is a difference that reconciliation reports but does not change. For example, a column has a different length in the model and in the database.

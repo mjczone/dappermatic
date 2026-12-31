@@ -22,7 +22,7 @@ While we prioritize community feedback, here are the high-level areas we're acti
 
 - **Stored Procedures & Functions** - Creation, modification, and management
 - **Triggers** - Database trigger lifecycle management
-- **User-Defined Types** - Custom type creation and management
+- **User-Defined Types** - Available for PostgreSQL [enums and domains](./data-annotations#enums-on-postgresql). Types of other databases are not supported yet
 - **Advanced Partitioning** - Table partitioning across providers
 
 ### 🛠️ CLI Tooling

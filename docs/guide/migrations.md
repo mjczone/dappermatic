@@ -324,6 +324,19 @@ Each entry has one of these outcomes:
 | `Pending` | The migrator could not make at least one change. It did not save the new fingerprint, so the next run checks the table again. |
 | `Superseded` | A newer version of the application renamed or dropped this table or part of it. The migrator skipped the table. |
 
+The result itself has these properties:
+
+| Property | Contents |
+|----------|----------|
+| `Tables` | Every entry |
+| `Reconciled`, `Pending`, `Superseded` | The entries with that outcome |
+| `TableDrops` | The tables that you [declared as dropped](#dropping-columns-constraints-indexes-and-tables) |
+| `IsComplete` | `true` if no table is `Pending` |
+| `LedgerCreated` | `true` if this run created the ledger |
+| `LockTaken` | `false` if no model had changed, so that the run did not need the lock |
+
+`Reconciliation` has the same contents as the result of [`ReconcileTableAsync`](./extension-methods/reconciliation-methods#what-a-plan-and-a-result-contain).
+
 ### When the migrator cannot make a change
 
 Sometimes the database refuses a change. For example, PostgreSQL does not let you change the type of a column that a view uses. The migrator then does the following:
@@ -364,6 +377,18 @@ foreach (var table in plan.ChangedTables)
     Console.WriteLine($"{table.TableKey}: {table.Status}");
 }
 ```
+
+Each table has a `Status`:
+
+| Status | Meaning |
+|--------|---------|
+| `Unchanged` | The model has not changed since the last run. |
+| `ModelChanged` | The model has changed. `RecordedFingerprint` and `Fingerprint` are the old and the new hash. |
+| `NotRecorded` | The ledger has no fingerprint for this table yet. |
+| `Superseded` | A newer version of the application renamed or dropped this table or part of it. `SupersededBy` tells you what. |
+| `Forced` | You passed `force: true`, so the run checks the table although its model has not changed. |
+
+`plan.HasChanges` is `true` if a run would do anything.
 
 `plan.TablesToDrop` lists the tables that you declared with `DropTable` and that no run has dropped yet.
 
@@ -582,6 +607,8 @@ foreach (var failed in result.Failed)
     logger.LogError(failed.Exception, "Schema {Schema} was not migrated", failed.SchemaName);
 }
 ```
+
+`result.Schemas` has an entry for each schema, with its `Result` or its `Exception`. `IsShared` is `true` for the shared schema. `result.Succeeded` is `true` if no schema failed.
 
 In this example, the migrator creates the `Plan` and `Tenant` tables in `public`. It creates all other tables in each tenant's schema.
 

@@ -30,6 +30,8 @@ await my.CreateFilteredViewIfNotExistsAsync<Project>("my_projects", "organizatio
 await my.AlterFilteredViewIfExistsAsync<Project>(new DmMySqlFilteredView("my_projects", "organization_id = current_org_id() AND is_open = 1"));
 ```
 
+A `DmMySqlFilteredView` has the properties `Name`, `Where` and `CheckWrites`. If `CheckWrites` is `true`, users can write only rows that they can see through the view.
+
 These methods see only the views that they created. They do not change a view that you created in another way. For other views, use the normal [view methods](./view-methods).
 
 `DropTableIfExistsAsync` also drops the filtered views of the table.
@@ -50,7 +52,7 @@ await my.GrantAsync(null, "my_projects", "app", DmMySqlTablePrivileges.ReadWrite
 
 A user can have a host, such as `app@10.%`. Without a host, the user can connect from everywhere.
 
-The get methods do not show permissions through a role, or on the whole database. To see the permissions of other users, your connection must be able to read the `mysql` database.
+The get methods return a `DmMySqlGrant` with the `Role` and its `Privileges`. They do not show permissions through a role, or on the whole database. To see the permissions of other users, your connection must be able to read the `mysql` database.
 
 ## Session value functions
 
@@ -70,7 +72,7 @@ A session value function returns a value that you set with [DmSession](../row-le
 await my.CreateSessionValueFunctionIfNotExistsAsync(null, "current_org_id", "organization_id", typeof(Guid));
 ```
 
-The type can be `Guid`, `string`, `short`, `int`, `long`, `decimal` or `DateOnly`. These methods see only functions that do nothing except return one session value.
+A `DmMySqlSessionValueFunction` has the properties `FunctionName`, `SessionValueName` and `SqlType`. The type can be `Guid`, `string`, `short`, `int`, `long`, `decimal` or `DateOnly`. These methods see only functions that do nothing except return one session value.
 
 ## Roles
 
@@ -120,6 +122,8 @@ Note the following:
 await my.CreateUserIfNotExistsAsync("app@10.%", password);
 await my.AlterUserIfExistsAsync(new DmMySqlUser("app@10.%", isLocked: true)); // keeps the password
 ```
+
+A `DmMySqlUser` has a `Name` and the property `IsLocked`. `Password` is always `null` when you read a user.
 
 Note the following:
 

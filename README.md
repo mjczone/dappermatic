@@ -302,6 +302,28 @@ await sqlite.CreateTableIfNotExistsAsync<Product>();    // Arrays stored as JSON
 | Foreign Keys | Modern C# (Records) |
 | Reconciliation & Migrations | Same Types on Every Provider |
 
+### Migrations - Keep Tables Up to Date
+
+```csharp
+using MJCZone.DapperMatic.Migrations;
+
+// Creates missing tables, columns, indexes and constraints, and makes the renames and drops that you declare
+var result = await new DmMigrator()
+    .AddTable<Product>()
+    .AddTable<ProductDetails>()
+    .MigrateAsync(connection);
+```
+
+Models can also declare generated columns, collations, comments, row-level security policies and PostgreSQL enums. See the [migrations guide](https://dappermatic.mjczone.com/guide/migrations.html).
+
+### Copy a Table to Another Kind of Database
+
+```csharp
+var table = await sqlServer.GetTableAsync("dbo", "products");
+var copy = table!.TranslateTo(DbProviderType.PostgreSql);
+await postgres.CreateTableIfNotExistsAsync(copy.Table); // copy.NotTranslated lists what it could not translate
+```
+
 ### DDL Operations - Complete Schema Management
 
 ```csharp
@@ -333,7 +355,7 @@ DapperMatic provides smart type handlers for seamless Dapper query compatibility
 - **Arrays**: `string[]`, `int[]`, `DateTime[]`, etc. - Native PostgreSQL arrays, JSON fallback
 - **Network**: `IPAddress`, `PhysicalAddress`, `NpgsqlCidr` - PostgreSQL native, string elsewhere
 - **Spatial**: NetTopologySuite types, PostgreSQL geometric types, MySQL geometry
-- **Enums**: String-based storage with custom handlers
+- **Enums**: Stored as their numbers, or as an enum type on PostgreSQL
 
 **Example with complex types**:
 ```csharp
@@ -362,6 +384,7 @@ var articles = await connection.QueryAsync<Article>("SELECT * FROM articles");
 
 - 📚 **[Full Documentation](https://dappermatic.mjczone.com/)** - Comprehensive guides and API reference
 - 📖 **[DML Query Support Guide](https://dappermatic.mjczone.com/guide/dml-query-support.html)** - Complete guide to Dapper integration
+- 🔄 **[Migrations](https://dappermatic.mjczone.com/guide/migrations.html)** - Keep your tables up to date with your models
 - 🗄️ **[Database Providers](https://dappermatic.mjczone.com/guide/providers.html)** - Supported databases and type mappings
 - 💡 **[Getting Started](https://dappermatic.mjczone.com/guide/getting-started.html)** - Step-by-step tutorial
 - 🧪 **[Test Examples](tests/)** - Extensive usage examples in the test suite

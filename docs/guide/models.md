@@ -5,7 +5,7 @@ DapperMatic uses a model-first approach with `Dm*` prefixed classes to define da
 - [DmCheckConstraint](#dmcheckconstraint) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmCheckConstraint.cs))
 - [DmColumn](#dmcolumn) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmColumn.cs))
 - [DmColumnOrder](#dmcolumnorder) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmColumnOrder.cs))
-- [DmConstraint](#dmconstraint) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmConstraint.cs))
+- [Constraint models](#constraint-models) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmConstraint.cs))
 - [DmConstraintType](#dmconstrainttype) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmConstraintType.cs))
 - [DmDefaultConstraint](#dmdefaultconstraint) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmDefaultConstraint.cs))
 - [DmForeignKeyAction](#dmforeignkeyaction) ([src](https://github.com/mjczone/dappermatic/blob/main/src/MJCZone.DapperMatic/Models/DmForeignKeyAction.cs))
@@ -79,6 +79,8 @@ var table = new DmTable(null /* or schemaName */, "Users")
 - `DefaultConstraints` - Default value constraints
 - `UniqueConstraints` - Unique constraints
 - `Indexes` - Table indexes
+- `PreviousNames` - Earlier names of the table. See [Renaming](./data-annotations#renaming-with-previousnames)
+- `DroppedColumns`, `DroppedConstraints`, `DroppedIndexes` - Names that the table no longer has. See [Dropping](./data-annotations#dropping-with-dmdropped-attributes)
 - `ProviderElements` - What only one database has, such as [policies, exclusion constraints and enum types](./data-annotations#attributes-for-one-database)
 
 ### DmColumn
@@ -158,7 +160,7 @@ var fullNameColumn = new DmColumn("FullName", typeof(string))
 - `ProviderDataTypes` - Dictionary of provider-specific SQL type names
 
 **Size and Precision:**
-- `Length` - Maximum length for string/binary types (replaces deprecated MaxLength)
+- `Length` - Maximum length for string/binary types
 - `Precision` - Total digits for numeric types
 - `Scale` - Decimal places for numeric types
 
@@ -173,6 +175,7 @@ var fullNameColumn = new DmColumn("FullName", typeof(string))
 - `IsUnicode` - Whether the column explicitly supports unicode characters
 - `IsFixedLength` - Whether the column has fixed length (e.g., CHAR vs VARCHAR)
 - `IsIndexed` - Whether the column is indexed
+- `PreviousNames` - Earlier names of the column. See [Renaming](./data-annotations#renaming-with-previousnames)
 
 **Foreign Key Properties:**
 - `IsForeignKey` - Whether the column is a foreign key
@@ -523,6 +526,7 @@ var coveringIndex = new DmIndex("IX_Users_Email_Name", new[] { new DmOrderedColu
 - `IsUnique` - Whether the index enforces uniqueness
 - `IncludedColumns` - The columns that the index stores besides its keys
 - `Condition` - The condition that a row must meet to be in the index
+- `PreviousNames` - Earlier names of the index
 
 Not every database supports expressions, conditions and included columns. See [what each database supports](./extension-methods/index-methods#what-each-database-supports).
 

@@ -87,6 +87,16 @@ else
 
 **Returns:** `bool` - `true` if table was created, `false` if it already existed
 
+### CreateTablesIfNotExistsAsync
+
+Create several tables. You can give them in any order, because DapperMatic adds the foreign keys last:
+
+```csharp
+await connection.CreateTablesIfNotExistsAsync([typeof(Order), typeof(Customer)]);
+```
+
+You can also pass `DmTable` models. To keep existing tables up to date with your models too, use the [migrator](../migrations).
+
 ### CreateTableIfNotExistsAsync (Individual Components)
 
 Create a table using individual components for maximum flexibility.

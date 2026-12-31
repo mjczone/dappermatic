@@ -26,7 +26,7 @@ Methods for creating, checking, and managing database schemas.
 
 ### [Table Methods](./table-methods)
 
-Complete table lifecycle management including creation, modification, and introspection.
+Complete table lifecycle management including creation, modification, and introspection. You can also [copy a table to another kind of database](./table-methods#copying-a-table-to-another-kind-of-database).
 
 ### [Column Methods](./column-methods)
 
@@ -62,11 +62,11 @@ Database view creation, modification, and management.
 
 ### [Reconciliation Methods](./reconciliation-methods)
 
-Update an existing table to match its model. Reconciliation adds missing columns, indexes and constraints, and makes the renames that you declare. It never drops anything.
+Update an existing table to match its model. Reconciliation adds missing columns, indexes and constraints, and makes the renames that you declare. It drops only what you declare as dropped, and only if you ask for it. To update all your tables at once, use the [migrator](../migrations).
 
 ### [PostgreSQL Methods](./postgresql-methods)
 
-Manage what only PostgreSQL has: policies, grants, roles, session value functions and security-invoker views.
+Manage what only PostgreSQL has: policies, exclusion constraints, enums, domains, extensions, grants, roles, session value functions and security-invoker views.
 
 ### [SQL Server Methods](./sql-server-methods)
 

@@ -40,6 +40,16 @@ You can also give the create method a `DmSqlServerPolicy`. The alter method alwa
 await ms.AlterPolicyIfExistsAsync<Project>(new DmSqlServerPolicy("projects_policy", filter: ownOrg, blockInsert: ownOrg));
 ```
 
+A `DmSqlServerPolicy` has these properties:
+
+| Property | Contents |
+|----------|----------|
+| `Name` | The name of the policy |
+| `Filter` | The condition for the rows that a user can see |
+| `Block` | The condition for the rows that a user can write |
+| `BlockInsert`, `BlockUpdate`, `BlockUpdateBefore`, `BlockDelete` | The condition for one kind of write |
+| `IsEnabled` | Whether SQL Server applies the policy |
+
 Note the following:
 
 - **For a policy that you wrote by hand, the get methods return the function call** as the condition, such as `[rls].[own_org]([organization_id])`.
@@ -67,7 +77,7 @@ await ms.DenyAsync<Project>("app", DmSqlServerTablePrivileges.Delete);
 
 A denial counts for more than any permission, also one that the user has through a role. `GrantAsync` replaces a denial.
 
-The get methods show only the permissions that the role or user was given itself. They do not show permissions through another role or on the whole schema.
+The get methods return a `DmSqlServerGrant` with the `Role` and its `Privileges`. They show only the permissions that the role or user was given itself. They do not show permissions through another role or on the whole schema.
 
 ## Roles
 
@@ -91,7 +101,7 @@ await ms.CreateRoleIfNotExistsAsync("app");
 await ms.AddRoleMemberIfNotExistsAsync("app", "app_user");
 ```
 
-A role belongs to one database.
+A role belongs to one database. A `DmSqlServerRole` has a `Name` and an `Owner`.
 
 ## Logins and users
 
@@ -113,6 +123,8 @@ await ms.CreateLoginIfNotExistsAsync("app_login", password, defaultDatabase: "sh
 await ms.CreateUserIfNotExistsAsync("app_user", "app_login", defaultSchema: "dbo");
 await ms.AlterLoginIfExistsAsync(new DmSqlServerLogin("app_login", isEnabled: false)); // keeps the password
 ```
+
+A `DmSqlServerLogin` has the properties `Name`, `DefaultDatabase`, `IsEnabled` and `ChecksPasswordPolicy`. `Password` is always `null` when you read a login. A `DmSqlServerUser` has a `Name`, a `LoginName` and a `DefaultSchema`.
 
 Note the following:
 

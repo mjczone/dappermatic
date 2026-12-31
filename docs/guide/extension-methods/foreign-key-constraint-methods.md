@@ -12,7 +12,7 @@ Foreign key constraint methods provide comprehensive functionality for managing 
   - [CreateForeignKeyConstraintIfNotExistsAsync (Parameters)](#createforeignkeyconstraintifnotexistsasync-parameters) - Create with individual parameters
 - [Foreign Key Discovery](#foreign-key-discovery)
   - [GetForeignKeyConstraintNamesAsync](#getforeignkeyconstraintnamesasync) - Get list of foreign key names with filtering
-  - [GetForeignKeyConstraintNameOnColumnAsync](#getforeignkeyconstraintnamenoncolumnasync) - Get foreign key name on specific column
+  - [GetForeignKeyConstraintNameOnColumnAsync](#getforeignkeyconstraintnameoncolumnasync) - Get foreign key name on specific column
   - [GetForeignKeyConstraintsAsync](#getforeignkeyconstraintsasync) - Get complete foreign key models
   - [GetForeignKeyConstraintAsync](#getforeignkeyconstraintasync) - Get single foreign key by name
   - [GetForeignKeyConstraintOnColumnAsync](#getforeignkeyconstraintoncolumnasync) - Get foreign key model on specific column

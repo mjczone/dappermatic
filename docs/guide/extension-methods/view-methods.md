@@ -11,6 +11,7 @@ View methods provide comprehensive functionality for managing database views acr
   - [CreateViewIfNotExistsAsync (Parameters)](#createviewifnotexistsasync-parameters) - Create with individual parameters
 - [View Modification](#view-modification)
   - [UpdateViewIfExistsAsync](#updateviewifexistsasync) - Update existing view definition
+  - [RenameViewIfExistsAsync](#renameviewifexistsasync) - Rename a view
 - [View Discovery](#view-discovery)
   - [GetViewNamesAsync](#getviewnamesasync-names-only) - Get list of view names with filtering
   - [GetViewsAsync](#getviewsasync-full-models) - Get complete view models with definitions
@@ -201,6 +202,26 @@ bool updated = await connection.UpdateViewIfExistsAsync(
 - `cancellationToken` (optional) - Cancellation token
 
 **Returns:** `bool` - `true` if view was updated, `false` if it didn't exist
+
+### RenameViewIfExistsAsync
+
+Rename a view.
+
+```csharp
+bool renamed = await connection.RenameViewIfExistsAsync("app", "active_users", "current_users");
+```
+
+**Parameters:**
+
+- `schemaName` - Schema containing the view
+- `viewName` - Current name of the view
+- `newViewName` - New name of the view
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if the view was renamed, `false` if it did not exist
+
+PostgreSQL renames the view itself, so its permissions stay. On the other databases, DapperMatic creates a view with the new name and drops the old one, so give the permissions again.
 
 ## View Discovery
 

@@ -47,6 +47,17 @@ if (!await pg.CreatePolicyIfNotExistsAsync<Project>(policy))
 }
 ```
 
+A `DmPostgreSqlPolicy` has these properties:
+
+| Property | Contents |
+|----------|----------|
+| `Name` | The name of the policy |
+| `Using` | The condition for the rows that a role can see |
+| `WithCheck` | The condition for the rows that a role can write |
+| `Command` | `All`, `Select`, `Insert`, `Update` or `Delete` |
+| `Roles` | The roles that the policy is for. Empty means every role. |
+| `IsRestrictive` | `true` if a row must meet this policy as well as the others |
+
 PostgreSQL stores each condition in its own words. The text that you read back can therefore be different from the text that you wrote.
 
 ## Exclusion constraints
@@ -97,6 +108,14 @@ await pg.CreateExtensionIfNotExistsAsync("citext");
 
 The first line needs [`[DmPostgreSqlEnum]`](../data-annotations#enums-on-postgresql) on the .NET enum.
 
+The get methods return these models:
+
+| Model | Properties |
+|-------|------------|
+| `DmPostgreSqlEnum` | `SchemaName`, `Name`, `Values`, `HasCasts`, and `NumberType`: the type of the numbers that the cast accepts |
+| `DmPostgreSqlDomain` | `SchemaName`, `Name`, `DataType`, `Check`, `DefaultExpression`, `IsNullable`, `Collation` |
+| `DmPostgreSqlExtension` | `SchemaName`, `Name`, `Version` |
+
 `AlterEnumIfExistsAsync` and `AlterDomainIfExistsAsync` throw when PostgreSQL cannot make the change, such as removing a value. You cannot use a new value of an enum until the transaction that added it is committed.
 
 ## Grants
@@ -115,7 +134,7 @@ await pg.GrantAsync<Project>("app", DmPostgreSqlTablePrivileges.ReadWrite);
 await pg.RevokeAsync<Project>("app", DmPostgreSqlTablePrivileges.Delete);
 ```
 
-The get methods show only the permissions that the role was given itself. They do not show permissions that it has through another role.
+The get methods return a `DmPostgreSqlGrant` with the `Role` and its `Privileges`. They show only the permissions that the role was given itself. They do not show permissions that it has through another role.
 
 ## Roles
 
@@ -142,6 +161,7 @@ await pg.AddRoleMemberIfNotExistsAsync("readers", "app");
 
 Note the following:
 
+- **A `DmPostgreSqlRole` has the properties `Name`, `CanLogin`, `BypassesRowSecurity` and `IsSuperuser`.** `Password` is always `null` when you read a role.
 - **Every database on the server has the same roles.** A change here affects all of them.
 - **Role names are exact.** `App` and `app` are different roles.
 - **Your connection needs permission to manage roles.** This is `CREATEROLE`, or a superuser.
@@ -166,6 +186,8 @@ A session value function returns a value that you set with [DmSession](../row-le
 ```csharp
 await pg.CreateSessionValueFunctionIfNotExistsAsync(null, "current_org_id", "app.organization_id", typeof(Guid));
 ```
+
+A `DmPostgreSqlSessionValueFunction` has the properties `SchemaName`, `FunctionName`, `SessionValueName` and `SqlType`.
 
 These methods see only functions that do nothing except return one session value, in the way that DapperMatic writes them. They never rename or drop your other functions. If another function already has the name, the create method leaves it alone and returns `false`.
 

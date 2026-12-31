@@ -10,7 +10,6 @@ General methods provide core utility functionality for database connections, inc
 - [Type Mapping Utilities](#type-mapping-utilities)
   - [GetDotnetTypeFromSqlType](#getdotnettypefromsqltype) - Convert SQL types to .NET types
   - [GetSqlTypeFromDotnetType](#getsqltypefromdotnettype) - Convert .NET types to SQL types
-- [Alternative Type Mapping](#alternative-type-mapping-method)
 - [Provider Detection](#provider-detection)
   - [GetDbProviderType](#getdbprovidertype) - Identify database provider type
 
@@ -220,7 +219,7 @@ public async Task CreateColumnWithOptimalType(IDbConnection connection, string t
     var column = new DmColumn("dbo", tableName, columnName, dotnetType)
     {
         Length = length,
-        IsNullable = dotnetType.IsNullable()
+        IsNullable = true
     };
     
     await connection.CreateColumnIfNotExistsAsync(column);
