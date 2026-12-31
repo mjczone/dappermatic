@@ -7,14 +7,13 @@ using MJCZone.DapperMatic.Migrations;
 using MJCZone.DapperMatic.Models;
 using MJCZone.DapperMatic.Security;
 using MySql.Data.MySqlClient;
-using Xunit.Abstractions;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
 /// <summary>
 /// What only MySQL and MariaDB have: filtered views, which take the place of row-level security policies.
 /// </summary>
-public abstract class FilteredViewDatabaseMethodsTests(ITestOutputHelper output) : DatabaseMethodsTests(output)
+public abstract partial class MySqlDatabaseMethodsTests
 {
     private const string Org = "organization_id = fv_org_id()";
     private const string Org1 = "11111111-1111-1111-1111-111111111111";

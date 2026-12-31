@@ -24,11 +24,16 @@ public class MySql_57_DatabaseMethodsTests(MySql_57_DatabaseFixture fixture, ITe
     : MySqlDatabaseMethodsTests<MySql_57_DatabaseFixture>(fixture, output) { }
 
 /// <summary>
+/// Tests of what only MySQL and MariaDB have. The classes of both databases run them.
+/// </summary>
+public abstract partial class MySqlDatabaseMethodsTests(ITestOutputHelper output) : DatabaseMethodsTests(output) { }
+
+/// <summary>
 /// Abstract class for MySql database tests
 /// </summary>
 /// <typeparam name="TDatabaseFixture"></typeparam>
 public abstract class MySqlDatabaseMethodsTests<TDatabaseFixture>(TDatabaseFixture fixture, ITestOutputHelper output)
-    : MySqlTriggerDatabaseMethodsTests(output),
+    : MySqlDatabaseMethodsTests(output),
         IClassFixture<TDatabaseFixture>,
         IDisposable
     where TDatabaseFixture : MySqlDatabaseFixture

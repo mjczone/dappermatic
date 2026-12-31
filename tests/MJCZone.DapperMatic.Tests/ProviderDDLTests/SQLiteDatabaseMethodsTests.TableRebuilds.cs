@@ -2,14 +2,13 @@ using System.Data;
 using System.Data.Common;
 using Dapper;
 using MJCZone.DapperMatic.Models;
-using Xunit.Abstractions;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
 /// <summary>
 /// SQLite makes most changes to a table by building it again. Whatever the change is not about has to stay.
 /// </summary>
-public abstract class TableRebuildDatabaseMethodsTests(ITestOutputHelper output) : DatabaseMethodsTests(output)
+public abstract partial class SQLiteDatabaseMethodsTests
 {
     // Everything here is what a DmTable cannot express, or what the parser once misread
     private const string Table = """

@@ -7,7 +7,7 @@ using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
-public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
+public abstract partial class SqlServerDatabaseMethodsTests<TDatabaseFixture>
 {
     private const string Org = "organization_id = CAST(SESSION_CONTEXT(N'app.organization_id') AS uniqueidentifier)";
     private const string User = "user_id = CAST(SESSION_CONTEXT(N'app.user_id') AS uniqueidentifier)";

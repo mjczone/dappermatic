@@ -55,3 +55,42 @@ public class SQLite_3_DapperMaticDmlTests(ITestOutputHelper output)
         GC.SuppressFinalize(this);
     }
 }
+
+// The other classes use the older driver, wrapped in a logging connection. This one uses the driver most applications
+// use today, unwrapped, as an application would: type handlers decide what to do from the driver's own parameter type,
+// and drivers differ in what they accept and return.
+
+/// <summary>
+/// DapperMatic DML type mapping tests for SQLite through Microsoft.Data.Sqlite.
+/// </summary>
+public class SQLite_MicrosoftDataSqlite_DapperMaticDmlTests(ITestOutputHelper output)
+    : DapperMaticDmlTypeMappingTests(output),
+        IDisposable
+{
+    private const string DatabaseFileName = "sqlite_ms_dml_tests.sqlite";
+
+    public override async Task<IDbConnection> OpenConnectionAsync()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        if (File.Exists(DatabaseFileName))
+        {
+            File.Delete(DatabaseFileName);
+        }
+
+        var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={DatabaseFileName}");
+        await db.OpenAsync();
+        return db;
+    }
+
+    public override void Dispose()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        if (File.Exists(DatabaseFileName))
+        {
+            File.Delete(DatabaseFileName);
+        }
+
+        base.Dispose();
+        GC.SuppressFinalize(this);
+    }
+}

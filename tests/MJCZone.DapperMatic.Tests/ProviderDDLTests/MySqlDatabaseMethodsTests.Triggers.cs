@@ -1,13 +1,12 @@
 using Dapper;
 using MJCZone.DapperMatic.Models;
-using Xunit.Abstractions;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
 /// <summary>
 /// The options of triggers on MySQL and MariaDB. Both run these tests.
 /// </summary>
-public abstract partial class MySqlTriggerDatabaseMethodsTests(ITestOutputHelper output) : MySqlIndexDatabaseMethodsTests(output)
+public abstract partial class MySqlDatabaseMethodsTests
 {
     [Fact]
     public async Task Every_option_of_a_trigger_comes_back_from_the_database_Async()

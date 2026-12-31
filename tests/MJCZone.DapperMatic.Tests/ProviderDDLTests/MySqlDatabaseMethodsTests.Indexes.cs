@@ -2,14 +2,13 @@ using System.Data;
 using System.Text.RegularExpressions;
 using Dapper;
 using MJCZone.DapperMatic.Models;
-using Xunit.Abstractions;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
 /// <summary>
 /// The indexes that only MySQL and MariaDB have. Both run these tests.
 /// </summary>
-public abstract class MySqlIndexDatabaseMethodsTests(ITestOutputHelper output) : FilteredViewDatabaseMethodsTests(output)
+public abstract partial class MySqlDatabaseMethodsTests
 {
     private static DmTable IndexModel(string tableName, bool hasVectors, params DmIndex[] indexes) =>
         new(

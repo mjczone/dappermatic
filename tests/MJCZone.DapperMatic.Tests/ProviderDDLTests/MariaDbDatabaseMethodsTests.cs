@@ -34,7 +34,7 @@ public class MariaDb_10_11_DatabaseMethodsTests(MariaDb_10_11_DatabaseFixture fi
 /// </summary>
 /// <typeparam name="TDatabaseFixture"></typeparam>
 public abstract class MariaDbDatabaseMethodsTests<TDatabaseFixture>(TDatabaseFixture fixture, ITestOutputHelper output)
-    : MySqlTriggerDatabaseMethodsTests(output),
+    : MySqlDatabaseMethodsTests(output),
         IClassFixture<TDatabaseFixture>,
         IDisposable
     where TDatabaseFixture : MariaDbDatabaseFixture

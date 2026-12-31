@@ -4,7 +4,7 @@ using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
-public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
+public abstract partial class SqlServerDatabaseMethodsTests<TDatabaseFixture>
 {
     private static DmTable IndexModel(string tableName, params DmIndex[] indexes) =>
         new(

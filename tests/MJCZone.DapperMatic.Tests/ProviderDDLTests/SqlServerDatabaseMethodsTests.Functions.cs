@@ -4,7 +4,7 @@ using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
-public abstract partial class SqlServerDatabaseMethodsests<TDatabaseFixture>
+public abstract partial class SqlServerDatabaseMethodsTests<TDatabaseFixture>
 {
     [Fact]
     protected virtual async Task Every_option_of_a_function_comes_back_from_the_database_Async()

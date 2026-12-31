@@ -4,7 +4,7 @@ using MJCZone.DapperMatic.Models;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
-public abstract partial class MySqlTriggerDatabaseMethodsTests
+public abstract partial class MySqlDatabaseMethodsTests
 {
     [Fact]
     protected virtual async Task Every_option_of_a_function_comes_back_from_the_database_Async()
@@ -46,15 +46,16 @@ public abstract partial class MySqlTriggerDatabaseMethodsTests
     protected virtual async Task A_function_keeps_its_owner_and_sql_mode_Async()
     {
         using var admin = await OpenServerAdminConnectionAsync();
+        Assert.NotNull(admin);
         using var db = await OpenConnectionAsync();
-        await admin!.ExecuteAsync($"USE `{db.Database}`");
+        await admin.ExecuteAsync($"USE `{db.Database}`");
         foreach (var name in new[] { "fn_mode", "fn_mode2" })
         {
             await db.MySql().DropFunctionIfExistsAsync(null, name);
         }
 
         // In this mode, the text in double quotes is a name, and || joins texts
-        await admin!.ExecuteAsync("SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT'");
+        await admin.ExecuteAsync("SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT'");
         await admin.ExecuteAsync("CREATE DEFINER='root'@'localhost' FUNCTION fn_mode(\"a\" varchar(9)) RETURNS varchar(20) DETERMINISTIC SQL SECURITY INVOKER RETURN \"a\" || '!'");
         await admin.ExecuteAsync("SET SESSION sql_mode = ''");
         Assert.True(await admin.MySql().RenameFunctionIfExistsAsync(null, "fn_mode", "fn_mode2"));

@@ -1,13 +1,12 @@
 using Dapper;
 using MJCZone.DapperMatic.Models;
-using Xunit.Abstractions;
 
 namespace MJCZone.DapperMatic.Tests.ProviderDDLTests;
 
 /// <summary>
 /// The options of triggers on SQLite. Both drivers run these tests.
 /// </summary>
-public abstract class SqliteTriggerDatabaseMethodsTests(ITestOutputHelper output) : TableRebuildDatabaseMethodsTests(output)
+public abstract partial class SQLiteDatabaseMethodsTests
 {
     [Fact]
     public async Task Every_option_of_a_trigger_comes_back_from_the_database_Async()
