@@ -10,7 +10,7 @@ namespace MJCZone.DapperMatic.Providers.Base;
 /// </summary>
 /// <typeparam name="TTrigger">The triggers of the database.</typeparam>
 /// <typeparam name="TFunction">The functions of the database.</typeparam>
-public abstract class DatabaseConnectionMethods<TTrigger, TFunction> : DatabaseConnectionMethods<TTrigger>
+public abstract class DatabaseConnectionMethodsWithFunctions<TTrigger, TFunction> : DatabaseConnectionMethods<TTrigger>
     where TTrigger : DmProviderTrigger
     where TFunction : DmProviderFunction
 {
@@ -18,11 +18,11 @@ public abstract class DatabaseConnectionMethods<TTrigger, TFunction> : DatabaseC
     private readonly IDatabaseFunctionMethods _methods;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="DatabaseConnectionMethods{TTrigger, TFunction}"/> class.
+    /// Initializes a new instance of the <see cref="DatabaseConnectionMethodsWithFunctions{TTrigger, TFunction}"/> class.
     /// </summary>
     /// <param name="db">The database connection.</param>
     /// <param name="methods">The methods of the database.</param>
-    private protected DatabaseConnectionMethods(IDbConnection db, IDatabaseMethods methods)
+    private protected DatabaseConnectionMethodsWithFunctions(IDbConnection db, IDatabaseMethods methods)
         : base(db, methods)
     {
         _db = db;

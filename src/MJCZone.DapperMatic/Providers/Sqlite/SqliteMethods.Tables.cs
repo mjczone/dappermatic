@@ -468,10 +468,12 @@ public partial class SqliteMethods
             shouldCommit = true;
         }
 
+        var savepoint = NewSavepoint()!.Value;
+
         // In the caller's transaction, a failure part-way must not leave the table half rebuilt for the caller to commit.
         if (!shouldCommit)
         {
-            await ExecuteAsync(db, "SAVEPOINT dm_rebuild", tx: innerTx, cancellationToken: cancellationToken)
+            await ExecuteAsync(db, savepoint.Save, tx: innerTx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -599,7 +601,7 @@ public partial class SqliteMethods
 
             if (!shouldCommit)
             {
-                await ExecuteAsync(db, "RELEASE dm_rebuild", tx: innerTx, cancellationToken: cancellationToken)
+                await ExecuteAsync(db, savepoint.Release!, tx: innerTx, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -611,7 +613,7 @@ public partial class SqliteMethods
                 {
                     await ExecuteAsync(
                             db,
-                            "ROLLBACK TO dm_rebuild; RELEASE dm_rebuild",
+                            $"{savepoint.Rollback}; {savepoint.Release}",
                             tx: innerTx,
                             cancellationToken: CancellationToken.None
                         )

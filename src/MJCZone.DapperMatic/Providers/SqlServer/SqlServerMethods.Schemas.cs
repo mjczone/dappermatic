@@ -166,7 +166,7 @@ public partial class SqlServerMethods
             }
 
             // drop the schemaName itself
-            await ExecuteAsync(db, $"DROP SCHEMA [{schemaName}]", tx: innerTx, cancellationToken: cancellationToken)
+            await ExecuteAsync(db, SqlDropSchema(schemaName), tx: innerTx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
 
             if (tx == null)

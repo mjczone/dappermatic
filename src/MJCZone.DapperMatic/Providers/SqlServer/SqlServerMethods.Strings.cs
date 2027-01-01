@@ -9,6 +9,9 @@ namespace MJCZone.DapperMatic.Providers.SqlServer;
 public partial class SqlServerMethods
 {
     #region Schema Strings
+
+    /// <inheritdoc/>
+    protected override string SqlDropSchema(string schemaName) => $"DROP SCHEMA [{NormalizeSchemaName(schemaName)}]";
     #endregion // Schema Strings
 
     #region Table Strings

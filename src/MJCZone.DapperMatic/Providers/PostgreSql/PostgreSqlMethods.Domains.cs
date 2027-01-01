@@ -392,11 +392,11 @@ public partial class PostgreSqlMethods
         CancellationToken cancellationToken
     )
     {
-        const string savepoint = "dm_compare_domain";
+        var savepoint = NewSavepoint()!.Value;
         var create = SqlCreateDomainForComparison(declared);
         DmPostgreSqlDomain? rewritten = null;
         string? refusal = null;
-        await ExecuteAsync(db, $"SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Save, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         try
         {
@@ -411,9 +411,9 @@ public partial class PostgreSqlMethods
             refusal = ex.Message;
         }
 
-        await ExecuteAsync(db, $"ROLLBACK TO SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Rollback, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
-        await ExecuteAsync(db, $"RELEASE SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Release!, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         return (rewritten, refusal);
     }

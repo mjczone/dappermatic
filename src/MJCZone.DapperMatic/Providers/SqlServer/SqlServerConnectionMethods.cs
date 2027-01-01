@@ -8,7 +8,7 @@ namespace MJCZone.DapperMatic.Providers.SqlServer;
 /// <summary>
 /// What only SQL Server can do, for one connection. Get it with <c>db.SqlServer()</c>.
 /// </summary>
-public sealed class SqlServerConnectionMethods : DatabaseConnectionMethods<DmSqlServerTrigger, DmSqlServerFunction>
+public sealed class SqlServerConnectionMethods : DatabaseConnectionMethodsWithFunctions<DmSqlServerTrigger, DmSqlServerFunction>
 {
     private readonly IDbConnection _db;
     private readonly ISqlServerMethods _methods;

@@ -12,7 +12,7 @@ public abstract partial class DatabaseMethodsTests
     /// </summary>
     internal static async Task AssertFunctionsRoundTripAsync<TTrigger, TFunction>(
         IDbConnection db,
-        DatabaseConnectionMethods<TTrigger, TFunction> methods,
+        DatabaseConnectionMethodsWithFunctions<TTrigger, TFunction> methods,
         params TFunction[] functions
     )
         where TTrigger : DmProviderTrigger
@@ -62,7 +62,7 @@ public abstract partial class DatabaseMethodsTests
     /// Changes and renames a function with the attribute of a class, and checks that a refused change keeps the old one.
     /// </summary>
     internal static async Task AssertFunctionCrudAsync<TTrigger, TFunction, TModel>(
-        DatabaseConnectionMethods<TTrigger, TFunction> methods,
+        DatabaseConnectionMethodsWithFunctions<TTrigger, TFunction> methods,
         TFunction changed,
         TFunction refused,
         Func<string, Task<int>> callAsync

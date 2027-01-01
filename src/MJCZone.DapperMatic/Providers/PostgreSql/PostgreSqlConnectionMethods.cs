@@ -9,7 +9,7 @@ namespace MJCZone.DapperMatic.Providers.PostgreSql;
 /// <summary>
 /// What only PostgreSQL can do, for one connection. Get it with <c>db.PostgreSql()</c>.
 /// </summary>
-public sealed class PostgreSqlConnectionMethods : DatabaseConnectionMethods<DmPostgreSqlTrigger, DmPostgreSqlFunction>
+public sealed class PostgreSqlConnectionMethods : DatabaseConnectionMethodsWithFunctions<DmPostgreSqlTrigger, DmPostgreSqlFunction>
 {
     private readonly IDbConnection _db;
     private readonly IPostgreSqlMethods _methods;

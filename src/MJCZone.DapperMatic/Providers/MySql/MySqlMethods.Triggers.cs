@@ -352,7 +352,7 @@ public partial class MySqlMethods
             var name = $"dm_{Guid.NewGuid():N}";
             await ExecuteAsync(db, SqlCreateEmptyTrigger(name, tableName, definer), tx: tx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
-            await ExecuteTogetherAsync(db, [$"DROP TRIGGER {QuoteName(name)}"], tx, cancellationToken).ConfigureAwait(false);
+            await ExecuteTogetherAsync(db, [SqlDropEmptyTrigger(name)], tx, cancellationToken).ConfigureAwait(false);
         }
     }
 

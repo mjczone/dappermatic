@@ -620,10 +620,10 @@ public partial class PostgreSqlMethods
             return (null, true);
         }
 
-        const string savepoint = "dm_compare_constraint";
+        var savepoint = NewSavepoint()!.Value;
         string? difference;
         var isKnown = true;
-        await ExecuteAsync(db, $"SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Save, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         try
         {
@@ -657,9 +657,9 @@ public partial class PostgreSqlMethods
             isKnown = DmDatabaseErrors.Classify(ex) != DmDatabaseErrorKind.PermissionDenied;
         }
 
-        await ExecuteAsync(db, $"ROLLBACK TO SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Rollback, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
-        await ExecuteAsync(db, $"RELEASE SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Release!, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         return (difference, isKnown);
     }
@@ -684,8 +684,8 @@ public partial class PostgreSqlMethods
             return differences;
         }
 
-        const string savepoint = "dm_compare_policies";
-        await ExecuteAsync(db, $"SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        var savepoint = NewSavepoint()!.Value;
+        await ExecuteAsync(db, savepoint.Save, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         foreach (var (declared, stored) in pairs)
         {
@@ -742,11 +742,11 @@ public partial class PostgreSqlMethods
                 differences[declared.Name] = $"could not be compared: {ex.Message}";
             }
 
-            await ExecuteAsync(db, $"ROLLBACK TO SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+            await ExecuteAsync(db, savepoint.Rollback, tx: tx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        await ExecuteAsync(db, $"RELEASE SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Release!, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         return differences;
     }

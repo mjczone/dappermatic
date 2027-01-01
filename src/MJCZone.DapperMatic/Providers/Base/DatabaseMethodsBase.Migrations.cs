@@ -514,8 +514,12 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken
     ) => Task.FromResult(true);
 
-    // A database goes back to the last savepoint of a name, and one can have others inside it, so each has its own
-    private (string Save, string Rollback, string? Release)? NewSavepoint() => GetSavepointSql($"dm_{Guid.NewGuid().ToString("N")[..24]}");
+    /// <summary>
+    /// Gets the SQL of a savepoint with a new name. A database goes back to the last savepoint of a name, and one can have others
+    /// inside it, so each needs its own name.
+    /// </summary>
+    /// <returns>The statements, or <c>null</c> when the database does not need savepoints.</returns>
+    private protected (string Save, string Rollback, string? Release)? NewSavepoint() => GetSavepointSql($"dm_{Guid.NewGuid().ToString("N")[..24]}");
 
     /// <summary>
     /// Runs work in a transaction of the caller, and undoes it when it fails. SQL Server keeps the transaction open then, so a

@@ -823,18 +823,3 @@ public abstract partial class DbProviderTypeMapBase<TImpl> : IDbProviderTypeMap
         }
     }
 }
-
-/// <summary>
-/// An internal placeholder type for enum types.
-/// </summary>
-internal class InternalEnumTypePlaceholder { }
-
-/// <summary>
-/// An internal placeholder type for array types.
-/// </summary>
-internal class InternalArrayTypePlaceholder { }
-
-/// <summary>
-/// An internal placeholder type for POCO types.
-/// </summary>
-internal class InternalPocoTypePlaceholder { }

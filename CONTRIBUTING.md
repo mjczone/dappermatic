@@ -71,7 +71,7 @@ If you'd like to contribute code during this early phase:
 
 1. **Open an issue first** to discuss the change
 2. **Keep changes small and focused** - large PRs may be difficult to review
-3. **Follow existing code patterns** and StyleCop rules
+3. **Follow the [standards](STANDARDS.md)** and StyleCop rules
 4. **Include tests** for any new functionality
 5. **Update documentation** if needed
 
@@ -88,6 +88,9 @@ cd dappermatic
 
 # Build the solution
 dotnet build
+
+# Check the standards (a few seconds, without Docker)
+dotnet test tests/MJCZone.DapperMatic.Tests --filter FullyQualifiedName~Conventions
 
 # Run tests (requires Docker for database containers)
 dotnet test

@@ -1473,6 +1473,13 @@ public partial class MySqlMethods
         $"CREATE{SqlDefiner(definer)} TRIGGER {QuoteName(triggerName)} AFTER DELETE ON {QuoteName(tableName)} FOR EACH ROW BEGIN END";
 
     /// <summary>
+    /// Creates SQL that drops a trigger of <see cref="SqlCreateEmptyTrigger"/>.
+    /// </summary>
+    /// <param name="triggerName">The name of the trigger.</param>
+    /// <returns>SQL statement.</returns>
+    protected virtual string SqlDropEmptyTrigger(string triggerName) => $"DROP TRIGGER {QuoteName(triggerName)}";
+
+    /// <summary>
     /// Creates SQL that sets the SQL mode of the session.
     /// </summary>
     /// <param name="sqlMode">The mode, as the server gave it.</param>
