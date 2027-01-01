@@ -55,6 +55,32 @@ public partial class SqliteMethods
 
     /// <inheritdoc/>
     /// <remarks>SQLite keeps constraints in the table definition, so the table is rebuilt with the new name.</remarks>
+    protected override Task RenamePrimaryKeyConstraintAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string storedConstraintName,
+        string newConstraintName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    ) =>
+        AlterTableUsingRecreateTableStrategyAsync(
+            db,
+            schemaName,
+            tableName,
+            table => table.PrimaryKeyConstraint is not null,
+            (_, definition) =>
+                definition.RenameConstraint(
+                    SqliteClauseType.PrimaryKey,
+                    storedConstraintName,
+                    QuoteName(newConstraintName)
+                ),
+            tx,
+            cancellationToken
+        );
+
+    /// <inheritdoc/>
+    /// <remarks>SQLite keeps constraints in the table definition, so the table is rebuilt with the new name.</remarks>
     protected override Task RenameUniqueConstraintAsync(
         IDbConnection db,
         string? schemaName,

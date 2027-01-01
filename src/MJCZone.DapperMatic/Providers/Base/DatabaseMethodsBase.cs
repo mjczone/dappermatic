@@ -183,19 +183,6 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     ) => Task.FromResult(true);
 
     /// <summary>
-    /// Determines whether the provider supports default constraints.
-    /// </summary>
-    /// <param name="db">The database connection.</param>
-    /// <param name="tx">The transaction.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task that represents the asynchronous operation. The task result contains a boolean value indicating whether the provider supports default constraints.</returns>
-    public virtual Task<bool> SupportsDefaultConstraintsAsync(
-        IDbConnection db,
-        IDbTransaction? tx = null,
-        CancellationToken cancellationToken = default
-    ) => Task.FromResult(true);
-
-    /// <summary>
     /// Gets the .NET type descriptor from the SQL type.
     /// </summary>
     /// <param name="sqlType">The SQL type.</param>

@@ -39,9 +39,24 @@ public interface IDatabaseMethods
     bool SupportsSchemas { get; }
 
     /// <summary>
+    /// Gets a value indicating whether the database can rename a schema.
+    /// </summary>
+    bool SupportsSchemaRenames { get; }
+
+    /// <summary>
     /// Gets a value indicating whether the database keeps comments of tables and columns.
     /// </summary>
     bool SupportsComments { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the database keeps the name of a primary key. If not, a name that you give it is ignored, and it cannot be renamed.
+    /// </summary>
+    bool SupportsPrimaryKeyNames { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the database has session values, which <see cref="Security.DmSession"/> sets.
+    /// </summary>
+    bool SupportsSessionValues { get; }
 
     /// <summary>
     /// Determines whether the database supports check constraints.

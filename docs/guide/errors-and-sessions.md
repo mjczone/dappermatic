@@ -43,6 +43,8 @@ await DmSession.SetAsync(connection, new Dictionary<string, object?> { ["app.ten
 | MySQL, MariaDB | A variable name, such as `tenant_id` | `@tenant_id` |
 | SQLite | Not supported | |
 
+On SQLite, `SetAsync` throws `NotSupportedException`. `connection.SupportsSessionValues()` tells whether the database has session values.
+
 If a value is a list, `SetAsync` joins the items with commas.
 
 On SQL Server, you cannot change a value after you set it. You can set it again after the connection returns to the pool.

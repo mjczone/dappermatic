@@ -5,6 +5,9 @@ namespace MJCZone.DapperMatic.Providers.PostgreSql;
 public partial class PostgreSqlMethods
 {
     /// <inheritdoc/>
+    public override bool SupportsSessionValues => true;
+
+    /// <inheritdoc/>
     protected override string SqlSetSessionValue(string name) =>
         SessionValueName().IsMatch(name)
             ? "SELECT set_config(@name, COALESCE(@value, ''), false)"

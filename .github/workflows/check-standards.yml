@@ -1,0 +1,30 @@
+# Check the rules of STANDARDS.md on every pull request. No databases, so it takes a minute or two.
+name: Standards
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+
+permissions:
+  contents: read
+
+jobs:
+  check-standards:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup dotnet
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10
+
+      # StyleCop runs as part of the build
+      - name: Build
+        run: dotnet build tests/MJCZone.DapperMatic.Tests -c release
+
+      - name: Test
+        run: dotnet test tests/MJCZone.DapperMatic.Tests -c release --no-build --filter FullyQualifiedName~Conventions

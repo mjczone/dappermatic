@@ -26,6 +26,24 @@ public partial class PostgreSqlMethods
     }
 
     /// <inheritdoc/>
+    /// <remarks>Renaming a primary key also renames the index behind it.</remarks>
+    protected override Task RenamePrimaryKeyConstraintAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string storedConstraintName,
+        string newConstraintName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    ) =>
+        ExecuteAsync(
+            db,
+            SqlRenamePrimaryKeyConstraint(schemaName, tableName, storedConstraintName, newConstraintName),
+            tx: tx,
+            cancellationToken: cancellationToken
+        );
+
+    /// <inheritdoc/>
     /// <remarks>Renaming a unique constraint also renames the index behind it.</remarks>
     protected override Task RenameUniqueConstraintAsync(
         IDbConnection db,

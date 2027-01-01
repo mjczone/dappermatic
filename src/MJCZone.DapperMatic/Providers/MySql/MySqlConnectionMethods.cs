@@ -8,7 +8,7 @@ namespace MJCZone.DapperMatic.Providers.MySql;
 /// <summary>
 /// What only MySQL can do, for one connection. Get it with <c>db.MySql()</c>.
 /// </summary>
-public sealed class MySqlConnectionMethods : DatabaseConnectionMethods<DmMySqlTrigger, DmMySqlFunction>
+public sealed class MySqlConnectionMethods : DatabaseConnectionMethodsWithFunctions<DmMySqlTrigger, DmMySqlFunction>
 {
     private readonly IDbConnection _db;
     private readonly IMySqlMethods _methods;

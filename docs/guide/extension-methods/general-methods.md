@@ -10,6 +10,7 @@ General methods provide core utility functionality for database connections, inc
 - [Type Mapping Utilities](#type-mapping-utilities)
   - [GetDotnetTypeFromSqlType](#getdotnettypefromsqltype) - Convert SQL types to .NET types
   - [GetSqlTypeFromDotnetType](#getsqltypefromdotnettype) - Convert .NET types to SQL types
+- [Supported Features](#supported-features)
 - [Provider Detection](#provider-detection)
   - [GetDbProviderType](#getdbprovidertype) - Identify database provider type
 
@@ -133,6 +134,34 @@ string boolSqlType = connection.GetSqlTypeFromDotnetType(boolDescriptor);
 - `descriptor` - .NET type descriptor with optional length, precision, and scale
 
 **Returns:** `string` - Provider-specific SQL type
+
+## Supported Features
+
+Databases differ in what they can do. Check a feature before you use it, instead of checking which database you have:
+
+```csharp
+if (connection.SupportsSchemaRenames())
+{
+    await connection.RenameSchemaIfExistsAsync("old_app", "app");
+}
+```
+
+| Method | `true` if the database |
+|--------|------------------------|
+| `SupportsSchemas` | Has schemas |
+| `SupportsSchemaRenames` | Can rename a schema. Only PostgreSQL can |
+| `SupportsComments` | Keeps comments of tables and columns. SQLite does not |
+| `SupportsPrimaryKeyNames` | Keeps the name of a primary key. MySQL and MariaDB do not |
+| `SupportsSessionValues` | Has [session values](../errors-and-sessions#session-values-for-row-level-security). SQLite does not |
+| `SupportsSequencesAsync` | Has sequences |
+| `SupportsCheckConstraintsAsync` | Enforces check constraints |
+| `SupportsOrderedKeysInConstraintsAsync` | Keeps the sort order of columns in primary keys and unique constraints |
+| `SupportsIndexConditionsAsync` | Can limit an index to some rows |
+| `SupportsIndexExpressionsAsync` | Can index an expression |
+| `SupportsIncludedColumnsAsync` | Can store extra columns in an index |
+| `SupportsDescendingIndexesAsync` | Can sort index keys in descending order |
+
+The `Async` methods can ask the server for its version. They need an open connection.
 
 ## Provider Detection
 

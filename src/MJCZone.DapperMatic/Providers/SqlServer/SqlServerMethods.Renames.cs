@@ -22,6 +22,25 @@ public partial class SqlServerMethods
     }
 
     /// <inheritdoc/>
+    protected override Task RenamePrimaryKeyConstraintAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string storedConstraintName,
+        string newConstraintName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    ) =>
+        SpRenameAsync(
+            db,
+            $"{QuoteName(NormalizeSchemaName(schemaName)!)}.{QuoteStoredName(storedConstraintName)}",
+            newConstraintName,
+            "OBJECT",
+            tx,
+            cancellationToken
+        );
+
+    /// <inheritdoc/>
     protected override Task RenameUniqueConstraintAsync(
         IDbConnection db,
         string? schemaName,

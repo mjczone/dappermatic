@@ -186,9 +186,9 @@ public partial class PostgreSqlMethods
         CancellationToken cancellationToken
     )
     {
-        const string savepoint = "dm_compare_trigger";
+        var savepoint = NewSavepoint()!.Value;
         var when = declared.When!;
-        await ExecuteAsync(db, $"SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Save, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         try
         {
@@ -235,9 +235,9 @@ public partial class PostgreSqlMethods
             // Applying the trigger anyway is always correct, and gives the error if there is one
         }
 
-        await ExecuteAsync(db, $"ROLLBACK TO SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Rollback, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
-        await ExecuteAsync(db, $"RELEASE SAVEPOINT {savepoint}", tx: tx, cancellationToken: cancellationToken)
+        await ExecuteAsync(db, savepoint.Release!, tx: tx, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         return when;
     }

@@ -17,6 +17,16 @@ public static partial class DbConnectionExtensions
     }
 
     /// <summary>
+    /// Determines whether the database can rename a schema.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <returns>True if it can; otherwise, false.</returns>
+    public static bool SupportsSchemaRenames(this IDbConnection db)
+    {
+        return Database(db).SupportsSchemaRenames;
+    }
+
+    /// <summary>
     /// Gets the schema-qualified table name.
     /// </summary>
     /// <param name="db">The database connection.</param>
@@ -217,6 +227,31 @@ public static partial class DbConnectionExtensions
     )
     {
         return await Database(db).DropSchemaIfExistsAsync(db, schemaName, tx, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Renames a schema, with everything in it, if it exists. Only PostgreSQL can do this.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The current name.</param>
+    /// <param name="newSchemaName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if it was renamed; false if it does not exist, if a schema with the new name exists, or if the database has no schemas.
+    /// </returns>
+    /// <exception cref="NotSupportedException">The schema exists, and the database is SQL Server, which cannot rename one.</exception>
+    public static async Task<bool> RenameSchemaIfExistsAsync(
+        this IDbConnection db,
+        string schemaName,
+        string newSchemaName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db)
+            .RenameSchemaIfExistsAsync(db, schemaName, newSchemaName, tx, cancellationToken)
+            .ConfigureAwait(false);
     }
     #endregion // IDatabaseSchemaMethods
 }

@@ -1,0 +1,57 @@
+namespace MJCZone.DapperMatic.Models;
+
+/// <summary>
+/// Provides extension methods for <see cref="DmForeignKeyAction"/>.
+/// </summary>
+public static class DmForeignKeyActionExtensions
+{
+    /// <summary>
+    /// Converts the foreign key action to its SQL representation.
+    /// </summary>
+    /// <param name="foreignKeyAction">The foreign key action.</param>
+    /// <returns>The SQL representation of the foreign key action.</returns>
+    public static string ToSql(this DmForeignKeyAction foreignKeyAction)
+    {
+        return foreignKeyAction switch
+        {
+            DmForeignKeyAction.NoAction => "NO ACTION",
+            DmForeignKeyAction.Cascade => "CASCADE",
+            DmForeignKeyAction.Restrict => "RESTRICT",
+            DmForeignKeyAction.SetNull => "SET NULL",
+            _ => "NO ACTION",
+        };
+    }
+
+    /// <summary>
+    /// Converts a string to its corresponding <see cref="DmForeignKeyAction"/>.
+    /// </summary>
+    /// <param name="behavior">The string representation of the foreign key action.</param>
+    /// <returns>The corresponding <see cref="DmForeignKeyAction"/>.</returns>
+    public static DmForeignKeyAction ToForeignKeyAction(this string behavior)
+    {
+        return behavior.ToAlpha().ToUpperInvariant() switch
+        {
+            "NOACTION" => DmForeignKeyAction.NoAction,
+            "CASCADE" => DmForeignKeyAction.Cascade,
+            "RESTRICT" => DmForeignKeyAction.Restrict,
+            "SETNULL" => DmForeignKeyAction.SetNull,
+            _ => DmForeignKeyAction.NoAction,
+        };
+    }
+
+    /// <summary>
+    /// Parses a string representation of a foreign key action.
+    /// </summary>
+    /// <param name="input">The string representation of the foreign key action (e.g., "CASCADE", "NO ACTION", "RESTRICT", "SET NULL").</param>
+    /// <returns>A <see cref="DmForeignKeyAction"/> instance.</returns>
+    /// <exception cref="ArgumentException">Thrown when input is null or whitespace.</exception>
+    public static DmForeignKeyAction Parse(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            throw new ArgumentException("Input cannot be null or whitespace.", nameof(input));
+        }
+
+        return input.ToForeignKeyAction();
+    }
+}

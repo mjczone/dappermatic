@@ -5,6 +5,9 @@ namespace MJCZone.DapperMatic.Providers.Base;
 
 public abstract partial class DatabaseMethodsBase
 {
+    /// <inheritdoc/>
+    public virtual bool SupportsPrimaryKeyNames => true;
+
     /// <summary>
     /// Checks if a primary key constraint exists on the specified table.
     /// </summary>
@@ -131,6 +134,75 @@ public abstract partial class DatabaseMethodsBase
         await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return true;
+    }
+
+    /// <inheritdoc/>
+    public virtual async Task<bool> RenamePrimaryKeyConstraintIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string newConstraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newConstraintName);
+        RequireSupportedName("primary key", newConstraintName, tableName);
+
+        if (!SupportsPrimaryKeyNames)
+        {
+            return false;
+        }
+
+        var stored = await GetPrimaryKeyConstraintAsync(db, schemaName, tableName, tx, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (
+            string.IsNullOrWhiteSpace(stored?.ConstraintName)
+            || stored.ConstraintName.Equals(NormalizeName(newConstraintName), StringComparison.Ordinal)
+        )
+        {
+            return false;
+        }
+
+        await RenamePrimaryKeyConstraintAsync(
+                db,
+                schemaName,
+                tableName,
+                stored.ConstraintName,
+                newConstraintName,
+                tx,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// Renames a primary key constraint that is known to exist.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="storedConstraintName">The current name, exactly as it is stored.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
+    /// <remarks>
+    /// There is no portable statement for this, so every provider that keeps the name overrides it.
+    /// </remarks>
+    protected virtual Task RenamePrimaryKeyConstraintAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string storedConstraintName,
+        string newConstraintName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        throw new NotSupportedException($"Renaming a primary key is not implemented for {ProviderType}.");
     }
 
     /// <summary>

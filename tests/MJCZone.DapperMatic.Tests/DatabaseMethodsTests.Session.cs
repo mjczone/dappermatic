@@ -59,6 +59,7 @@ public abstract partial class DatabaseMethodsTests
     {
         using var db = await OpenConnectionAsync();
         var provider = db.GetDbProviderType();
+        Assert.Equal(provider != DbProviderType.Sqlite, db.SupportsSessionValues());
         if (provider == DbProviderType.Sqlite)
         {
             await Assert.ThrowsAsync<NotSupportedException>(() => DmSession.SetAsync(db, [new("app.tenant_id", "t1")]));

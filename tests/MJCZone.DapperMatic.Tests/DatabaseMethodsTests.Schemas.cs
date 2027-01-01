@@ -40,4 +40,17 @@ public abstract partial class DatabaseMethodsTests
         exists = await db.DoesSchemaExistAsync(schemaName);
         Assert.False(exists);
     }
+
+    /// <summary>
+    /// Only PostgreSQL can rename a schema. SQL Server says so, and a database without schemas has nothing to rename.
+    /// </summary>
+    [Fact]
+    protected virtual async Task Renaming_a_schema_that_cannot_be_renamed_changes_nothing_Async()
+    {
+        using var db = await OpenConnectionAsync();
+
+        Assert.Equal(db.GetDbProviderType() == DbProviderType.PostgreSql, db.SupportsSchemaRenames());
+        Assert.False(await db.RenameSchemaIfExistsAsync("schema_missing", "schema_renamed"));
+        Assert.False(await db.DoesSchemaExistAsync("schema_renamed"));
+    }
 }
