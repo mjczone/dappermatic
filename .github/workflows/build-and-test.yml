@@ -10,8 +10,18 @@ on:
       - main
 
 jobs:
+  # One job for each database, so that they run at the same time
   build-and-test:
+    name: ${{ matrix.tests }} (${{ matrix.framework }})
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The library targets net10.0; net11.0 runs it as a .NET 11 application would.
+        framework: [net10.0, net11.0]
+        # Other is everything that the four databases leave, such as SQLite and the tests without a database
+        tests: [SqlServer, MySql, MariaDb, PostgreSql, Other, JsonCollections]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,14 +37,26 @@ jobs:
           NUGET_AUTH_TOKEN: ${{secrets.GITHUB_TOKEN}} #github action provided token
 
       - name: Build
-        run: dotnet build -c release
+        run: dotnet build -c Release -p:TestNet11=${{ matrix.framework == 'net11.0' }}
 
       - name: Test
+        env:
+          TESTS: ${{ matrix.tests }}
         run: |
-          dotnet test -c release --no-build
-
-      # The library targets net10.0; these run it as a .NET 11 application would.
-      - name: Test on .NET 11
-        run: |
-          dotnet test tests/MJCZone.DapperMatic.Tests -c release -p:TestNet11=true -f net11.0
-          dotnet test tests/MJCZone.DapperMatic.Tests.JsonCollections -c release -p:TestNet11=true -f net11.0
+          project=tests/MJCZone.DapperMatic.Tests
+          filter=
+          case "$TESTS" in
+            JsonCollections)
+              project=tests/MJCZone.DapperMatic.Tests.JsonCollections
+              ;;
+            Other)
+              for database in SqlServer MySql MariaDb PostgreSql; do
+                filter+="&FullyQualifiedName!~ProviderDDLTests.${database}_&FullyQualifiedName!~ProviderDMLTests.${database}_"
+              done
+              filter=${filter#&}
+              ;;
+            *)
+              filter="FullyQualifiedName~ProviderDDLTests.${TESTS}_|FullyQualifiedName~ProviderDMLTests.${TESTS}_"
+              ;;
+          esac
+          dotnet test "$project" -c Release --no-build -p:TestNet11=${{ matrix.framework == 'net11.0' }} -f ${{ matrix.framework }} ${filter:+--filter "$filter"}
