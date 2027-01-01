@@ -98,11 +98,9 @@ public partial class ConventionTests
             {
                 ["GetPrimaryKeyConstraintsAsync"] = "a table has only one",
                 ["GetPrimaryKeyConstraintNamesAsync"] = "a table has only one",
-                ["RenamePrimaryKeyConstraintIfExistsAsync"] = "older: missing",
                 ["RenameDefaultConstraintIfExistsAsync"] = "only SQL Server keeps the name of a default",
                 ["GetSchemaAsync"] = "a schema has nothing but its name",
                 ["GetSchemasAsync"] = "a schema has nothing but its name",
-                ["RenameSchemaIfExistsAsync"] = "older: missing",
                 ["RenameExtensionIfExistsAsync"] = "PostgreSQL cannot rename an extension",
             }
         );

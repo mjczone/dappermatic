@@ -94,4 +94,26 @@ public interface IDatabasePrimaryKeyConstraintMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Renames the primary key constraint of a table if it has one.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if it was renamed; false if the table has no primary key, or the key already has the new name. Always false on MySQL and
+    /// MariaDB, where every primary key is called <c>PRIMARY</c>.
+    /// </returns>
+    Task<bool> RenamePrimaryKeyConstraintIfExistsAsync(
+        IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string newConstraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
 }

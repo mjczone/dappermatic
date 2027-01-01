@@ -74,4 +74,24 @@ public interface IDatabaseSchemaMethods
         IDbTransaction? tx = null,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Renames a schema, with everything in it, if it exists. Only PostgreSQL can do this.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The current name.</param>
+    /// <param name="newSchemaName">The new name.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if it was renamed; false if it does not exist, if a schema with the new name exists, or if the database has no schemas.
+    /// </returns>
+    /// <exception cref="NotSupportedException">The schema exists, and the database is SQL Server, which cannot rename one.</exception>
+    Task<bool> RenameSchemaIfExistsAsync(
+        IDbConnection db,
+        string schemaName,
+        string newSchemaName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    );
 }

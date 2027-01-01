@@ -5,6 +5,9 @@ namespace MJCZone.DapperMatic.Providers.SqlServer;
 
 public partial class SqlServerMethods
 {
+    /// <inheritdoc/>
+    public override bool SupportsSchemaRenames => false;
+
     /// <summary>
     /// Drops the specified schema if it exists.
     /// </summary>

@@ -206,6 +206,23 @@ public partial class PostgreSqlMethods
     }
 
     /// <summary>
+    /// Generates an SQL statement to rename a primary key constraint. This also renames its index.
+    /// </summary>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="storedConstraintName">The name of the constraint, exactly as it is stored.</param>
+    /// <param name="newConstraintName">The new name of the constraint.</param>
+    /// <returns>The SQL statement.</returns>
+    protected virtual string SqlRenamePrimaryKeyConstraint(
+        string? schemaName,
+        string tableName,
+        string storedConstraintName,
+        string newConstraintName
+    ) =>
+        $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)}"
+        + $" RENAME CONSTRAINT {QuoteStoredName(storedConstraintName)} TO {QuoteName(newConstraintName)}";
+
+    /// <summary>
     /// Generates an SQL statement to rename a constraint. Renaming a unique constraint also renames its index.
     /// </summary>
     /// <param name="schemaName">The schema name.</param>

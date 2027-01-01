@@ -11,6 +11,8 @@ Primary key constraint methods provide functionality for managing primary key co
   - [CreatePrimaryKeyConstraintIfNotExistsAsync (Parameters)](#createprimarykeyconstraintifnotexistsasync-parameters) - Create with individual parameters
 - [Primary Key Discovery](#primary-key-discovery)
   - [GetPrimaryKeyConstraintAsync](#getprimarykeyconstraintasync) - Get table's primary key constraint
+- [Primary Key Renaming](#primary-key-renaming)
+  - [RenamePrimaryKeyConstraintIfExistsAsync](#renameprimarykeyconstraintifexistsasync) - Rename a table's primary key
 - [Primary Key Deletion](#primary-key-deletion)
   - [DropPrimaryKeyConstraintIfExistsAsync](#dropprimarykeyconstraintifexistsasync) - Drop primary key constraint
 
@@ -184,6 +186,35 @@ var pk = await connection.GetPrimaryKeyConstraintAsync("app", "employees", tx: t
 **Returns:** `DmPrimaryKeyConstraint?` - Primary key constraint model, or `null` if table has no primary key
 
 
+## Primary Key Renaming
+
+### RenamePrimaryKeyConstraintIfExistsAsync
+
+Rename the primary key of a table. This changes only the name. You do not need the current name, because a table has only one primary key.
+
+```csharp
+bool renamed = await connection.RenamePrimaryKeyConstraintIfExistsAsync("app", "app_employees", "pk_app_employees");
+
+// Or take the schema and table from a model class
+bool renamed = await connection.RenamePrimaryKeyConstraintIfExistsAsync<Employee>("pk_app_employees");
+```
+
+**Parameters:**
+- `schemaName` - Schema containing the table
+- `tableName` - Name of the table
+- `newConstraintName` - New name
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if DapperMatic renamed the primary key, `false` if the table has none, if it already has the new name, or if the database does not keep the name. `connection.SupportsPrimaryKeyNames()` tells whether the database keeps it.
+
+| Provider | How DapperMatic renames it |
+|----------|----------------------------|
+| SQL Server | `sp_rename` |
+| PostgreSQL | `ALTER TABLE ... RENAME CONSTRAINT`. This also renames the key's index |
+| MySQL / MariaDB | Returns `false`. These databases call every primary key `PRIMARY` |
+| SQLite | DapperMatic [recreates the table](../providers#sqlite) with the new name |
+
 ## Primary Key Deletion
 
 ### DropPrimaryKeyConstraintIfExistsAsync
@@ -220,13 +251,10 @@ catch
 **Parameters:**
 - `schemaName` - Schema containing the table
 - `tableName` - Name of the table containing the primary key
-- `constraintName` (optional) - Name of the primary key constraint to drop
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
-**Returns:**
-- `DropPrimaryKeyConstraintAsync`: `Task` - Completes when primary key is dropped
-- `DropPrimaryKeyConstraintIfExistsAsync`: `bool` - `true` if primary key was dropped, `false` if none existed
+**Returns:** `bool` - `true` if the primary key was dropped, `false` if none existed
 
 ## Practical Examples
 

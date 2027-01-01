@@ -12,6 +12,8 @@ Schema methods provide functionality for managing database schemas. Note that sc
   - [CreateSchemaIfNotExistsAsync](#createschemaifnotexistsasync) - Create schema if not exists
 - [Schema Discovery](#schema-discovery)
   - [GetSchemaNamesAsync](#getschemanamesasync) - Get list of existing schemas
+- [Schema Renaming](#schema-renaming)
+  - [RenameSchemaIfExistsAsync](#renameschemaifexistsasync) - Rename schema if exists (PostgreSQL)
 - [Schema Deletion](#schema-deletion)
   - [DropSchemaIfExistsAsync](#dropschemaifexistsasync) - Drop schema if exists
 
@@ -21,7 +23,7 @@ Schema methods provide functionality for managing database schemas. Note that sc
 
 - **SQLite**: Schema methods return `false` for create/drop operations and empty lists for discovery, since SQLite has no schema concept
 - **MySQL**: Schema methods work but operate at the database level since MySQL schemas are databases  
-- **SQL Server/PostgreSQL**: Full schema support with all methods working as expected
+- **SQL Server/PostgreSQL**: Full schema support. One method differs: SQL Server cannot [rename a schema](#renameschemaifexistsasync), and the method throws. Check `SupportsSchemaRenames()` first
 
 This design allows you to write provider-agnostic code that safely calls schema methods regardless of the underlying database's capabilities.
 
@@ -166,6 +168,41 @@ List<string> testSchemas = await connection.GetSchemaNamesAsync(schemaNameFilter
 - `cancellationToken` (optional) - Cancellation token
 
 **Returns:** `List<string>` - List of matching schema names (empty list for providers without schema support)
+
+## Schema Renaming
+
+### RenameSchemaIfExistsAsync
+
+Rename a schema, with everything in it. Only PostgreSQL can do this, and `SupportsSchemaRenames()` tells you whether the database can.
+
+```csharp
+if (connection.SupportsSchemaRenames())
+{
+    bool renamed = await connection.RenameSchemaIfExistsAsync("old_app", "app");
+}
+```
+
+**Parameters:**
+
+- `schemaName` - Current name of the schema
+- `newSchemaName` - New name
+- `tx` (optional) - Database transaction
+- `cancellationToken` (optional) - Cancellation token
+
+**Returns:** `bool` - `true` if DapperMatic renamed the schema, `false` if it does not exist, if the new name already exists, or if schemas are not supported
+
+| Provider | What happens |
+|----------|--------------|
+| SQL Server | Throws `NotSupportedException` if the schema exists. SQL Server cannot rename a schema. Create the new schema, move each object with `ALTER SCHEMA ... TRANSFER`, grant the permissions on the objects again, and drop the old schema |
+| PostgreSQL | `ALTER SCHEMA ... RENAME TO` |
+| MySQL / MariaDB | Returns `false` |
+| SQLite | Returns `false` |
+
+On PostgreSQL, tables, foreign keys and views follow the new name. These keep the old one, so change them yourself:
+
+- The text of functions and triggers
+- The `search_path` of roles, databases and connection strings
+- The schema in your models
 
 ## Schema Deletion
 

@@ -5,6 +5,9 @@ namespace MJCZone.DapperMatic.Providers.Base;
 
 public abstract partial class DatabaseMethodsBase
 {
+    /// <inheritdoc/>
+    public virtual bool SupportsSessionValues => false;
+
     /// <summary>
     /// Sets values on the connection's session.
     /// </summary>

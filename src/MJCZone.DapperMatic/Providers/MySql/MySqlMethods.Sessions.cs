@@ -7,6 +7,9 @@ namespace MJCZone.DapperMatic.Providers.MySql;
 public partial class MySqlMethods
 {
     /// <inheritdoc/>
+    public override bool SupportsSessionValues => true;
+
+    /// <inheritdoc/>
     public override Task SetSessionValuesAsync(
         IDbConnection db,
         IReadOnlyList<KeyValuePair<string, string?>> values,

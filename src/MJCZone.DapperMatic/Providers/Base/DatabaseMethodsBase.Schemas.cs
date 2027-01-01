@@ -4,6 +4,9 @@ namespace MJCZone.DapperMatic.Providers.Base;
 
 public abstract partial class DatabaseMethodsBase
 {
+    /// <inheritdoc/>
+    public virtual bool SupportsSchemaRenames => SupportsSchemas;
+
     /// <summary>
     /// Checks if a schema exists in the database.
     /// </summary>
@@ -130,6 +133,49 @@ public abstract partial class DatabaseMethodsBase
         var sql = SqlDropSchema(schemaName);
 
         await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public virtual async Task<bool> RenameSchemaIfExistsAsync(
+        IDbConnection db,
+        string schemaName,
+        string newSchemaName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (!SupportsSchemas)
+        {
+            return false;
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newSchemaName);
+        RequireSupportedName("schema", newSchemaName);
+
+        // Not with a filter, which leaves out the characters that DapperMatic does not use in a name
+        var schemaNames = await GetSchemaNamesAsync(db, null, tx, cancellationToken).ConfigureAwait(false);
+        var storedName =
+            schemaNames.Find(n => n.Equals(schemaName, StringComparison.Ordinal))
+            ?? schemaNames.Find(n => n.Equals(schemaName, StringComparison.OrdinalIgnoreCase));
+
+        if (
+            storedName is null
+            || await DoesSchemaExistAsync(db, newSchemaName, tx, cancellationToken).ConfigureAwait(false)
+        )
+        {
+            return false;
+        }
+
+        await ExecuteAsync(
+                db,
+                SqlRenameSchema(storedName, newSchemaName),
+                tx: tx,
+                cancellationToken: cancellationToken
+            )
+            .ConfigureAwait(false);
 
         return true;
     }

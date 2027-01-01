@@ -72,6 +72,16 @@ public static partial class DbConnectionExtensions
         return Database(db).GetSqlTypeFromDotnetType(descriptor);
     }
 
+    /// <summary>
+    /// Determines whether the database has session values, which <see cref="Security.DmSession"/> sets.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <returns>True if it does; otherwise, false.</returns>
+    public static bool SupportsSessionValues(this IDbConnection db)
+    {
+        return Database(db).SupportsSessionValues;
+    }
+
     #endregion // IDatabaseMethods
 
     #region Private static methods

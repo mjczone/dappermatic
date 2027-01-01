@@ -50,6 +50,16 @@ public abstract partial class DatabaseMethodsBase
     {
         return $"DROP SCHEMA {NormalizeSchemaName(schemaName)}";
     }
+
+    /// <summary>
+    /// Gets the SQL to rename a schema.
+    /// </summary>
+    /// <param name="storedSchemaName">The name of the schema, exactly as it is stored.</param>
+    /// <param name="newSchemaName">The new name.</param>
+    /// <returns>The SQL to rename the schema.</returns>
+    protected virtual string SqlRenameSchema(string storedSchemaName, string newSchemaName) =>
+        $"ALTER SCHEMA {QuoteStoredName(storedSchemaName)} RENAME TO {QuoteName(newSchemaName)}";
+
     #endregion // Schema Strings
 
     #region Table Strings
@@ -1054,11 +1064,11 @@ public abstract partial class DatabaseMethodsBase
     /// </summary>
     /// <param name="schemaName">The name of the schema containing the table and the PRIMARY KEY constraint. Can be null if not specified, indicating the default schema.</param>
     /// <param name="tableName">The name of the table that contains the PRIMARY KEY constraint to remove.</param>
-    /// <param name="constraintName">The name of the PRIMARY KEY constraint to drop from the table.</param>
+    /// <param name="constraintName">The name of the constraint, exactly as it is stored.</param>
     /// <returns>A SQL statement that drops (removes) the specified PRIMARY KEY constraint from the given table in its schema.</returns>
     protected virtual string SqlDropPrimaryKeyConstraint(string? schemaName, string tableName, string constraintName)
     {
-        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} DROP CONSTRAINT {QuoteName(constraintName)}";
+        return $"ALTER TABLE {GetSchemaQualifiedIdentifierName(schemaName, tableName)} DROP CONSTRAINT {QuoteStoredName(constraintName)}";
     }
     #endregion // Primary Key Strings
 

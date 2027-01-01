@@ -304,5 +304,94 @@ public static partial class DbConnectionExtensions
             .DropPrimaryKeyConstraintIfExistsAsync(db, schemaName, tableName, tx, cancellationToken)
             .ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Renames the primary key constraint of a table if it has one.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="tableName">The table name.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if it was renamed; false if the table has no primary key, or the key already has the new name. Always false on MySQL and
+    /// MariaDB, where every primary key is called <c>PRIMARY</c>.
+    /// </returns>
+    public static async Task<bool> RenamePrimaryKeyConstraintIfExistsAsync(
+        this IDbConnection db,
+        string? schemaName,
+        string tableName,
+        string newConstraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        return await Database(db)
+            .RenamePrimaryKeyConstraintIfExistsAsync(db, schemaName, tableName, newConstraintName, tx, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Renames the primary key constraint of a table if it has one.
+    /// </summary>
+    /// <typeparam name="T">The type representing the table.</typeparam>
+    /// <param name="db">The database connection.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if it was renamed; false if the table has no primary key, or the key already has the new name. Always false on MySQL and
+    /// MariaDB, where every primary key is called <c>PRIMARY</c>.
+    /// </returns>
+    public static Task<bool> RenamePrimaryKeyConstraintIfExistsAsync<T>(
+        this IDbConnection db,
+        string newConstraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    ) => db.RenamePrimaryKeyConstraintIfExistsAsync(
+            typeof(T),
+            newConstraintName,
+            tx,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Renames the primary key constraint of a table if it has one.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="type">The type representing the table.</param>
+    /// <param name="newConstraintName">The new name.</param>
+    /// <param name="tx">The transaction to use, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// True if it was renamed; false if the table has no primary key, or the key already has the new name. Always false on MySQL and
+    /// MariaDB, where every primary key is called <c>PRIMARY</c>.
+    /// </returns>
+    public static async Task<bool> RenamePrimaryKeyConstraintIfExistsAsync(
+        this IDbConnection db,
+        Type type,
+        string newConstraintName,
+        IDbTransaction? tx = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var (schemaName, tableName) = DmTableFactory.GetTableName(type);
+        return await Database(db)
+            .RenamePrimaryKeyConstraintIfExistsAsync(db, schemaName, tableName, newConstraintName, tx, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Determines whether the database keeps the name of a primary key. If not, a name that you give it is ignored, and it cannot be renamed.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <returns>True if it does; otherwise, false.</returns>
+    public static bool SupportsPrimaryKeyNames(this IDbConnection db)
+    {
+        return Database(db).SupportsPrimaryKeyNames;
+    }
+
     #endregion // IDatabasePrimaryKeyConstraintMethods
 }
