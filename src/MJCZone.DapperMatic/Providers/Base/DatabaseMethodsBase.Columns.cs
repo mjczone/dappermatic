@@ -180,9 +180,12 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        return (
-            await GetColumnsAsync(db, schemaName, tableName, columnName, tx, cancellationToken).ConfigureAwait(false)
-        ).FirstOrDefault();
+        ArgumentException.ThrowIfNullOrWhiteSpace(columnName);
+        return FindNamed(
+            await GetColumnsAsync(db, schemaName, tableName, columnName, tx, cancellationToken).ConfigureAwait(false),
+            c => c.ColumnName,
+            columnName
+        );
     }
 
     /// <summary>
@@ -240,11 +243,9 @@ public abstract partial class DatabaseMethodsBase
             return [];
         }
 
-        var filter = string.IsNullOrWhiteSpace(columnNameFilter) ? null : ToSafeString(columnNameFilter);
-
-        return string.IsNullOrWhiteSpace(filter)
+        return string.IsNullOrWhiteSpace(columnNameFilter)
             ? table.Columns
-            : table.Columns.Where(c => c.ColumnName.IsWildcardPatternMatch(filter)).ToList();
+            : table.Columns.Where(c => c.ColumnName.IsWildcardPatternMatch(columnNameFilter)).ToList();
     }
 
     /// <summary>

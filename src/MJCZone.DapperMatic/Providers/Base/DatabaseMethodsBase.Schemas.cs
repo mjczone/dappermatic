@@ -32,7 +32,8 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Schema name is required.", nameof(schemaName));
         }
 
-        return (await GetSchemaNamesAsync(db, schemaName, tx, cancellationToken).ConfigureAwait(false)).Count > 0;
+        var names = await GetSchemaNamesAsync(db, schemaName, tx, cancellationToken).ConfigureAwait(false);
+        return FindNamed(names, n => n, schemaName) is not null;
     }
 
     /// <summary>
@@ -206,7 +207,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken
     )
     {
-        // Not with a filter, which is a pattern and leaves out characters
+        // Not with a filter, which is a pattern
         var found = (await GetSchemaNamesAsync(db, null, tx, cancellationToken).ConfigureAwait(false)).FindAll(n =>
             n.Equals(schemaName, StringComparison.OrdinalIgnoreCase)
         );

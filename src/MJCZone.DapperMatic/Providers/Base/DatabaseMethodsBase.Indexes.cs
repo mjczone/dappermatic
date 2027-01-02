@@ -326,7 +326,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        // Names that DapperMatic gives are normalized, so the declared ones can have other characters
+        // Names that DapperMatic gives are normalized, so the declared ones can have another case
         bool IsSameName(string a, string b) =>
             a.Equals(b, StringComparison.OrdinalIgnoreCase)
             || NormalizeName(a).Equals(NormalizeName(b), StringComparison.OrdinalIgnoreCase);
@@ -382,7 +382,7 @@ public abstract partial class DatabaseMethodsBase
 
         var indexes = await GetIndexesAsync(db, schemaName, tableName, indexName, tx, cancellationToken)
             .ConfigureAwait(false);
-        return indexes.Find(i => i.IndexName == NormalizeName(indexName)) ?? indexes.FirstOrDefault();
+        return FindNamed(indexes, i => i.IndexName, indexName);
     }
 
     /// <summary>

@@ -16,7 +16,7 @@ public abstract partial class DatabaseMethodsBase
     /// <returns>The SQL to create the schema.</returns>
     protected virtual string SqlCreateSchema(string schemaName)
     {
-        return $"CREATE SCHEMA {NormalizeSchemaName(schemaName)}";
+        return $"CREATE SCHEMA {QuoteName(schemaName)}";
     }
 
     /// <summary>

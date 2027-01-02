@@ -837,7 +837,7 @@ public partial class PostgreSqlMethods
     /// <returns>SQL query.</returns>
     protected virtual string SqlGetComparedExclusionConstraint(string temporaryTableName) =>
         "SELECT substr(pg_catalog.pg_get_constraintdef(oid), length('EXCLUDE ') + 1) FROM pg_catalog.pg_constraint"
-        + $" WHERE contype = 'x' AND conrelid = '{GetSchemaQualifiedIdentifierName(TemporarySchema, temporaryTableName)}'::regclass";
+        + $" WHERE contype = 'x' AND conrelid = {ToTextLiteral(GetSchemaQualifiedIdentifierName(TemporarySchema, temporaryTableName))}::regclass";
 
     /// <summary>
     /// Creates SQL that renames an exclusion constraint.
@@ -2411,6 +2411,9 @@ public partial class PostgreSqlMethods
     /// <returns>SQL statement.</returns>
     protected virtual string SqlRequireFreeTriggerFunction(string? schemaName, string functionName)
     {
+        // The names are part of the text of the block
+        RequireSupportedName("schema", schemaName);
+        RequireSupportedName("trigger function", functionName);
         var (schema, name) = (NormalizeSchemaName(schemaName) ?? DefaultSchema, NormalizeName(functionName));
         return $"""
             DO $dm$
@@ -2578,7 +2581,7 @@ public partial class PostgreSqlMethods
     /// <returns>SQL statement.</returns>
     protected virtual string SqlGetComparedTrigger(string temporaryTableName) =>
         "SELECT pg_catalog.pg_get_triggerdef(oid) FROM pg_catalog.pg_trigger WHERE NOT tgisinternal"
-        + $" AND tgrelid = '{GetSchemaQualifiedIdentifierName(TemporarySchema, temporaryTableName)}'::regclass";
+        + $" AND tgrelid = {ToTextLiteral(GetSchemaQualifiedIdentifierName(TemporarySchema, temporaryTableName))}::regclass";
 
     #endregion // Trigger Strings
 
@@ -3125,6 +3128,8 @@ public partial class PostgreSqlMethods
             + (domain.IsNullable ? string.Empty : " NOT NULL")
             + (domain.Check is null ? string.Empty : $" {SqlDomainCheck(domain.Check)}");
     }
+
+    private static string ToTextLiteral(string text) => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'";
 
     private static string SqlDomainCheck(string check)
     {

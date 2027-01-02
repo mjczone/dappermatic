@@ -335,7 +335,7 @@ public partial class MySqlMethods
     )
     {
         string Rename(string expression) =>
-            expression.Replace($"`{columnName}`", $"`{newColumnName}`", StringComparison.OrdinalIgnoreCase);
+            expression.Replace(QuoteStoredName(columnName), QuoteStoredName(newColumnName), StringComparison.OrdinalIgnoreCase);
 
         DmOrderedColumn RenameKey(DmOrderedColumn key) =>
             key.Expression is not null ? DmOrderedColumn.FromExpression(Rename(key.Expression), key.Order)

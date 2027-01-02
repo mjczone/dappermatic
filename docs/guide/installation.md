@@ -67,6 +67,19 @@ dotnet add package System.Data.SQLite
 ```
 :::
 
+## Upgrading from 0.3.3
+
+**DapperMatic now uses names exactly as you write them.** Earlier versions removed some characters, so a method could change or drop the wrong table. Two things can be different for you:
+
+- **Underscores at the start or end of a name now stay.** Earlier versions created a table `users` for a model with the name `_users`. To rename the existing table, add its current name to `PreviousNames`. To keep it, change the name in the model to `users`. The same applies to columns, indexes and constraints. See [Renames](./extension-methods/reconciliation-methods#renames).
+- **Names in quotes or brackets are not found any more.** Write `Users`, not `[Users]`. DapperMatic adds the quotes itself.
+
+::: warning Check your models before you run a migration
+If a name in a model starts or ends with `_`, the migrator does not find the old table or column. Without `PreviousNames`, it creates a new, empty one.
+:::
+
+`GetQuotedIdentifier` also keeps every character now, and doubles a quote character inside the name.
+
 ## Upgrading from 0.2.0
 
 ### Removed features

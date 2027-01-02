@@ -29,7 +29,14 @@ DapperMatic does not support the column name 'size (cm)' on table 'products', be
 
 Earlier versions removed these characters without an error, so the column got the name `sizecm`. If your database has such a column, use that name in your model.
 
-A model can describe a **column** that exists with such a name, for example `Order Date` in an older database. Reconciliation and migrations then leave the column as it is. DapperMatic cannot rename or drop it, or add an index or a constraint to it.
+You can still work with something that **already has** such a name, for example in an older database:
+
+- Every method uses the name exactly as you write it. `DropTableIfExistsAsync("app", "order-items")` drops only `order-items`, never `orderitems`.
+- You can find it, read it, drop it, or rename it to a name that DapperMatic supports.
+- A model can describe a **column** such as `Order Date`. Reconciliation and migrations then leave the column as it is.
+- You cannot add a column, an index or a constraint to such a table, or an index or a constraint to such a column.
+
+On PostgreSQL, this does not work for names with capital letters, because DapperMatic makes names lowercase. You can read a table `"OrderItems"`, but not change or drop it.
 
 ## Core Models
 

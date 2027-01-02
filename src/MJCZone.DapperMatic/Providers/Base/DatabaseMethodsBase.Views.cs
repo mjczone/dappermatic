@@ -23,8 +23,9 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        return (await GetViewNamesAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false)).Count
-            > 0;
+        ArgumentException.ThrowIfNullOrWhiteSpace(viewName);
+        var names = await GetViewNamesAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
+        return FindNamed(names, n => n, viewName) is not null;
     }
 
     /// <summary>
@@ -117,7 +118,7 @@ public abstract partial class DatabaseMethodsBase
 
         // PostgreSQL can have two views whose names differ only in case
         var views = await GetViewsAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);
-        return views.Find(v => v.ViewName == NormalizeName(viewName)) ?? views.FirstOrDefault();
+        return FindNamed(views, v => v.ViewName, viewName);
     }
 
     /// <summary>

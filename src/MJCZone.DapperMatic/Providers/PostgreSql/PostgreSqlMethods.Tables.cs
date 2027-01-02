@@ -232,10 +232,11 @@ public partial class PostgreSqlMethods
         {
             schemaName = tableColumnResults.Key.schema_name;
             var tableName = tableColumnResults.Key.table_name;
+            // Two tables can have names that differ only in case
             var tableConstraintResults = constraintResults
                 .Where(t =>
-                    t.schema_name.Equals(schemaName, StringComparison.OrdinalIgnoreCase)
-                    && t.table_name.Equals(tableName, StringComparison.OrdinalIgnoreCase)
+                    t.schema_name.Equals(schemaName, StringComparison.Ordinal)
+                    && t.table_name.Equals(tableName, StringComparison.Ordinal)
                 )
                 .ToArray();
 
@@ -261,11 +262,11 @@ public partial class PostgreSqlMethods
                                     .First(c =>
                                         c.schema_name.Equals(
                                             row.referenced_schema_name,
-                                            StringComparison.OrdinalIgnoreCase
+                                            StringComparison.Ordinal
                                         )
                                         && c.table_name.Equals(
                                             row.referenced_table_name,
-                                            StringComparison.OrdinalIgnoreCase
+                                            StringComparison.Ordinal
                                         )
                                         && c.column_ordinal == int.Parse(r)
                                     )
@@ -364,8 +365,8 @@ public partial class PostgreSqlMethods
 
             var tableIndexes = indexes
                 .Where(i =>
-                    (i.SchemaName ?? string.Empty).Equals(schemaName, StringComparison.OrdinalIgnoreCase)
-                    && i.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase)
+                    (i.SchemaName ?? string.Empty).Equals(schemaName, StringComparison.Ordinal)
+                    && i.TableName.Equals(tableName, StringComparison.Ordinal)
                 )
                 .ToArray();
 

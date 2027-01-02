@@ -33,7 +33,7 @@ Each rule has a list of exceptions in the test, with a reason for each. Add an e
 
 - SQL that changes something comes from a `Sql...` method in `{Provider}Methods.Strings.cs`. ✔
 - SQL that reads the catalog goes there too when more than one method needs it. Savepoints, pragmas, locks and session settings may stay where they are used.
-- Values are parameters. Names go through `NormalizeName` and the quoting methods.
+- Values are parameters. Names go through `NormalizeName` and the quoting methods. A name can have any character, so it is never in SQL without quotes. In a text such as the argument of `sp_rename`, it goes through `ToTextLiteral`.
 - SQL that an application gives, such as the condition of a check, goes through `SqlExpressionValidator`.
 - A comparison with a pattern of `ToLikeString` ends with `ESCAPE '!'`. ✔
 - A savepoint has a new name each time, as in `NewSavepoint()`, because another one can be inside it. ✔

@@ -522,9 +522,15 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
-        var table = await GetTableAsync(db, schemaName, tableName, tx, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(tableName))
+        {
+            throw new ArgumentException("Table name is required.", nameof(tableName));
+        }
 
-        if (string.IsNullOrWhiteSpace(table?.TableName))
+        // The name that DapperMatic writes, or else the table that is read is not the one that is dropped
+        var table = await GetTableAsync(db, schemaName, NormalizeName(tableName), tx, cancellationToken)
+            .ConfigureAwait(false);
+        if (table is null || NormalizeName(table.TableName) != table.TableName)
         {
             return false;
         }

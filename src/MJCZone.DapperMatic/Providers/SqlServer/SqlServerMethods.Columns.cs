@@ -97,8 +97,8 @@ public partial class SqlServerMethods
             foreach (var check in checks)
             {
                 var definition = check.definition.Replace(
-                    $"[{columnName}]",
-                    $"[{newColumnName}]",
+                    QuoteStoredName(columnName),
+                    QuoteStoredName(newColumnName),
                     StringComparison.OrdinalIgnoreCase
                 );
 

@@ -12,14 +12,14 @@ public abstract partial class DatabaseMethodsBase
             return;
         }
 
-        var unsupported = name.Where(c => NormalizeName(c.ToString()).Length == 0).Distinct().ToList();
+        var unsupported = name.Where(c => !c.IsAlphaNumeric() && c != '_').Distinct().ToList();
         if (unsupported.Count == 0)
         {
             return;
         }
 
         var place = tableName is null ? string.Empty : $" on table '{tableName}'";
-        var cleaned = NormalizeName(name);
+        var cleaned = NormalizeName(name.ToAlphaNumeric("_")).Trim('_');
         var hint = cleaned.Length == 0 ? string.Empty : $" Earlier versions created it as '{cleaned}'.";
         throw new ArgumentException(
             $"DapperMatic does not support the {kind} name '{name}'{place}, because it contains"

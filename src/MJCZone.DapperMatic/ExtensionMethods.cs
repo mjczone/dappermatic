@@ -355,20 +355,15 @@ internal static partial class ExtensionMethods
     }
 
     /// <summary>
-    /// Converts a string to a quoted SQL identifier.
+    /// Quotes a name. Every character of it stays, and a closing quote character inside it is doubled.
     /// </summary>
-    /// <param name="prefix">The prefix for the identifier.</param>
-    /// <param name="quoteChar">The quote characters.</param>
-    /// <param name="identifierSegments">The identifier segments.</param>
-    /// <returns>The quoted SQL identifier.</returns>
-    public static string ToQuotedIdentifier(this string prefix, char[] quoteChar, params string[] identifierSegments)
+    /// <param name="name">The name.</param>
+    /// <param name="quoteChars">The quote characters: one, or an opening and a closing one.</param>
+    /// <returns>The quoted name.</returns>
+    public static string ToQuotedIdentifier(this string name, char[] quoteChars)
     {
-        return quoteChar.Length switch
-        {
-            0 => prefix.ToRawIdentifier(identifierSegments),
-            1 => quoteChar[0] + prefix.ToRawIdentifier(identifierSegments) + quoteChar[0],
-            _ => quoteChar[0] + prefix.ToRawIdentifier(identifierSegments) + quoteChar[1],
-        };
+        var close = quoteChars[^1].ToString();
+        return $"{quoteChars[0]}{name.Replace(close, close + close, StringComparison.Ordinal)}{close}";
     }
 
     /// <summary>
@@ -390,7 +385,7 @@ internal static partial class ExtensionMethods
             sb.Append('_');
             sb.Append(segment.ToAlphaNumeric("_"));
         }
-        return sb.ToString().Trim('_');
+        return sb.ToString();
     }
 
     /// <summary>

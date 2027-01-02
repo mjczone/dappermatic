@@ -30,7 +30,7 @@ public partial class SqlServerMethods
     /// <returns>The SQL string to rename the table.</returns>
     protected override string SqlRenameTable(string? schemaName, string tableName, string newTableName)
     {
-        return $"EXEC sp_rename '{GetSchemaQualifiedIdentifierName(schemaName, tableName)}', '{NormalizeName(newTableName)}'";
+        return $"EXEC sp_rename {ToTextLiteral(GetSchemaQualifiedIdentifierName(schemaName, tableName))}, {ToTextLiteral(NormalizeName(newTableName))}";
     }
 
     /// <summary>
@@ -683,7 +683,8 @@ public partial class SqlServerMethods
 
     /// <inheritdoc/>
     protected override string SqlRenameSequence(string? schemaName, string sequenceName, string newSequenceName) =>
-        $"EXEC sp_rename '{GetSchemaQualifiedIdentifierName(schemaName, sequenceName)}', '{NormalizeName(newSequenceName)}', 'OBJECT'";
+        $"EXEC sp_rename {ToTextLiteral(GetSchemaQualifiedIdentifierName(schemaName, sequenceName))},"
+        + $" {ToTextLiteral(NormalizeName(newSequenceName))}, 'OBJECT'";
 
     /// <inheritdoc/>
     protected override string? SqlSequenceType(Type type) =>
@@ -783,7 +784,7 @@ public partial class SqlServerMethods
         var name = NormalizeName(newFunctionName);
         return
         [
-            $"EXEC sp_rename '{QualifyFunction(stored).Replace("'", "''", StringComparison.Ordinal)}', '{name}', 'OBJECT'",
+            $"EXEC sp_rename {ToTextLiteral(QualifyFunction(stored))}, {ToTextLiteral(name)}, 'OBJECT'",
             SqlWriteFunction("ALTER", (DmSqlServerFunction)stored.WithName(stored.SchemaName, name)),
         ];
     }
@@ -980,7 +981,7 @@ public partial class SqlServerMethods
     protected virtual string SqlRenamePolicy(string storedSchemaName, string storedPolicyName, string newPolicyName)
     {
         var name = $"{QuoteStoredName(storedSchemaName)}.{QuoteStoredName(storedPolicyName)}";
-        return $"EXEC sp_rename N'{name.Replace("'", "''", StringComparison.Ordinal)}', N'{NormalizeName(newPolicyName)}', N'OBJECT'";
+        return $"EXEC sp_rename {ToTextLiteral(name)}, {ToTextLiteral(NormalizeName(newPolicyName))}, N'OBJECT'";
     }
 
     /// <summary>
@@ -1510,6 +1511,8 @@ public partial class SqlServerMethods
             nameof(condition)
         );
     }
+
+    private static string ToTextLiteral(string text) => $"N'{text.Replace("'", "''", StringComparison.Ordinal)}'";
 
     private static string GetParameterName(string columnName, int index) =>
         ParameterName().IsMatch(columnName) ? $"@{columnName}" : $"@p{index}";

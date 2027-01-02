@@ -245,8 +245,8 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
         tableName = NormalizeName(tableName);
 
         return SupportsSchemas && !string.IsNullOrWhiteSpace(schemaName)
-            ? $"{schemaName.ToQuotedIdentifier(QuoteChars)}.{tableName.ToQuotedIdentifier(QuoteChars)}"
-            : tableName.ToQuotedIdentifier(QuoteChars);
+            ? $"{QuoteStoredName(schemaName)}.{QuoteStoredName(tableName)}"
+            : QuoteStoredName(tableName);
     }
 
     /// <summary>
@@ -292,13 +292,30 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     }
 
     /// <summary>
-    /// Normalizes the name.
+    /// Gets a name as the database has it: every character stays. PostgreSQL makes it lowercase.
     /// </summary>
     /// <param name="name">The name.</param>
-    /// <returns>The normalized name.</returns>
+    /// <returns>The name. It can have any character, so quote it before it goes into SQL.</returns>
     protected virtual string NormalizeName(string name)
     {
-        return name.ToAlphaNumeric("_");
+        return name;
+    }
+
+    /// <summary>
+    /// Finds what one name means. The name is not a pattern, and every character of it counts.
+    /// </summary>
+    /// <typeparam name="T">The type of the items.</typeparam>
+    /// <param name="items">The items, such as the indexes of a table.</param>
+    /// <param name="getName">Gets the name of an item.</param>
+    /// <param name="name">The name.</param>
+    /// <returns>The item, or null. The name that DapperMatic writes comes first, then the exact name, then another case.</returns>
+    protected T? FindNamed<T>(List<T> items, Func<T, string> getName, string name)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        return items.Find(i => getName(i).Equals(NormalizeName(name), StringComparison.Ordinal))
+            ?? items.Find(i => getName(i).Equals(name, StringComparison.Ordinal))
+            ?? items.Find(i => getName(i).Equals(name, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -428,7 +445,7 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// <returns>The quoted identifier.</returns>
     protected virtual string GetQuotedIdentifier(string identifier)
     {
-        return string.Empty.ToQuotedIdentifier(QuoteChars, identifier);
+        return QuoteStoredName(identifier);
     }
 
     /// <summary>
@@ -445,11 +462,7 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// </summary>
     /// <param name="name">The name.</param>
     /// <returns>The quoted name.</returns>
-    protected string QuoteStoredName(string name)
-    {
-        var close = QuoteChars[^1].ToString();
-        return $"{QuoteChars[0]}{name.Replace(close, close + close, StringComparison.Ordinal)}{close}";
-    }
+    protected string QuoteStoredName(string name) => name.ToQuotedIdentifier(QuoteChars);
 
     /// <summary>
     /// Writes a column of a key or index: its quoted name, then <c>DESC</c> if it is descending.
@@ -467,29 +480,19 @@ public abstract partial class DatabaseMethodsBase : IDatabaseMethods
     /// <returns>The quoted compound identifier.</returns>
     protected virtual string GetQuotedCompoundIdentifier(string[] identifiers, string joinCharacter = ".")
     {
-        return string.Join(joinCharacter, identifiers.Select(x => string.Empty.ToQuotedIdentifier(QuoteChars, x)));
+        return string.Join(joinCharacter, identifiers.Select(QuoteStoredName));
     }
 
     /// <summary>
-    /// Converts the text to a safe string.
+    /// Converts a filter to a LIKE string: <c>*</c> stands for any characters and <c>?</c> for one.
     /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="allowedSpecialChars">The allowed special characters.</param>
-    /// <returns>The safe string.</returns>
-    protected virtual string ToSafeString(string text, string allowedSpecialChars = "-_.*")
-    {
-        return text.ToAlphaNumeric(allowedSpecialChars);
-    }
-
-    /// <summary>
-    /// Converts the text to a LIKE string.
-    /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="allowedSpecialChars">The allowed special characters.</param>
+    /// <param name="text">The filter.</param>
     /// <returns>The LIKE string. Compare it with <c>ESCAPE '!'</c>, because an underscore would match any character.</returns>
-    protected virtual string ToLikeString(string text, string allowedSpecialChars = "-_.*?")
+    protected virtual string ToLikeString(string text)
     {
-        return text.ToAlphaNumeric(allowedSpecialChars)
+        ArgumentNullException.ThrowIfNull(text);
+        return text.Replace("!", "!!", StringComparison.Ordinal)
+            .Replace("%", "!%", StringComparison.Ordinal)
             .Replace("_", "!_", StringComparison.Ordinal)
             .Replace("*", "%", StringComparison.Ordinal)
             .Replace("?", "_", StringComparison.Ordinal);

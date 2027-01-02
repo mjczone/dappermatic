@@ -133,7 +133,7 @@ public partial class MySqlMethods
             var checks =
                 !isMariaDb && version >= new Version(8, 0, 16)
                     ? (await GetCheckConstraintClausesAsync(db, tableName, tx, cancellationToken).ConfigureAwait(false))
-                        .Where(c => c.Clause.Contains($"`{columnName}`", StringComparison.OrdinalIgnoreCase))
+                        .Where(c => c.Clause.Contains(QuoteStoredName(columnName), StringComparison.OrdinalIgnoreCase))
                         .ToList()
                     : [];
             var indexes = (
@@ -143,7 +143,7 @@ public partial class MySqlMethods
                     i.TableName.Equals(tableName, StringComparison.OrdinalIgnoreCase)
                     && i.OtherFeatures is null
                     && i.Columns.Exists(c =>
-                        c.Expression?.Contains($"`{columnName}`", StringComparison.OrdinalIgnoreCase) == true
+                        c.Expression?.Contains(QuoteStoredName(columnName), StringComparison.OrdinalIgnoreCase) == true
                     )
                 )
                 .ToList();

@@ -128,4 +128,168 @@ public abstract partial class DatabaseMethodsTests
         await db.DropViewIfExistsAsync(null, "names_ev");
         await db.DropTableIfExistsAsync(null, "names_e");
     }
+
+    /// <summary>
+    /// Issue #43: characters were removed from a name, so that a method found, changed or dropped something else.
+    /// </summary>
+    [Fact]
+    protected virtual async Task A_name_means_only_what_has_exactly_that_name_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        var closeQuote = db.GetQuotedIdentifier("x")[^1];
+
+        // Each pair was the same name for DapperMatic
+        foreach (var (other, plain) in new[] { ("names-x", "namesx"), ("names x", "namesx"), ("_namesx", "namesx"), ($"names{closeQuote}'x", "namesx") })
+        {
+            await DropAllAsync(other, plain);
+
+            // Only the plain one exists
+            await db.ExecuteAsync($"CREATE TABLE {db.GetQuotedIdentifier(plain)} (id int NOT NULL, orderdate int NULL)");
+            Assert.False(await db.DoesTableExistAsync(null, other));
+            Assert.Null(await db.GetTableAsync(null, other));
+            Assert.Empty(await db.GetTableNamesAsync(null, other));
+            Assert.Empty(await db.GetTablesAsync(null, other));
+            Assert.False(await db.DropTableIfExistsAsync(null, other));
+            Assert.False(await db.TruncateTableIfExistsAsync(null, other));
+            Assert.False(await db.RenameTableIfExistsAsync(null, other, "names_new"));
+            Assert.True(await db.DoesTableExistAsync(null, plain));
+
+            // Both exist
+            await db.ExecuteAsync(
+                $"CREATE TABLE {db.GetQuotedIdentifier(other)} (id int NOT NULL, {db.GetQuotedIdentifier("order date")} int NULL, orderdate int NULL)"
+            );
+            await db.ExecuteAsync($"INSERT INTO {db.GetQuotedIdentifier(plain)} (id) VALUES (1)");
+            await db.ExecuteAsync($"INSERT INTO {db.GetQuotedIdentifier(other)} (id) VALUES (1)");
+            Assert.True(await db.DoesTableExistAsync(null, other));
+            Assert.Equal(other, (await db.GetTableAsync(null, other))!.TableName);
+            Assert.Equal(other, Assert.Single(await db.GetTableNamesAsync(null, other)));
+            Assert.Equal(other, Assert.Single(await db.GetTablesAsync(null, other)).TableName);
+            Assert.Equal(plain, (await db.GetTableAsync(null, plain))!.TableName);
+
+            Assert.True(await db.TruncateTableIfExistsAsync(null, other));
+            Assert.Equal(0, await CountAsync(other));
+            Assert.Equal(1, await CountAsync(plain));
+
+            Assert.True(await db.DoesColumnExistAsync(null, other, "order date"));
+            Assert.Equal("order date", (await db.GetColumnAsync(null, other, "order date"))!.ColumnName);
+            Assert.False(await db.DoesColumnExistAsync(null, plain, "order date"));
+            Assert.False(await db.DropColumnIfExistsAsync(null, plain, "order date"));
+            Assert.True(await db.RenameColumnIfExistsAsync(null, other, "order date", "renamed"));
+            Assert.True(await db.DoesColumnExistAsync(null, other, "renamed"));
+            await db.ExecuteAsync($"ALTER TABLE {db.GetQuotedIdentifier(other)} ADD {db.GetQuotedIdentifier("order date")} int NULL");
+            Assert.True(await db.DropColumnIfExistsAsync(null, other, "order date"));
+            Assert.True(await db.DropColumnIfExistsAsync(null, other, "renamed"));
+            Assert.Equal(["id", "orderdate"], (await db.GetTableAsync(null, other))!.Columns.Select(c => c.ColumnName));
+
+            Assert.True(await db.DropTableIfExistsAsync(null, other));
+            Assert.False(await db.DoesTableExistAsync(null, other));
+            Assert.Equal(1, await CountAsync(plain));
+
+            // A table with such a name can get another one
+            await db.ExecuteAsync($"CREATE TABLE {db.GetQuotedIdentifier(other)} (id int NOT NULL)");
+            Assert.True(await db.RenameTableIfExistsAsync(null, other, "names_new"));
+            Assert.True(await db.DoesTableExistAsync(null, plain));
+            Assert.False(await db.DoesTableExistAsync(null, other));
+            await DropAllAsync(other, plain, "names_new");
+        }
+
+        async Task<int> CountAsync(string name) =>
+            await db.ExecuteScalarAsync<int>($"SELECT COUNT(*) FROM {db.GetQuotedIdentifier(name)}");
+
+        async Task DropAllAsync(params string[] names)
+        {
+            foreach (var name in names)
+            {
+                await db.DropTableIfExistsAsync(null, name);
+            }
+        }
+    }
+
+    [Fact]
+    protected virtual async Task Parts_of_a_table_and_views_are_found_only_by_their_exact_name_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        string Quote(string name) => db.GetQuotedIdentifier(name);
+        await db.DropViewIfExistsAsync(null, "names-v");
+        await db.DropViewIfExistsAsync(null, "names_v");
+        await db.DropViewIfExistsAsync(null, "namesv");
+        await db.DropTableIfExistsAsync(null, "names_p");
+        await db.ExecuteAsync(
+            $"CREATE TABLE names_p (id int NOT NULL, a int NULL, b int NULL, CONSTRAINT {Quote("uc-a")} UNIQUE (a), CONSTRAINT uca UNIQUE (b))"
+        );
+        await db.ExecuteAsync($"CREATE INDEX {Quote("ix-a")} ON names_p (a, id)");
+        await db.ExecuteAsync("CREATE INDEX ixa ON names_p (b, id)");
+        await db.ExecuteAsync($"CREATE VIEW {Quote("names-v")} AS SELECT 1 AS a");
+        await db.ExecuteAsync("CREATE VIEW namesv AS SELECT 2 AS a");
+
+        Assert.Equal("ix-a", (await db.GetIndexAsync(null, "names_p", "ix-a"))!.IndexName);
+        Assert.False(await db.DoesIndexExistAsync(null, "names_p", "ix a"));
+        Assert.False(await db.DropIndexIfExistsAsync(null, "names_p", "ix a"));
+        Assert.True(await db.RenameIndexIfExistsAsync(null, "names_p", "ix-a", "ix_a"));
+        Assert.True(await db.DropIndexIfExistsAsync(null, "names_p", "ix_a"));
+        Assert.True(await db.DoesIndexExistAsync(null, "names_p", "ixa"));
+
+        Assert.Equal("uc-a", (await db.GetUniqueConstraintAsync(null, "names_p", "uc-a"))!.ConstraintName);
+        Assert.False(await db.DropUniqueConstraintIfExistsAsync(null, "names_p", "uc a"));
+        Assert.True(await db.DropUniqueConstraintIfExistsAsync(null, "names_p", "uc-a"));
+        Assert.True(await db.DoesUniqueConstraintExistAsync(null, "names_p", "uca"));
+
+        Assert.Equal("names-v", (await db.GetViewAsync(null, "names-v"))!.ViewName);
+        Assert.False(await db.DropViewIfExistsAsync(null, "names v"));
+        Assert.True(await db.RenameViewIfExistsAsync(null, "names-v", "names_v"));
+        Assert.True(await db.DropViewIfExistsAsync(null, "names_v"));
+        Assert.True(await db.DoesViewExistAsync(null, "namesv"));
+
+        // A name is not a pattern, and a filter with nothing but other characters does not mean everything
+        Assert.False(await db.DoesIndexExistAsync(null, "names_p", "ix*"));
+        Assert.False(await db.DoesUniqueConstraintExistAsync(null, "names_p", "uc?"));
+        Assert.False(await db.DoesColumnExistAsync(null, "names_p", "*"));
+        Assert.False(await db.DropViewIfExistsAsync(null, "names*"));
+        Assert.False(await db.DoesViewExistAsync(null, "é"));
+        Assert.Empty(await db.GetViewNamesAsync(null, "%"));
+        Assert.Contains("namesv", await db.GetViewNamesAsync(null, "names?"));
+
+        await db.DropViewIfExistsAsync(null, "namesv");
+        await db.DropTableIfExistsAsync(null, "names_p");
+    }
+
+    [Fact]
+    protected virtual async Task Underscores_at_the_ends_of_names_stay_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await db.DropTableIfExistsAsync(null, "_names_u_");
+        await db.DropTableIfExistsAsync(null, "names_u");
+        var model = new DmTable(
+            null,
+            "_names_u_",
+            [
+                new DmColumn("_id", typeof(int), isNullable: false, isPrimaryKey: true),
+                new DmColumn("v_", typeof(int), isNullable: false, isUnique: true),
+                new DmColumn("__w", typeof(int), isNullable: true, isIndexed: true),
+            ]
+        );
+
+        Assert.True(await db.CreateTableIfNotExistsAsync(model));
+        Assert.True(await db.DoesTableExistAsync(null, "_names_u_"));
+        Assert.False(await db.DoesTableExistAsync(null, "names_u"));
+        Assert.False(await db.CreateTableIfNotExistsAsync(model));
+        var table = await db.GetTableAsync(null, "_names_u_");
+        Assert.Equal(["_id", "v_", "__w"], table!.Columns.Select(c => c.ColumnName));
+        var plan = await db.GetTableReconciliationPlanAsync(model);
+        Assert.Empty(plan.Additions);
+        Assert.Empty(plan.Drift);
+
+        Assert.True(await db.CreateColumnIfNotExistsAsync(null, "_names_u_", "_c", typeof(int), isNullable: true));
+        Assert.True(await db.RenameColumnIfExistsAsync(null, "_names_u_", "_c", "c_"));
+        Assert.True(await db.DropColumnIfExistsAsync(null, "_names_u_", "c_"));
+
+        // A table that an earlier version created without the underscores gets them with a declared rename
+        Assert.True(await db.RenameTableIfExistsAsync(null, "_names_u_", "names_u"));
+        var renamed = new DmTable(null, "_names_u_", [.. model.Columns]) { PreviousNames = ["names_u"] };
+        await db.ReconcileTableAsync(renamed);
+        Assert.True(await db.DoesTableExistAsync(null, "_names_u_"));
+        Assert.False(await db.DoesTableExistAsync(null, "names_u"));
+
+        await db.DropTableIfExistsAsync(null, "_names_u_");
+    }
 }

@@ -208,7 +208,7 @@ public abstract partial class DatabaseMethodsBase
                 cancellationToken
             )
             .ConfigureAwait(false);
-        return foreignKeyConstraints.SingleOrDefault();
+        return FindNamed(foreignKeyConstraints, c => c.ConstraintName, constraintName);
     }
 
     /// <summary>
@@ -336,11 +336,9 @@ public abstract partial class DatabaseMethodsBase
             return new List<DmForeignKeyConstraint>();
         }
 
-        var filter = string.IsNullOrWhiteSpace(constraintNameFilter) ? null : ToSafeString(constraintNameFilter);
-
-        return string.IsNullOrWhiteSpace(filter)
+        return string.IsNullOrWhiteSpace(constraintNameFilter)
             ? table.ForeignKeyConstraints
-            : table.ForeignKeyConstraints.Where(c => c.ConstraintName.IsWildcardPatternMatch(filter)).ToList();
+            : table.ForeignKeyConstraints.Where(c => c.ConstraintName.IsWildcardPatternMatch(constraintNameFilter)).ToList();
     }
 
     /// <summary>

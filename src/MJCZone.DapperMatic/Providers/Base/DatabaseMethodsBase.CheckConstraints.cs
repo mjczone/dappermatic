@@ -188,7 +188,7 @@ public abstract partial class DatabaseMethodsBase
             )
             .ConfigureAwait(false);
 
-        return checkConstraints.SingleOrDefault();
+        return FindNamed(checkConstraints, c => c.ConstraintName, constraintName);
     }
 
     /// <summary>
@@ -327,11 +327,9 @@ public abstract partial class DatabaseMethodsBase
             return [];
         }
 
-        var filter = string.IsNullOrWhiteSpace(constraintNameFilter) ? null : ToSafeString(constraintNameFilter);
-
-        return string.IsNullOrWhiteSpace(filter)
+        return string.IsNullOrWhiteSpace(constraintNameFilter)
             ? table.CheckConstraints
-            : table.CheckConstraints.Where(c => c.ConstraintName.IsWildcardPatternMatch(filter)).ToList();
+            : table.CheckConstraints.Where(c => c.ConstraintName.IsWildcardPatternMatch(constraintNameFilter)).ToList();
     }
 
     /// <summary>
