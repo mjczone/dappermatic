@@ -254,6 +254,7 @@ public partial class PostgreSqlMethods
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newViewName);
         RequireSupportedName("materialized view", newViewName);
         if (!await DoesMaterializedViewExistAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false))
         {

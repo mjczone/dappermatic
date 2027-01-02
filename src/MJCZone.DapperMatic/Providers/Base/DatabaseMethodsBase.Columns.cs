@@ -363,6 +363,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newColumnName);
         RequireSupportedName("column", newColumnName, tableName);
 
         if (

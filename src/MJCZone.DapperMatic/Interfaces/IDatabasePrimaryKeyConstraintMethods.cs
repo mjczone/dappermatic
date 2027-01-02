@@ -108,6 +108,7 @@ public interface IDatabasePrimaryKeyConstraintMethods
     /// True if it was renamed; false if the table has no primary key, or the key already has the new name. Always false on MySQL and
     /// MariaDB, where every primary key is called <c>PRIMARY</c>.
     /// </returns>
+    /// <exception cref="ArgumentException">The new name is empty or has an unsupported character, also on MySQL and MariaDB.</exception>
     Task<bool> RenamePrimaryKeyConstraintIfExistsAsync(
         IDbConnection db,
         string? schemaName,

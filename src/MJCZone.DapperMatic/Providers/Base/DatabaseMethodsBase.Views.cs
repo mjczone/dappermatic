@@ -260,6 +260,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newViewName);
         RequireSupportedName("view", newViewName);
 
         var view = await GetViewAsync(db, schemaName, viewName, tx, cancellationToken).ConfigureAwait(false);

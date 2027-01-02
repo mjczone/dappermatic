@@ -125,12 +125,15 @@ public abstract partial class DatabaseMethodsBase
             throw new ArgumentException("Schema name is required.", nameof(schemaName));
         }
 
-        if (!await DoesSchemaExistAsync(db, schemaName, tx, cancellationToken).ConfigureAwait(false))
+        if (
+            await FindStoredSchemaNameAsync(db, schemaName, tx, cancellationToken).ConfigureAwait(false)
+            is not { } storedName
+        )
         {
             return false;
         }
 
-        var sql = SqlDropSchema(schemaName);
+        var sql = SqlDropSchema(storedName);
 
         await ExecuteAsync(db, sql, tx: tx, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -155,15 +158,19 @@ public abstract partial class DatabaseMethodsBase
         ArgumentException.ThrowIfNullOrWhiteSpace(newSchemaName);
         RequireSupportedName("schema", newSchemaName);
 
-        // Not with a filter, which leaves out the characters that DapperMatic does not use in a name
-        var schemaNames = await GetSchemaNamesAsync(db, null, tx, cancellationToken).ConfigureAwait(false);
-        var storedName =
-            schemaNames.Find(n => n.Equals(schemaName, StringComparison.Ordinal))
-            ?? schemaNames.Find(n => n.Equals(schemaName, StringComparison.OrdinalIgnoreCase));
+        var newName = NormalizeName(newSchemaName);
+        var storedName = await FindStoredSchemaNameAsync(db, schemaName, tx, cancellationToken).ConfigureAwait(false);
+        if (storedName is null || storedName.Equals(newName, StringComparison.Ordinal))
+        {
+            return false;
+        }
 
+        // The schema itself can have the new name in another case
+        var schemaNames = await GetSchemaNamesAsync(db, null, tx, cancellationToken).ConfigureAwait(false);
         if (
-            storedName is null
-            || await DoesSchemaExistAsync(db, newSchemaName, tx, cancellationToken).ConfigureAwait(false)
+            schemaNames.Exists(n =>
+                !n.Equals(storedName, StringComparison.Ordinal) && n.Equals(newName, StringComparison.OrdinalIgnoreCase)
+            )
         )
         {
             return false;
@@ -178,5 +185,42 @@ public abstract partial class DatabaseMethodsBase
             .ConfigureAwait(false);
 
         return true;
+    }
+
+    /// <summary>
+    /// Finds the one schema that a name means, to drop or rename it. The name is not a pattern, and every character of it counts.
+    /// </summary>
+    /// <param name="db">The database connection.</param>
+    /// <param name="schemaName">The name of the schema.</param>
+    /// <param name="tx">The database transaction.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The name exactly as it is stored, or null if there is no such schema.</returns>
+    /// <exception cref="ArgumentException">Several schemas have this name in another case, and none has it as it is given.</exception>
+    /// <remarks>
+    /// The name that DapperMatic gives a schema comes first, because that is the schema that every other method uses for this name.
+    /// </remarks>
+    protected virtual async Task<string?> FindStoredSchemaNameAsync(
+        IDbConnection db,
+        string schemaName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    )
+    {
+        // Not with a filter, which is a pattern and leaves out characters
+        var found = (await GetSchemaNamesAsync(db, null, tx, cancellationToken).ConfigureAwait(false)).FindAll(n =>
+            n.Equals(schemaName, StringComparison.OrdinalIgnoreCase)
+        );
+        var storedName =
+            found.Find(n => n.Equals(NormalizeName(schemaName), StringComparison.Ordinal))
+            ?? found.Find(n => n.Equals(schemaName, StringComparison.Ordinal));
+        if (storedName is null && found.Count > 1)
+        {
+            throw new ArgumentException(
+                $"The schema name '{schemaName}' can mean {string.Join(" or ", found.Select(n => $"'{n}'"))}. Give the exact name.",
+                nameof(schemaName)
+            );
+        }
+
+        return storedName ?? found.FirstOrDefault();
     }
 }

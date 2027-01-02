@@ -452,6 +452,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newConstraintName);
         RequireSupportedName("check constraint", newConstraintName, tableName);
 
         if (

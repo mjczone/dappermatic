@@ -21,7 +21,7 @@ DapperMatic uses a model-first approach with `Dm*` prefixed classes to define da
 
 The names of tables, columns, indexes, constraints, views and schemas can have the letters a to z, in upper or lower case, digits and underscores. On PostgreSQL, DapperMatic makes them lowercase.
 
-You get an `ArgumentException` when you create or rename something with another character, such as a space, a hyphen or a letter with an accent:
+You get an `ArgumentException` when you create or rename something with an empty name, or with another character, such as a space, a hyphen or a letter with an accent:
 
 ```
 DapperMatic does not support the column name 'size (cm)' on table 'products', because it contains ' ', '(', ')'.

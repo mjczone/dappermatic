@@ -84,4 +84,48 @@ public abstract partial class DatabaseMethodsTests
 
         await db.DropTableIfExistsAsync(null, "names_old");
     }
+
+    /// <summary>
+    /// An empty new name is a mistake, as a name with an unsupported character is, also for something that does not exist.
+    /// </summary>
+    [Fact]
+    protected virtual async Task Renaming_to_an_empty_name_is_refused_Async()
+    {
+        using var db = await OpenConnectionAsync();
+        await db.DropViewIfExistsAsync(null, "names_ev");
+        await db.DropTableIfExistsAsync(null, "names_e");
+        await db.CreateTableIfNotExistsAsync(
+            null,
+            "names_e",
+            [new DmColumn("id", typeof(int), isNullable: false), new DmColumn("code", typeof(int), isNullable: true)]
+        );
+        await db.CreateIndexIfNotExistsAsync(null, "names_e", "ix_names_e", [new("code")]);
+        await db.CreateViewIfNotExistsAsync(null, "names_ev", "SELECT 1 AS a");
+
+        foreach (var name in new[] { string.Empty, " " })
+        {
+            Task Refuses(Func<Task> change) => Assert.ThrowsAnyAsync<ArgumentException>(change);
+
+            await Refuses(() => db.RenameTableIfExistsAsync(null, "names_e", name));
+            await Refuses(() => db.RenameColumnIfExistsAsync(null, "names_e", "code", name));
+            await Refuses(() => db.RenameIndexIfExistsAsync(null, "names_e", "ix_names_e", name));
+            await Refuses(() => db.RenameViewIfExistsAsync(null, "names_ev", name));
+            await Refuses(() => db.RenamePrimaryKeyConstraintIfExistsAsync(null, "names_e", name));
+
+            await Refuses(() => db.RenameColumnIfExistsAsync(null, "names_e", "missing", name));
+            await Refuses(() => db.RenameIndexIfExistsAsync(null, "names_e", "missing", name));
+            await Refuses(() => db.RenameUniqueConstraintIfExistsAsync(null, "names_e", "missing", name));
+            await Refuses(() => db.RenameCheckConstraintIfExistsAsync(null, "names_e", "missing", name));
+            await Refuses(() => db.RenameForeignKeyConstraintIfExistsAsync(null, "names_e", "missing", name));
+            await Refuses(() => db.RenameViewIfExistsAsync(null, "missing", name));
+        }
+
+        var table = await db.GetTableAsync(null, "names_e");
+        Assert.Equal(["id", "code"], table!.Columns.Select(c => c.ColumnName));
+        Assert.Equal("ix_names_e", Assert.Single(table.Indexes).IndexName);
+        Assert.True(await db.DoesViewExistAsync(null, "names_ev"));
+
+        await db.DropViewIfExistsAsync(null, "names_ev");
+        await db.DropTableIfExistsAsync(null, "names_e");
+    }
 }

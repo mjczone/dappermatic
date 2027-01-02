@@ -12,6 +12,32 @@ All extension methods follow consistent patterns:
 - **Generic and `Type` overloads** - You can pass a model as a type argument, `CreateTableIfNotExistsAsync<Order>()`, or as a `Type`, `CreateTableIfNotExistsAsync(typeof(Order))`
 - **Cancellation support** - `CancellationToken` parameter for graceful cancellation
 
+## False or an Exception
+
+Methods such as `Create...IfNotExistsAsync`, `Rename...IfExistsAsync` and `Drop...IfExistsAsync` return `true` if they changed something.
+
+They return `false` if there was nothing to do:
+
+- What you want to change or drop does not exist, or what you want to create exists already.
+- It already has the new name.
+- Another column, index, schema, or check, unique or foreign key constraint already has the new name.
+- The database ignores what you ask for. Examples are schemas on MySQL and SQLite, the name of a primary key on MySQL, comments on SQLite, and check constraints on MySQL 5.7.
+
+They throw an exception in these cases:
+
+| Exception | When |
+|-----------|------|
+| `ArgumentException` | A name is empty, or has a [character that DapperMatic does not support](../models#names). DapperMatic checks the new name first, so you get this exception on every database, and also if the thing that you rename does not exist |
+| `NotSupportedException` | The database cannot do it, and ignoring that would leave you without something you need. Examples are creating a sequence on SQLite, and renaming a schema on SQL Server |
+| `DbException` | The database refuses the change. For example, another table or view already has the new name |
+
+Two kinds of names have other rules:
+
+- **Schemas on MySQL and SQLite**: DapperMatic ignores schema names there, so the schema methods return `false` for any name.
+- **Roles, users and logins**: their names can have any character.
+
+To find out beforehand what a database can do, use the `Supports...` methods, such as `connection.SupportsSchemaRenames()`.
+
 ## Method Categories
 
 The extension methods are organized into logical groups based on the database objects they operate on:

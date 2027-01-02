@@ -91,6 +91,7 @@ public partial class MySqlMethods
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newColumnName);
         RequireSupportedName("column", newColumnName, tableName);
 
         // Check if the column exists

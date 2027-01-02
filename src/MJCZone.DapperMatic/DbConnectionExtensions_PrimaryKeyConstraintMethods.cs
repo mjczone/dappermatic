@@ -318,6 +318,7 @@ public static partial class DbConnectionExtensions
     /// True if it was renamed; false if the table has no primary key, or the key already has the new name. Always false on MySQL and
     /// MariaDB, where every primary key is called <c>PRIMARY</c>.
     /// </returns>
+    /// <exception cref="ArgumentException">The new name is empty or has an unsupported character, also on MySQL and MariaDB.</exception>
     public static async Task<bool> RenamePrimaryKeyConstraintIfExistsAsync(
         this IDbConnection db,
         string? schemaName,
@@ -344,6 +345,7 @@ public static partial class DbConnectionExtensions
     /// True if it was renamed; false if the table has no primary key, or the key already has the new name. Always false on MySQL and
     /// MariaDB, where every primary key is called <c>PRIMARY</c>.
     /// </returns>
+    /// <exception cref="ArgumentException">The new name is empty or has an unsupported character, also on MySQL and MariaDB.</exception>
     public static Task<bool> RenamePrimaryKeyConstraintIfExistsAsync<T>(
         this IDbConnection db,
         string newConstraintName,
@@ -368,6 +370,7 @@ public static partial class DbConnectionExtensions
     /// True if it was renamed; false if the table has no primary key, or the key already has the new name. Always false on MySQL and
     /// MariaDB, where every primary key is called <c>PRIMARY</c>.
     /// </returns>
+    /// <exception cref="ArgumentException">The new name is empty or has an unsupported character, also on MySQL and MariaDB.</exception>
     public static async Task<bool> RenamePrimaryKeyConstraintIfExistsAsync(
         this IDbConnection db,
         Type type,

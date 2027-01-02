@@ -44,6 +44,8 @@ Each rule has a list of exceptions in the test, with a reason for each. Add an e
 - Add `Alter...IfExistsAsync` when the object can be changed.
 - `Create...` takes a model, and has an overload with parameters. Methods for tables and their parts also have an overload for a .NET type.
 - A method that creates or renames something calls `RequireSupportedName` before it changes anything. ✔
+- A method that renames something refuses an empty new name first, with `ArgumentException.ThrowIfNullOrWhiteSpace`.
+- A method returns `false` when there is nothing to do, or the database ignores that detail. It throws `NotSupportedException` when the database cannot do what was asked, and `ArgumentException` for a bad name, on every database.
 - What a model can create, `GetTableAsync` reads back, so that the model it returns creates the same thing again.
 - Never change a model that was passed in. `DmTableFactory` shares its models with the whole process. Use `Copy()`.
 - Nothing is dropped unless the model says so. What differs and is not changed is reported.

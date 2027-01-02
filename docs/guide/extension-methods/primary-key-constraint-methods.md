@@ -208,6 +208,8 @@ bool renamed = await connection.RenamePrimaryKeyConstraintIfExistsAsync<Employee
 
 **Returns:** `bool` - `true` if DapperMatic renamed the primary key, `false` if the table has none, if it already has the new name, or if the database does not keep the name. `connection.SupportsPrimaryKeyNames()` tells whether the database keeps it.
 
+An empty new name, or one with an unsupported character, throws an `ArgumentException` on every database, also on MySQL and MariaDB. See [when methods return `false` and when they throw](./#false-or-an-exception).
+
 | Provider | How DapperMatic renames it |
 |----------|----------------------------|
 | SQL Server | `sp_rename` |

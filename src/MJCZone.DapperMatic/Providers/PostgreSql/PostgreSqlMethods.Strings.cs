@@ -29,11 +29,11 @@ public partial class PostgreSqlMethods
     /// <summary>
     /// Generates SQL to drop a schema.
     /// </summary>
-    /// <param name="schemaName">Name of the schema to drop.</param>
+    /// <param name="storedSchemaName">The name of the schema, exactly as it is stored.</param>
     /// <returns>SQL query string.</returns>
-    protected override string SqlDropSchema(string schemaName)
+    protected override string SqlDropSchema(string storedSchemaName)
     {
-        return $"DROP SCHEMA IF EXISTS {NormalizeSchemaName(schemaName)} CASCADE";
+        return $"DROP SCHEMA IF EXISTS {QuoteStoredName(storedSchemaName)} CASCADE";
     }
     #endregion // Schema Strings
 

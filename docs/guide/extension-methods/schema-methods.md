@@ -1,6 +1,6 @@
 # Schema Methods
 
-Schema methods provide functionality for managing database schemas. Note that schema support varies by database provider - SQL Server and PostgreSQL have full schema support, while MySQL treats schemas as databases, and SQLite has no schema concept.
+Schema methods provide functionality for managing database schemas. Note that schema support varies by database provider - SQL Server and PostgreSQL have full schema support, while MySQL, MariaDB and SQLite have no schemas in DapperMatic.
 
 ## Quick Navigation
 
@@ -19,13 +19,12 @@ Schema methods provide functionality for managing database schemas. Note that sc
 
 ## Graceful Provider Handling
 
-**Important**: Schema methods are designed to be safe across all providers. They won't throw exceptions for unsupported operations:
+You can call the schema methods on every database:
 
-- **SQLite**: Schema methods return `false` for create/drop operations and empty lists for discovery, since SQLite has no schema concept
-- **MySQL**: Schema methods work but operate at the database level since MySQL schemas are databases  
-- **SQL Server/PostgreSQL**: Full schema support. One method differs: SQL Server cannot [rename a schema](#renameschemaifexistsasync), and the method throws. Check `SupportsSchemaRenames()` first
+- **SQL Server and PostgreSQL**: All methods work, with one exception. SQL Server cannot [rename a schema](#renameschemaifexistsasync), and the method throws. Check `SupportsSchemaRenames()` first
+- **MySQL, MariaDB and SQLite**: These have no schemas in DapperMatic. All methods do nothing. They return `false`, or an empty list
 
-This design allows you to write provider-agnostic code that safely calls schema methods regardless of the underlying database's capabilities.
+See also [when methods return `false` and when they throw](./#false-or-an-exception).
 
 ## Schema Support Detection
 
@@ -53,7 +52,7 @@ else
 **Provider Support:**
 
 - **SQL Server**: ✅ Full schema support
-- **MySQL**: ⚠️ Limited support (schemas = databases, methods return `false`)
+- **MySQL / MariaDB**: ❌ No schema support (methods return `false`)
 - **PostgreSQL**: ✅ Full schema support  
 - **SQLite**: ❌ No schema support (methods return `false`)
 
@@ -63,7 +62,7 @@ else
 
 Check if a schema exists in the database.
 
-**Note**: For providers without schema support (SQLite), this method always returns `false`. For MySQL, this checks if a database with the given name exists.
+**Note**: For providers without schema support (SQLite, MySQL), this method always returns `false`.
 
 ```csharp
 // Check if schema exists
@@ -141,7 +140,7 @@ foreach (var schema in schemas)
 
 Retrieve a list of existing schema names, with optional filtering.
 
-**Note**: For providers without schema support (SQLite), this method returns an empty list. For MySQL, this returns database names.
+**Note**: For providers without schema support (SQLite, MySQL), this method returns an empty list.
 
 ```csharp
 // Get all schemas
@@ -189,14 +188,22 @@ if (connection.SupportsSchemaRenames())
 - `tx` (optional) - Database transaction
 - `cancellationToken` (optional) - Cancellation token
 
-**Returns:** `bool` - `true` if DapperMatic renamed the schema, `false` if it does not exist, if the new name already exists, or if schemas are not supported
+**Returns:** `bool` - `true` if DapperMatic renamed the schema, `false` if it does not exist, if it or another schema already has the new name, or if schemas are not supported
+
+An empty new name, or one with an unsupported character, throws an `ArgumentException` on SQL Server and PostgreSQL, even if the schema does not exist.
 
 | Provider | What happens |
 |----------|--------------|
-| SQL Server | Throws `NotSupportedException` if the schema exists. SQL Server cannot rename a schema. Create the new schema, move each object with `ALTER SCHEMA ... TRANSFER`, grant the permissions on the objects again, and drop the old schema |
+| SQL Server | Throws `NotSupportedException` if the schema exists and the new name is free. SQL Server cannot rename a schema. Create the new schema, move each object with `ALTER SCHEMA ... TRANSFER`, grant the permissions on the objects again, and drop the old schema |
 | PostgreSQL | `ALTER SCHEMA ... RENAME TO` |
 | MySQL / MariaDB | Returns `false` |
 | SQLite | Returns `false` |
+
+PostgreSQL can have schemas with capitals in their names, created by other tools. DapperMatic writes every name in lowercase, so rename such a schema before you use it in your models:
+
+```csharp
+await connection.RenameSchemaIfExistsAsync("MyApp", "myapp");
+```
 
 On PostgreSQL, tables, foreign keys and views follow the new name. These keep the old one, so change them yourself:
 
@@ -242,6 +249,20 @@ foreach (var schema in schemasToClean)
 
 **Returns:** `bool` - `true` if schema was dropped, `false` if it didn't exist or if schemas are not supported
 
+DapperMatic also drops everything in the schema. The name is not a pattern: `app*` drops nothing.
+
+SQL Server cannot drop the schemas `dbo`, `guest`, `sys` and `INFORMATION_SCHEMA`. For these, the method throws a `NotSupportedException` and drops nothing in them.
+
+#### Which Schema DapperMatic Drops or Renames
+
+PostgreSQL can have several schemas whose names differ only in case, such as `MyApp` and `myapp`. For `"MyApp"`, DapperMatic looks for:
+
+1. `myapp`, in lowercase, because all other methods use that schema for this name
+2. `MyApp`, exactly as you wrote it
+3. The name in any other case, such as `MYAPP`. If there are several, DapperMatic throws an `ArgumentException` and changes nothing
+
+On SQL Server, the collation of the database decides whether case matters.
+
 ## Practical Examples
 
 ### Application Schema Setup
@@ -273,8 +294,7 @@ public async Task SetupApplicationSchemasAsync(IDbConnection connection)
 public async Task SafeSchemaOperationsAsync(IDbConnection connection)
 {
     // This code works safely across all providers
-    // SQLite: returns false, no exception
-    // MySQL: operates at database level  
+    // SQLite and MySQL: returns false, no exception
     // SQL Server/PostgreSQL: full schema support
     
     bool created = await connection.CreateSchemaIfNotExistsAsync("myapp");
@@ -284,7 +304,7 @@ public async Task SafeSchemaOperationsAsync(IDbConnection connection)
     bool exists = await connection.DoesSchemaExistAsync("myapp");
     Console.WriteLine($"Schema exists: {exists}");
     
-    // Discovery works across providers (empty list for SQLite)
+    // Discovery works across providers (empty list for SQLite and MySQL)
     var schemas = await connection.GetSchemaNamesAsync();
     Console.WriteLine($"Found {schemas.Count} schemas: {string.Join(", ", schemas)}");
     
@@ -420,12 +440,6 @@ public async Task InspectDatabaseSchemasAsync(IDbConnection connection)
 - Can set default schema per user
 - Schema ownership can be transferred
 
-### MySQL
-
-- Schemas are synonymous with databases
-- `CREATE SCHEMA` is equivalent to `CREATE DATABASE`
-- Schema name must be a valid database name
-
 ### PostgreSQL
 
 - Full schema support with ownership
@@ -444,13 +458,9 @@ public async Task InspectDatabaseSchemasAsync(IDbConnection connection)
   - `DropSchemaIfExistsAsync()` always returns `false` (no-op)
   - `GetSchemaNamesAsync()` returns empty list
 
-### MySQL
+### MySQL and MariaDB
 
-- **Limited schema support** - schemas are synonymous with databases
-- `CREATE SCHEMA` is equivalent to `CREATE DATABASE`
-- **Schema method behavior**:
-  - Methods work but operate at database level
-  - Consider using database-specific methods instead
-  - Creating schemas creates new databases
+- **No schema support** - MySQL uses the word schema for a database, so DapperMatic works in the database of the connection
+- The schema methods do the same as on SQLite. They do not create or drop databases
 
 Schema methods provide the foundation for organizing database objects in a logical hierarchy, essential for multi-tenant applications and large-scale database designs.

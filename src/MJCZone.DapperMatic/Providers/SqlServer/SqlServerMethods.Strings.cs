@@ -11,9 +11,6 @@ public partial class SqlServerMethods
     #region Schema Strings
 
     /// <inheritdoc/>
-    protected override string SqlDropSchema(string schemaName) => $"DROP SCHEMA [{NormalizeSchemaName(schemaName)}]";
-
-    /// <inheritdoc/>
     protected override string SqlRenameSchema(string storedSchemaName, string newSchemaName) =>
         throw new NotSupportedException(
             $"SQL Server cannot rename the schema '{storedSchemaName}'. Create '{newSchemaName}', move each object to it with "

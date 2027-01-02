@@ -599,6 +599,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newIndexName);
         RequireSupportedName("index", newIndexName, tableName);
 
         if (

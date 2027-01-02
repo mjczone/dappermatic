@@ -44,11 +44,11 @@ public abstract partial class DatabaseMethodsBase
     /// <summary>
     /// Gets the SQL to drop a schema.
     /// </summary>
-    /// <param name="schemaName">The schema name.</param>
+    /// <param name="storedSchemaName">The name of the schema, exactly as it is stored.</param>
     /// <returns>The SQL to drop the schema.</returns>
-    protected virtual string SqlDropSchema(string schemaName)
+    protected virtual string SqlDropSchema(string storedSchemaName)
     {
-        return $"DROP SCHEMA {NormalizeSchemaName(schemaName)}";
+        return $"DROP SCHEMA {QuoteStoredName(storedSchemaName)}";
     }
 
     /// <summary>

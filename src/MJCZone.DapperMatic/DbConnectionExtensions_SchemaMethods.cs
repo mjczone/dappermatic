@@ -219,6 +219,8 @@ public static partial class DbConnectionExtensions
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the schema was dropped; otherwise, false.</returns>
+    /// <exception cref="ArgumentException">The name is empty, or several schemas have it in another case.</exception>
+    /// <exception cref="NotSupportedException">It is a schema that SQL Server cannot drop, such as <c>dbo</c>.</exception>
     public static async Task<bool> DropSchemaIfExistsAsync(
         this IDbConnection db,
         string schemaName,
@@ -238,9 +240,15 @@ public static partial class DbConnectionExtensions
     /// <param name="tx">The database transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>
-    /// True if it was renamed; false if it does not exist, if a schema with the new name exists, or if the database has no schemas.
+    /// True if it was renamed; false if it does not exist, if it has the new name already, if another schema has the new name, or if the
+    /// database has no schemas.
     /// </returns>
-    /// <exception cref="NotSupportedException">The schema exists, and the database is SQL Server, which cannot rename one.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The database is SQL Server, which cannot rename a schema. Only thrown if the schema exists and no other schema has the new name.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The new name is empty or has an unsupported character, or several schemas have the current name in another case.
+    /// </exception>
     public static async Task<bool> RenameSchemaIfExistsAsync(
         this IDbConnection db,
         string schemaName,

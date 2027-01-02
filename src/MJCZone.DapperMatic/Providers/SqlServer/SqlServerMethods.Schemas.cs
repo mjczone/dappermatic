@@ -16,6 +16,7 @@ public partial class SqlServerMethods
     /// <param name="tx">The transaction to use, or null to create a new transaction.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task that represents the asynchronous operation. The task result contains a boolean indicating whether the schema was dropped.</returns>
+    /// <exception cref="NotSupportedException">It is a schema that SQL Server cannot drop, such as <c>dbo</c>.</exception>
     public override async Task<bool> DropSchemaIfExistsAsync(
         IDbConnection db,
         string schemaName,
@@ -23,12 +24,23 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken = default
     )
     {
-        if (!await DoesSchemaExistAsync(db, schemaName, tx, cancellationToken).ConfigureAwait(false))
+        ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
+
+        if (
+            await FindStoredSchemaNameAsync(db, schemaName, tx, cancellationToken).ConfigureAwait(false)
+            is not { } storedName
+        )
         {
             return false;
         }
 
-        schemaName = NormalizeSchemaName(schemaName)!;
+        // Before the objects in it are dropped, because SQL Server refuses only the schema itself
+        if (storedName is "dbo" or "guest" or "sys" or "INFORMATION_SCHEMA")
+        {
+            throw new NotSupportedException(
+                $"SQL Server cannot drop the schema '{storedName}'. Nothing in it was dropped."
+            );
+        }
 
         // Ensure connection is open before beginning transaction
         if (db.State != ConnectionState.Open)
@@ -65,7 +77,7 @@ public partial class SqlServerMethods
             // drop all objects in the schemaName (except tables, which will be handled separately)
             var dropAllRelatedTypesSqlStatement = await QueryAsync<string>(
                     db,
-                    $"""
+                    """
 
                                     SELECT CASE
                                         WHEN type in ('C', 'D', 'F', 'UQ', 'PK') THEN
@@ -86,7 +98,7 @@ public partial class SqlServerMethods
                                             CONCAT('DROP PROCEDURE ', QUOTENAME(SCHEMA_NAME(o.schema_id))+'.'+QUOTENAME(o.[name]))
                                         END AS DropSqlStatement
                                     FROM sys.objects o
-                                    WHERE o.schema_id = SCHEMA_ID('{schemaName}')
+                                    WHERE o.schema_id = SCHEMA_ID(@storedName)
                                     AND
                                         type IN(
                                             --constraints (check, default, foreign key, unique)
@@ -122,6 +134,7 @@ public partial class SqlServerMethods
                                         END
 
                     """,
+                    new { storedName },
                     tx: innerTx,
                     cancellationToken: cancellationToken
                 )
@@ -135,11 +148,12 @@ public partial class SqlServerMethods
             // drop xml schemaName collection
             var dropXmlSchemaCollectionSqlStatements = await QueryAsync<string>(
                     db,
-                    $"""
+                    """
                     SELECT 'DROP XML SCHEMA COLLECTION ' + QUOTENAME(SCHEMA_NAME(schema_id)) + '.' + QUOTENAME(name)
                                         FROM sys.xml_schema_collections
-                                        WHERE schema_id = SCHEMA_ID('{schemaName}')
+                                        WHERE schema_id = SCHEMA_ID(@storedName)
                     """,
+                    new { storedName },
                     tx: innerTx,
                     cancellationToken: cancellationToken
                 )
@@ -153,11 +167,12 @@ public partial class SqlServerMethods
             // drop all custom types
             var dropCustomTypesSqlStatements = await QueryAsync<string>(
                     db,
-                    $"""
+                    """
                     SELECT 'DROP TYPE ' +QUOTENAME(SCHEMA_NAME(schema_id))+'.'+QUOTENAME(name)
                                         FROM sys.types
-                                        WHERE schema_id = SCHEMA_ID('{schemaName}')
+                                        WHERE schema_id = SCHEMA_ID(@storedName)
                     """,
+                    new { storedName },
                     tx: innerTx,
                     cancellationToken: cancellationToken
                 )
@@ -169,7 +184,7 @@ public partial class SqlServerMethods
             }
 
             // drop the schemaName itself
-            await ExecuteAsync(db, SqlDropSchema(schemaName), tx: innerTx, cancellationToken: cancellationToken)
+            await ExecuteAsync(db, SqlDropSchema(storedName), tx: innerTx, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
 
             if (tx == null)
@@ -217,4 +232,25 @@ public partial class SqlServerMethods
 
         return true;
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The collation of the database decides whether case matters.
+    /// </remarks>
+    protected override async Task<string?> FindStoredSchemaNameAsync(
+        IDbConnection db,
+        string schemaName,
+        IDbTransaction? tx,
+        CancellationToken cancellationToken
+    ) =>
+        (
+            await QueryAsync<string>(
+                    db,
+                    "SELECT name FROM sys.schemas WHERE name = @schemaName",
+                    new { schemaName },
+                    tx: tx,
+                    cancellationToken: cancellationToken
+                )
+                .ConfigureAwait(false)
+        ).FirstOrDefault();
 }

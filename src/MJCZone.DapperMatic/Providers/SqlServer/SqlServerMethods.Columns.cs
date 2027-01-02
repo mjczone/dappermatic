@@ -26,6 +26,7 @@ public partial class SqlServerMethods
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newColumnName);
         RequireSupportedName("column", newColumnName, tableName);
 
         // Check if the column exists

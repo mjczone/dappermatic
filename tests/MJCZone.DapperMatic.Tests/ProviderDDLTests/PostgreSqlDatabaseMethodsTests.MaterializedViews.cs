@@ -57,6 +57,9 @@ public abstract partial class PostgreSqlDatabaseMethodsTests<TDatabaseFixture>
 
         Assert.True(await methods.RenameMaterializedViewIfExistsAsync<OrderTotal>("mv_renamed"));
         Assert.False(await methods.RenameMaterializedViewIfExistsAsync<OrderTotal>("mv_renamed"));
+        await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+            methods.RenameMaterializedViewIfExistsAsync("my_app", "mv_renamed", " ")
+        );
         Assert.True(await methods.DropMaterializedViewIfExistsAsync("my_app", "mv_renamed"));
 
         Assert.True(await methods.CreateMaterializedViewIfNotExistsAsync("my_app", "mv_empty", "SELECT 1 AS id", isPopulated: false));

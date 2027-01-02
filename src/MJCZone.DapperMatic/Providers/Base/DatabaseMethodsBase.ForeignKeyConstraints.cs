@@ -438,6 +438,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newConstraintName);
         RequireSupportedName("foreign key", newConstraintName, tableName);
 
         if (

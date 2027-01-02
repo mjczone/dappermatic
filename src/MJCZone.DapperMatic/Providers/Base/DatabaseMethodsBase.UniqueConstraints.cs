@@ -383,6 +383,7 @@ public abstract partial class DatabaseMethodsBase
         CancellationToken cancellationToken = default
     )
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newConstraintName);
         RequireSupportedName("unique constraint", newConstraintName, tableName);
 
         if (
